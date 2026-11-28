@@ -4,9 +4,6 @@ import { applyScope } from '../middleware/scope.js';
 
 import { login, me, changePassword } from '../controllers/authController.js';
 import {
-  getRegistrationOptions, registerStudent, registerFaculty
-} from '../controllers/registerController.js';
-import {
   courses, semesters, subjects, exams, listExams, listSubjects
 } from '../controllers/catalogController.js';
 import {
@@ -45,11 +42,6 @@ const dean = requireRole('dean');
 const leadership = requireRole('admin', 'hod', 'dean');
 
 router.post('/auth/login', login);
-
-// Public self-registration (no token required)
-router.get('/register/options', getRegistrationOptions);
-router.post('/register/student', registerStudent);
-router.post('/register/faculty', registerFaculty);
 
 router.use(protect);
 router.use(applyScope);
