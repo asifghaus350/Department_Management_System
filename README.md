@@ -26,7 +26,7 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 ### Professional workflows
 
 - **Role hierarchy** — Dean → HOD → Faculty/Student. The JWT carries a `departmentId` so HODs only see their own department.
-- **Self-service sign-up** — `/register` lets students (roll number) and faculty (faculty ID) create accounts, then sign in at `/login`.
+- **Admin-provisioned accounts** - students and faculty accounts are created by the admin from official records; there is no public self sign-up.
 - **Leave / OD workflow** — students and faculty submit requests; HODs and Deans approve or reject them.
 - **Notifications** — top-bar bell with unread badge, role/department targeting, mark-as-read, popover closes on outside click or route change.
 - **Academic calendar** — role-targeted events with date, time and venue; managed by leadership.
@@ -77,7 +77,7 @@ npm run seed
 | Student | `2023CS001` | `student123` |
 | Faculty | `FT1` | `faculty123` |
 
-You can also create your own account at **http://localhost:5173/register** — students with a roll number, faculty with a faculty ID.
+Accounts are created by the admin from the **Admin > Students** and **Admin > Faculty** pages. Self-registration is disabled.
 
 ### 4. Run
 ```bash
@@ -117,7 +117,7 @@ client/
 
 All endpoints are under `/api`.
 
-**Public:** `POST /api/auth/login`, `GET /api/register/options`, `POST /api/register/student`, `POST /api/register/faculty`
+**Public:** `POST /api/auth/login`
 
 Everything else requires `Authorization: Bearer <token>`.
 

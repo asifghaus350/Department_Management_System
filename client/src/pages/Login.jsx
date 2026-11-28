@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiMessage } from '../api/http';
 import { Alert } from '../components/UI';
@@ -49,18 +49,13 @@ function Icon({ name, size = 18 }) {
 export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
-  const registered = location.state?.registered;
   const [form, setForm] = useState({
-    username: registered?.username || '',
+    username: '',
     password: '',
-    usertype: registered?.role || 'student'
+    usertype: 'student'
   });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(
-    registered ? `Account created. Sign in with your ${registered.role} credentials.` : ''
-  );
   const [busy, setBusy] = useState(false);
 
   if (user) return <Navigate to={`/${user.role}`} replace />;
@@ -128,7 +123,6 @@ export default function Login() {
             <p className="login-subtitle">Sign in to continue to your dashboard</p>
           </div>
 
-          <Alert message={success} onClose={() => setSuccess('')} />
           <Alert type="error" message={error} onClose={() => setError('')} />
 
           <div className="field">
@@ -179,7 +173,7 @@ export default function Login() {
           <button className="btn primary block login-submit" disabled={busy}>
             {busy ? <><span className="spinner" /> Signing in…</> : <>Sign in <Icon name="arrow" size={16} /></>}
           </button>
-          <p className="auth-switch">New to the portal? <Link to="/register">Create account</Link></p>
+          <p className="auth-switch">Need an account? Contact your department admin.</p>
 
           <div className="demo-box">
             <div className="demo-divider"><span>Quick demo login</span></div>
