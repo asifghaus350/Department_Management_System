@@ -7,6 +7,7 @@ const hodSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true },
     phone: { type: String, trim: true },
+    dob: { type: Date },
     departmentId: { type: String, required: true, trim: true },
     qualification: { type: String, trim: true },
     address: { type: String, trim: true }

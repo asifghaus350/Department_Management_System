@@ -12,6 +12,7 @@ import Courses from './pages/admin/Courses';
 import AdminTimetable from './pages/admin/Timetable';
 import Announcements from './pages/admin/Announcements';
 import Management from './pages/admin/Management';
+import ProfileRequests from './pages/admin/ProfileRequests';
 
 import StudentDashboard from './pages/student/Dashboard';
 import StudentTimetable from './pages/student/Timetable';
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="timetable" element={<AdminTimetable />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="management" element={<Management />} />
+        <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="reports" element={<Reports />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}

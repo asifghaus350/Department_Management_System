@@ -32,6 +32,9 @@ import { listEvents, createEvent, updateEvent, removeEvent } from '../controller
 import { createLeave, listLeaves, reviewLeave } from '../controllers/leaveController.js';
 import { attendanceReport } from '../controllers/reportController.js';
 import { getProfile, updateProfile } from '../controllers/profileController.js';
+import {
+  createRequest, listMyRequests, listAllRequests, reviewRequest
+} from '../controllers/profileRequestController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -51,6 +54,12 @@ router.get('/auth/me', me);
 router.post('/auth/change-password', changePassword);
 router.get('/profile', getProfile);
 router.put('/profile', updateProfile);
+
+// Profile change requests (approval workflow for sensitive fields)
+router.post('/profile-requests', createRequest);
+router.get('/profile-requests', listMyRequests);
+router.get('/profile-requests/all', leadership, listAllRequests);
+router.put('/profile-requests/:id/review', leadership, reviewRequest);
 
 // Dashboards
 router.get('/dashboard/admin', admin, adminDashboard);
