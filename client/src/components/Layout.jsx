@@ -12,6 +12,7 @@ const NAVIGATION = {
     { to: '/admin/timetable', label: 'Time Table', icon: '▦' },
     { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
     { to: '/admin/management', label: 'Management', icon: '⚑' },
+    { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
     { to: '/admin/reports', label: 'Reports', icon: '◫' },
     { to: '/admin/events', label: 'Events', icon: '▣' }
   ],

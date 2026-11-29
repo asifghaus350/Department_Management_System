@@ -6,14 +6,25 @@ import Dean from '../models/Dean.js';
 import { sendError } from '../utils/crud.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
-const EDITABLE = ['name', 'email', 'phone', 'address', 'qualification', 'researchInterest'];
+
+// Fields a user may change directly. Institutional email, name, DOB,
+// roll/faculty IDs, course, semester, department and salary are excluded.
+const DIRECT_EDIT = {
+  student: ['phone', 'address', 'alternateEmail', 'emergencyContactName', 'emergencyContactPhone', 'photo'],
+  faculty: ['phone', 'address', 'alternateEmail', 'emergencyContactName', 'emergencyContactPhone', 'photo', 'researchInterest', 'officeHours', 'cabin'],
+  hod: ['phone', 'address'],
+  dean: ['phone', 'address'],
+  admin: ['phone']
+};
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function getProfile(req, res) {
   try {
     const Model = MODELS[req.user.role];
     const doc = await Model.findById(req.user.id).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Profile not found' });
-    res.json(doc);
+    res.json({ ...doc, editableFields: DIRECT_EDIT[req.user.role] || [] });
   } catch (error) {
     sendError(res, error, 'Could not fetch profile');
   }
@@ -21,17 +32,30 @@ export async function getProfile(req, res) {
 
 export async function updateProfile(req, res) {
   try {
-    const Model = MODELS[req.user.role];
+    const allowed = DIRECT_EDIT[req.user.role] || [];
     const data = {};
-    EDITABLE.forEach((field) => {
-      if (req.body[field] !== undefined) data[field] = req.body[field];
-    });
+    for (const field of allowed) {
+      if (req.body[field] === undefined) continue;
+      const value = typeof req.body[field] === 'string' ? req.body[field].trim() : req.body[field];
+      if (field === 'alternateEmail' && value && !EMAIL_RE.test(value)) {
+        return res.status(400).json({ message: 'Invalid alternate email address' });
+      }
+      if (field === 'photo' && value && !/^https?:\/\//i.test(value) && !value.startsWith('data:image/')) {
+        return res.status(400).json({ message: 'Photo must be an image URL' });
+      }
+      data[field] = value;
+    }
+    if (!Object.keys(data).length) {
+      return res.status(400).json({ message: 'No editable fields were provided' });
+    }
+
+    const Model = MODELS[req.user.role];
     const doc = await Model.findByIdAndUpdate(req.user.id, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Profile not found' });
-    res.json({ ...doc, role: req.user.role, identifier: req.user.identifier });
+    res.json({ ...doc, role: req.user.role, identifier: req.user.identifier, editableFields: allowed });
   } catch (error) {
     sendError(res, error, 'Could not update profile');
   }

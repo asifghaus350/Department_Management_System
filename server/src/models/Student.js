@@ -11,7 +11,11 @@ const studentSchema = new mongoose.Schema(
     courseId: { type: String, trim: true },
     semesterId: { type: String, trim: true },
     dob: { type: Date },
-    address: { type: String, trim: true }
+    address: { type: String, trim: true },
+    alternateEmail: { type: String, trim: true, lowercase: true },
+    emergencyContactName: { type: String, trim: true },
+    emergencyContactPhone: { type: String, trim: true },
+    photo: { type: String, trim: true }
   },
   { timestamps: true }
 );
