@@ -1,0 +1,116 @@
+/* ---------- Admin: Courses & subjects (master–detail) ---------- */
+.cs-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+.cs-muted { color: var(--muted); font-size: 12px; }
+.cs-pad { padding: 10px 6px; }
+
+.cs-search { width: 100%; }
+.cs-search.sm { width: 200px; padding-top: 6px; padding-bottom: 6px; font-size: 12px; }
+
+/* Course list */
+.cs-courses {
+  position: sticky; top: 86px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px; display: grid; gap: 12px;
+}
+.cs-course-list { display: grid; gap: 4px; max-height: calc(100vh - 220px); overflow-y: auto; }
+.cs-course {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 10px; border-radius: 10px; border: 1px solid transparent;
+  background: transparent; color: var(--text); cursor: pointer; transition: background .15s, border-color .15s;
+}
+.cs-course:hover { background: var(--surface-2); }
+.cs-course.active { background: var(--primary-soft); border-color: rgba(79, 70, 229, .3); }
+.cs-course.unassigned { margin-top: 6px; border-top: 1px dashed var(--border); border-radius: 0 0 10px 10px; }
+.cs-course.unassigned .cs-course-code { background: var(--surface-2); color: var(--muted); }
+.cs-course-code {
+  flex: none; min-width: 40px; height: 40px; padding: 0 8px; border-radius: 10px;
+  display: grid; place-items: center; font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  color: #fff; background: linear-gradient(135deg, var(--primary), var(--violet));
+}
+.cs-course-code.lg { min-width: 44px; height: 44px; font-size: 13px; }
+.cs-course-body { display: grid; gap: 2px; min-width: 0; }
+.cs-course-body strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-course-body small { font-size: 11px; color: var(--muted); }
+
+/* Detail panel */
+.cs-detail {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden; min-width: 0;
+}
+.cs-detail-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 18px 22px; border-bottom: 1px solid var(--border);
+}
+.cs-title-row { display: flex; align-items: center; gap: 12px; }
+.cs-detail-head h2 { font-size: 18px; font-weight: 600; }
+.cs-detail-head p { margin-top: 4px; font-size: 12px; color: var(--muted); }
+
+.cs-sem-bar {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 14px 22px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.cs-sem-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cs-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 8px 6px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: 12px; font-weight: 500; transition: all .15s;
+}
+.cs-chip:hover { border-color: var(--primary); }
+.cs-chip em {
+  font-style: normal; font-size: 11px; font-weight: 600; min-width: 20px; padding: 1px 6px;
+  border-radius: 999px; background: var(--surface-2); color: var(--muted); text-align: center;
+}
+.cs-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.cs-chip.active em { background: rgba(255, 255, 255, .22); color: #fff; }
+
+.cs-subjects { padding: 18px 22px 22px; }
+.cs-subjects-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.cs-subjects-head h3 { font-size: 15px; font-weight: 600; }
+.cs-subjects-head small { font-size: 11px; color: var(--muted); }
+.cs-subjects-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.cs-subject-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.cs-subject-list li {
+  display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 10px 14px; border-top: 1px solid var(--border);
+}
+.cs-subject-list li:first-child { border-top: 0; }
+.cs-subject-list li:hover { background: var(--surface-2); }
+.cs-subject-code {
+  justify-self: start; font-size: 11px; font-weight: 600; font-family: ui-monospace, Consolas, monospace;
+  padding: 3px 8px; border-radius: 6px; background: var(--primary-soft); color: var(--primary);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cs-subject-name { font-size: 13px; }
+
+.cs-empty { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 48px 20px; }
+.cs-empty strong { font-size: 15px; }
+.cs-empty p { color: var(--muted); font-size: 13px; }
+.cs-empty.sm { padding: 28px 16px; border: 1px dashed var(--border); border-radius: 12px; }
+
+/* Admin: Students (department-wise) */
+.st-name { display: flex; align-items: center; gap: 10px; }
+.st-name strong { display: block; font-size: 13px; font-weight: 600; }
+.st-name small { display: block; font-size: 11px; color: var(--muted); }
+.st-avatar {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 13px; font-weight: 700; color: var(--primary); background: var(--primary-soft);
+}
+.st-warn {
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  background: rgba(180, 83, 9, .12); color: var(--warning);
+}
+.cs-subjects .table-wrap { border: 1px solid var(--border); border-radius: 12px; }
+
+@media (max-width: 900px) {
+  .cs-layout { grid-template-columns: 1fr; }
+  .cs-courses { position: static; }
+  .cs-course-list { max-height: none; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); overflow-x: auto; }
+}
+@media (max-width: 640px) {
+  .cs-detail-head, .cs-sem-bar, .cs-subjects { padding-left: 16px; padding-right: 16px; }
+  .cs-sem-bar { flex-direction: column; }
+  .cs-subject-list li { grid-template-columns: 1fr; gap: 6px; }
+  .cs-search.sm { width: 100%; }
+}

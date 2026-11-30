@@ -4,6 +4,7 @@ import api, { apiMessage } from '../api/http';
 import useFetch from '../api/useFetch';
 import { useAuth } from '../context/AuthContext';
 import { Alert, Card, ErrorBox, Loading, Modal, PageHeader } from '../components/UI';
+import '../styles/profile.css';
 
 const FIELD_META = {
   name: { label: 'Full name', type: 'text', hint: 'Change requires registrar approval.' },
@@ -14,7 +15,7 @@ const FIELD_META = {
   address: { label: 'Address', type: 'text', placeholder: 'Permanent / local address' },
   emergencyContactName: { label: 'Emergency contact name', type: 'text', placeholder: 'Full name' },
   emergencyContactPhone: { label: 'Emergency contact number', type: 'tel', placeholder: 'Mobile number' },
-  photo: { label: 'Profile photo URL', type: 'url', placeholder: 'https://...' },
+  photo: { label: 'Profile photo URL', type: 'url', placeholder: 'https://...', hint: 'Paste a direct link to a square image.' },
   researchInterest: { label: 'Research interest', type: 'text', placeholder: 'e.g. Machine Learning' },
   officeHours: { label: 'Office hours', type: 'text', placeholder: 'e.g. Mon-Fri, 10:00-12:00' },
   cabin: { label: 'Cabin / room', type: 'text', placeholder: 'e.g. C-204' },
@@ -36,7 +37,7 @@ const PROFILE_GROUPS = {
     { title: 'Academic details', description: 'Managed by the registrar and department.', fields: ['rollno', 'enroll', 'courseId', 'semesterId'] },
     { title: 'Contact details', description: 'How the department can reach you.', fields: ['email', 'phone', 'alternateEmail', 'address'] },
     { title: 'Emergency contact', description: 'Who should we contact in an emergency?', fields: ['emergencyContactName', 'emergencyContactPhone'] },
-    { title: 'Profile photo', description: 'Paste a link to your photo.', fields: ['photo'] }
+    { title: 'Profile photo', description: 'Shown on your profile and across the portal.', fields: ['photo'] }
   ],
   faculty: [
     { title: 'Personal details', description: 'Your identity as recorded by the university.', fields: ['name', 'dob'] },
@@ -44,7 +45,7 @@ const PROFILE_GROUPS = {
     { title: 'Contact details', description: 'How the department can reach you.', fields: ['phone', 'alternateEmail', 'address'] },
     { title: 'Emergency contact', description: 'Who should we contact in an emergency?', fields: ['emergencyContactName', 'emergencyContactPhone'] },
     { title: 'Professional details', description: 'Your teaching and research information.', fields: ['researchInterest', 'officeHours', 'cabin'] },
-    { title: 'Profile photo', description: 'Paste a link to your photo.', fields: ['photo'] }
+    { title: 'Profile photo', description: 'Shown on your profile and across the portal.', fields: ['photo'] }
   ],
   hod: [
     { title: 'Personal details', description: 'Your identity as recorded by the university.', fields: ['name', 'dob'] },
@@ -75,11 +76,41 @@ const ROLE_LABEL = {
   hod: 'Head of Department', dean: 'Dean'
 };
 
-const STATE_LABEL = {
-  edit: 'Editable',
-  request: 'Needs approval',
-  locked: 'Locked'
+const GROUP_ICON = {
+  'Personal details': 'user',
+  'Academic details': 'book',
+  'Employment details': 'building',
+  'Account details': 'id',
+  'Contact details': 'mail',
+  'Emergency contact': 'phone',
+  'Professional details': 'briefcase',
+  'Profile photo': 'image'
 };
+
+const ICON_PATHS = {
+  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
+  building: 'M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M10 21v-4h4v4',
+  id: 'M3 5h18v14H3zM7 15h4M7 11h4M14 15h3M15.5 11.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
+  mail: 'M4 4h16v16H4zM4 6l8 7 8-7',
+  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
+  briefcase: 'M3 7h18v13H3zM8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18',
+  image: 'M3 3h18v18H3zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 21',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  calendar: 'M3 5h18v16H3zM16 3v4M8 3v4M3 10h18',
+  key: 'M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z'
+};
+
+function Icon({ name }) {
+  return (
+    <svg className="pf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICON_PATHS[name] || ICON_PATHS.user} />
+    </svg>
+  );
+}
 
 function toDateInput(value) {
   if (!value) return '';
@@ -87,6 +118,8 @@ function toDateInput(value) {
   if (Number.isNaN(date.getTime())) return '';
   return date.toISOString().slice(0, 10);
 }
+
+const sectionId = (title) => `section-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
 export default function Profile() {
   const { user, updateLocalUser } = useAuth();
@@ -117,6 +150,14 @@ export default function Profile() {
   const joined = current.createdAt
     ? new Date(current.createdAt).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
     : '';
+
+  const isFilled = (key) => String(current[key] || '').trim() !== '';
+  const trackable = groups.flatMap((g) => g.fields);
+  const completion = trackable.length
+    ? Math.round((trackable.filter(isFilled).length / trackable.length) * 100)
+    : 100;
+  const isDirty = !!form && editable.some((key) => (form[key] || '') !== (data?.[key] || ''));
+  const pendingCount = (requests.data || []).filter((item) => item.status === 'pending').length;
 
   const fieldState = (key) => {
     if (editable.includes(key)) return 'edit';
@@ -179,42 +220,73 @@ export default function Profile() {
     }
   };
 
+  const displayValue = (key) => {
+    const raw = current[key];
+    if (!raw) return '';
+    if (key === 'dob') {
+      const d = new Date(raw);
+      return Number.isNaN(d.getTime())
+        ? raw
+        : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+    return raw;
+  };
+
   const renderField = (key) => {
     const meta = FIELD_META[key] || { label: key, type: 'text' };
     const state = fieldState(key);
+
+    if (state !== 'edit') {
+      const shown = displayValue(key);
+      return (
+        <div className={`pf-readonly ${state}`} key={key}>
+          <div className="pf-readonly-label">
+            <span>{meta.label}</span>
+            {state === 'locked'
+              ? <span className="pf-lock" title={meta.hint || 'Locked'}><Icon name="lock" /></span>
+              : <span className="pf-tag">Approval needed</span>}
+          </div>
+          <div className="pf-readonly-value">
+            <strong className={shown ? '' : 'empty'}>{shown || 'Not provided'}</strong>
+            {state === 'request' && (
+              <button type="button" className="pf-link-btn" onClick={() => openRequest(key)}>
+                <Icon name="edit" /> Request change
+              </button>
+            )}
+          </div>
+          {meta.hint && <small className="pf-hint">{meta.hint}</small>}
+        </div>
+      );
+    }
+
     const value = key === 'dob' ? toDateInput(current.dob) : current[key] || '';
+    const input = (
+      <input
+        type={meta.type}
+        value={value}
+        placeholder={meta.placeholder}
+        onChange={(e) => setField(key, e.target.value)}
+      />
+    );
     return (
-      <div className={`profile-field ${state}`} key={key}>
-        <div className="profile-field-head">
-          <span>{meta.label}</span>
-          <em className={`field-state ${state}`}>{STATE_LABEL[state]}</em>
-        </div>
-        <div className="profile-field-control">
-          <input
-            type={meta.type}
-            value={value}
-            placeholder={state === 'edit' ? meta.placeholder : ''}
-            disabled={state !== 'edit'}
-            onChange={(e) => setField(key, e.target.value)}
-          />
-          {state === 'request' && (
-            <button type="button" className="btn small ghost" onClick={() => openRequest(key)}>
-              Request change
-            </button>
-          )}
-        </div>
-        {state !== 'edit' && meta.hint && <small className="profile-field-hint">{meta.hint}</small>}
-      </div>
+      <label className={`pf-input ${key === 'photo' ? 'wide' : ''}`} key={key}>
+        <span className="pf-input-label">{meta.label}</span>
+        {key === 'photo' ? (
+          <div className="pf-photo-row">
+            <div className="pf-photo-preview">
+              {value ? <img src={value} alt="" /> : initial}
+            </div>
+            {input}
+          </div>
+        ) : input}
+        {meta.hint && <small className="pf-hint">{meta.hint}</small>}
+      </label>
     );
   };
 
   return (
     <div className="profile-page">
-      <PageHeader
-        title="My profile"
-        subtitle="Manage your personal details and account information"
-        action={<Link className="btn ghost" to="/change-password">Change password</Link>}
-      />
+      <PageHeader title="My profile" subtitle="Manage your personal details and account information" />
 
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
@@ -228,40 +300,52 @@ export default function Profile() {
             <h2>{current.name || 'Your profile'}</h2>
             <span className="profile-role-badge">{ROLE_LABEL[role] || role}</span>
           </div>
-          <p>{identifier ? `Signed in as ${identifier}` : 'Keep your details up to date.'}</p>
-          <div className="profile-hero-meta">
-            <span><small>Login ID</small><strong>{identifier || '—'}</strong></span>
-            {current.departmentId && <span><small>Department</small><strong>{current.departmentId}</strong></span>}
-            {joined && <span><small>Member since</small><strong>{joined}</strong></span>}
+          <p>{current.email || (identifier ? `Signed in as ${identifier}` : 'Keep your details up to date.')}</p>
+          <div className="profile-hero-chips">
+            <span><Icon name="id" /> {identifier || '—'}</span>
+            {current.courseId && (
+              <span><Icon name="book" /> {current.courseId}{current.semesterId ? ` · ${current.semesterId}` : ''}</span>
+            )}
+            {current.departmentId && <span><Icon name="building" /> {current.departmentId}</span>}
+            {joined && <span><Icon name="calendar" /> Since {joined}</span>}
           </div>
+        </div>
+        <div className="profile-hero-side">
+          <div className="pf-ring" style={{ '--pct': completion }}>
+            <div><strong>{completion}%</strong><small>complete</small></div>
+          </div>
+          <Link className="btn pf-hero-btn" to="/change-password"><Icon name="key" /> Change password</Link>
         </div>
       </section>
 
       <div className="profile-layout">
         <aside className="profile-side">
-          <Card className="profile-side-card">
-            <div className="profile-side-head">
-              <div className="profile-side-avatar">
-                {current.photo ? <img src={current.photo} alt="" /> : initial}
-              </div>
-              <div className="profile-side-name">
-                <strong>{current.name || 'Account'}</strong>
-                <small>{ROLE_LABEL[role] || role}</small>
-              </div>
+          <Card className="pf-nav-card">
+            <h3 className="pf-side-title">On this page</h3>
+            <nav className="pf-nav">
+              {groups.map((group) => {
+                const total = group.fields.length;
+                const done = group.fields.filter(isFilled).length;
+                return (
+                  <a key={group.title} href={`#${sectionId(group.title)}`}>
+                    <span className="pf-nav-icon"><Icon name={GROUP_ICON[group.title] || 'user'} /></span>
+                    <span className="pf-nav-text">{group.title}</span>
+                    <span className={`pf-nav-count ${done === total ? 'done' : ''}`}>{done}/{total}</span>
+                  </a>
+                );
+              })}
+            </nav>
+            <div className="pf-legend">
+              <span><i className="legend-dot edit" /> You can edit</span>
+              <span><i className="legend-dot request" /> Needs approval</span>
+              <span><i className="legend-dot locked" /> Locked</span>
             </div>
-            <dl className="profile-detail-list">
-              <div className="profile-detail"><dt>Role</dt><dd>{ROLE_LABEL[role] || role}</dd></div>
-              <div className="profile-detail"><dt>Login ID</dt><dd>{identifier || '—'}</dd></div>
-              {current.departmentId && <div className="profile-detail"><dt>Department</dt><dd>{current.departmentId}</dd></div>}
-              {joined && <div className="profile-detail"><dt>Member since</dt><dd>{joined}</dd></div>}
-            </dl>
-            <Link className="btn ghost block profile-side-action" to="/change-password">Update password</Link>
           </Card>
 
           <Card className="profile-requests-card">
-            <div className="card-title">
-              <h2>Change requests</h2>
-              <span>{requests.data?.length || 0}</span>
+            <div className="pf-side-head">
+              <h3 className="pf-side-title">Change requests</h3>
+              {pendingCount > 0 && <span className="req-status pending">{pendingCount} pending</span>}
             </div>
             {requests.data?.length ? requests.data.map((item) => (
               <div className="request-row" key={item._id}>
@@ -269,44 +353,57 @@ export default function Profile() {
                   <strong>{FIELD_META[item.field]?.label || item.field}</strong>
                   <span className={`req-status ${item.status}`}>{item.status}</span>
                 </div>
-                <small>{item.currentValue || '—'} <span className="muted">to</span> {item.requestedValue}</small>
+                <div className="request-diff">
+                  <span className="old">{item.currentValue || '—'}</span>
+                  <span className="arrow">→</span>
+                  <span className="new">{item.requestedValue}</span>
+                </div>
                 {item.reason && <small className="request-note">Reason: {item.reason}</small>}
                 {item.reviewNote && <small className="request-note">Note: {item.reviewNote}</small>}
               </div>
-            )) : <p className="muted profile-empty">No change requests yet.</p>}
+            )) : (
+              <div className="pf-empty">
+                <span className="pf-empty-icon"><Icon name="inbox" /></span>
+                <p>No change requests yet</p>
+                <small>Use “Request change” on fields that need approval.</small>
+              </div>
+            )}
           </Card>
         </aside>
 
-        <Card className="profile-form-card">
-          <div className="profile-legend">
-            <span><i className="legend-dot edit" /> Editable by you</span>
-            <span><i className="legend-dot request" /> Needs admin approval</span>
-            <span><i className="legend-dot locked" /> Locked by the department</span>
-          </div>
-          <form onSubmit={save}>
-            <div className="profile-form-body">
-              {groups.map((group) => (
-                <section className="profile-section" key={group.title}>
-                  <div className="profile-section-head">
+        <form className="pf-main" onSubmit={save}>
+          {groups.map((group) => {
+            const editCount = group.fields.filter((k) => fieldState(k) === 'edit').length;
+            return (
+              <Card className="pf-section" key={group.title} id={sectionId(group.title)}>
+                <div className="pf-section-head">
+                  <span className="pf-section-icon"><Icon name={GROUP_ICON[group.title] || 'user'} /></span>
+                  <div className="pf-section-title">
                     <h3>{group.title}</h3>
                     <p>{group.description}</p>
                   </div>
-                  <div className="profile-section-grid">
-                    {group.fields.map(renderField)}
-                  </div>
-                </section>
-              ))}
-            </div>
+                  <span className={`pf-section-pill ${editCount ? 'edit' : 'locked'}`}>
+                    {editCount ? `${editCount} editable` : 'Read only'}
+                  </span>
+                </div>
+                <div className="pf-section-grid">
+                  {group.fields.map(renderField)}
+                </div>
+              </Card>
+            );
+          })}
 
-            <div className="profile-savebar">
-              <small>Only editable fields are saved. Others stay disabled.</small>
-              <div className="profile-savebar-actions">
-                <button type="button" className="btn ghost" onClick={reset} disabled={busy || !form}>Reset</button>
-                <button className="btn primary" disabled={busy || !form}>{busy ? 'Saving...' : 'Save changes'}</button>
-              </div>
+          <div className={`pf-savebar ${isDirty ? 'dirty' : ''}`}>
+            <div className="pf-savebar-msg">
+              <i className={`legend-dot ${isDirty ? 'request' : 'edit'}`} />
+              <span>{isDirty ? 'You have unsaved changes' : 'All changes saved'}</span>
             </div>
-          </form>
-        </Card>
+            <div className="profile-savebar-actions">
+              <button type="button" className="btn ghost" onClick={reset} disabled={busy || !isDirty}>Discard</button>
+              <button className="btn primary" disabled={busy || !isDirty}>{busy ? 'Saving...' : 'Save changes'}</button>
+            </div>
+          </div>
+        </form>
       </div>
 
       {requestField && (
