@@ -1,3 +1,5 @@
+import { useId, useLayoutEffect, useRef } from 'react';
+
 export function PageHeader({ title, subtitle, action }) {
   return (
     <div className="page-header">
@@ -64,34 +66,71 @@ export function StatCard({ label, value, hint, tone = 'primary' }) {
   );
 }
 
-export function Modal({ title, children, onClose, width = 520 }) {
+function Dialog({ children, className = '', width, titleId, descriptionId, onDismiss }) {
+  const ref = useRef(null);
+
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  const dismissBackdrop = (event) => {
+    if (event.target !== event.currentTarget) return;
+    const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+      onDismiss();
+    }
+  };
+
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
-      <div className="modal" style={{ maxWidth: width }} onMouseDown={(event) => event.stopPropagation()}>
-        <div className="modal-header">
-          <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
-        </div>
-        <div className="modal-body">{children}</div>
+    <dialog
+      ref={ref}
+      className={`modal ${className}`}
+      style={{ maxWidth: width }}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onMouseDown={dismissBackdrop}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+export function Modal({ title, children, onClose, width = 520 }) {
+  const titleId = useId();
+
+  return (
+    <Dialog titleId={titleId} width={width} onDismiss={onClose}>
+      <div className="modal-header">
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">×</button>
       </div>
-    </div>
+      <div className="modal-body">{children}</div>
+    </Dialog>
   );
 }
 
 export function ConfirmDialog({ message, onConfirm, onCancel }) {
+  const titleId = useId();
+  const descriptionId = useId();
+
   return (
-    <div className="modal-backdrop" onMouseDown={onCancel}>
-      <div className="modal confirm" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="modal-body">
-          <h3>Are you sure?</h3>
-          <p>{message}</p>
-        </div>
-        <div className="modal-footer">
-          <button className="btn ghost" onClick={onCancel}>Cancel</button>
-          <button className="btn danger" onClick={onConfirm}>Delete</button>
-        </div>
+    <Dialog className="confirm" titleId={titleId} descriptionId={descriptionId} onDismiss={onCancel}>
+      <div className="modal-body">
+        <h3 id={titleId}>Are you sure?</h3>
+        <p id={descriptionId}>{message}</p>
       </div>
-    </div>
+      <div className="modal-footer">
+        <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn danger" onClick={onConfirm}>Delete</button>
+      </div>
+    </Dialog>
   );
 }
 

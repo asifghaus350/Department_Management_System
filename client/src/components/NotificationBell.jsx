@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import api from '../api/http';
 import useFetch from '../api/useFetch';
@@ -10,6 +10,8 @@ export default function NotificationBell() {
   const { data, setData, reload } = useFetch('/api/notifications');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
+  const buttonRef = useRef(null);
+  const popoverId = useId();
   const rows = data || [];
   const unread = rows.filter((n) => !n.read).length;
   const onNotificationsPage = location.pathname.endsWith('/notifications');
@@ -25,7 +27,10 @@ export default function NotificationBell() {
       if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
     };
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        setOpen(false);
+        if (wrapRef.current?.contains(document.activeElement)) buttonRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -45,6 +50,7 @@ export default function NotificationBell() {
   };
 
   const markRead = async (item) => {
+    buttonRef.current?.focus();
     setOpen(false);
     if (item.read) return;
     try {
@@ -57,11 +63,19 @@ export default function NotificationBell() {
 
   return (
     <div className="notification-wrap" ref={wrapRef}>
-      <button className="icon-btn" onClick={toggle} aria-label="Notifications">
+      <button
+        ref={buttonRef}
+        type="button"
+        className="icon-btn"
+        onClick={toggle}
+        aria-label="Notifications"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+      >
         🔔{unread > 0 && <span className="notification-count">{unread > 9 ? '9+' : unread}</span>}
       </button>
       {open && (
-        <div className="notification-popover">
+        <div className="notification-popover" id={popoverId}>
           <div className="popover-head">
             <strong>Notifications</strong>
             <button className="icon-btn small" onClick={reload} aria-label="Refresh">↻</button>

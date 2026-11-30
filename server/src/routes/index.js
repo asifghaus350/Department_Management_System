@@ -55,6 +55,19 @@ import {
 } from '../controllers/certificateController.js';
 import { departmentResults } from '../controllers/hodResultsController.js';
 import {
+  listBooks, books, issueBook, returnBook, listIssues, libraryStats
+} from '../controllers/libraryController.js';
+import {
+  rooms, listRooms, allocateRoom, deallocateRoom, listAllocations,
+  createComplaint, listComplaints, resolveComplaint, hostelStats
+} from '../controllers/hostelController.js';
+import {
+  buses, listBuses, applyPass, listPasses, updatePass, transportStats
+} from '../controllers/transportController.js';
+import {
+  requestReset, listResetRequests, resetPassword, rejectResetRequest
+} from '../controllers/passwordResetController.js';
+import {
   createRequest, listMyRequests, listAllRequests, reviewRequest
 } from '../controllers/profileRequestController.js';
 import {
@@ -71,6 +84,8 @@ const dean = requireRole('dean');
 const leadership = requireRole('admin', 'hod', 'dean');
 
 router.post('/auth/login', login);
+// Public forgot-password request — an admin verifies and resets manually (no email/OTP).
+router.post('/auth/reset-request', requestReset);
 
 router.use(protect);
 router.use(applyScope);
@@ -264,5 +279,43 @@ router.put('/admit/settings', admin, saveAdmitSettings);
 router.get('/admit/eligibility', admin, eligibilityList);
 router.post('/admit/override', admin, addOverride);
 router.delete('/admit/override/:rollno', admin, removeOverride);
+
+// Password reset requests (admin-only reset)
+router.get('/auth/reset-requests', admin, listResetRequests);
+router.put('/auth/reset-requests/:id/reset', admin, resetPassword);
+router.put('/auth/reset-requests/:id/reject', admin, rejectResetRequest);
+
+// Library
+router.get('/library/books', listBooks);
+router.post('/library/books', requireRole('admin', 'hod'), books.create);
+router.put('/library/books/:id', requireRole('admin', 'hod'), books.update);
+router.delete('/library/books/:id', requireRole('admin', 'hod'), books.remove);
+router.get('/library/stats', requireRole('admin', 'hod', 'dean'), libraryStats);
+router.get('/library/issues', listIssues);
+router.post('/library/issue', requireRole('admin', 'hod'), issueBook);
+router.post('/library/return/:id', requireRole('admin', 'hod'), returnBook);
+
+// Hostel
+router.get('/hostel/rooms', listRooms);
+router.post('/hostel/rooms', requireRole('admin', 'hod'), rooms.create);
+router.put('/hostel/rooms/:id', requireRole('admin', 'hod'), rooms.update);
+router.delete('/hostel/rooms/:id', requireRole('admin', 'hod'), rooms.remove);
+router.get('/hostel/stats', requireRole('admin', 'hod', 'dean'), hostelStats);
+router.get('/hostel/allocations', listAllocations);
+router.post('/hostel/allocate', requireRole('admin', 'hod'), allocateRoom);
+router.post('/hostel/deallocate/:id', requireRole('admin', 'hod'), deallocateRoom);
+router.get('/hostel/complaints', listComplaints);
+router.post('/hostel/complaints', student, createComplaint);
+router.put('/hostel/complaints/:id', leadership, resolveComplaint);
+
+// Transport
+router.get('/transport/buses', listBuses);
+router.post('/transport/buses', requireRole('admin', 'hod'), buses.create);
+router.put('/transport/buses/:id', requireRole('admin', 'hod'), buses.update);
+router.delete('/transport/buses/:id', requireRole('admin', 'hod'), buses.remove);
+router.get('/transport/stats', requireRole('admin', 'hod', 'dean'), transportStats);
+router.get('/transport/passes', listPasses);
+router.post('/transport/passes', requireRole('student', 'faculty'), applyPass);
+router.put('/transport/passes/:id', requireRole('admin', 'hod'), updatePass);
 
 export default router;

@@ -41,6 +41,11 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 - **Student feedback** — students rate faculty (teaching, clarity, punctuality, communication) and add comments; faculty/HOD see aggregated rating summaries.
 - **HOD department result dashboard** — pass %, average marks, subject-wise performance, top students and at-risk students for the department.
 - **Certificate requests** — students request Bonafide / TC / Migration / Character certificates; HOD/admin review, approve and issue them, with a printable certificate.
+- **Library module** — book catalogue with copies/availability, admin issues and returns books, students see the catalogue and their borrowed books; overdue fines calculated automatically.
+- **Hostel module** — rooms with capacity/occupants, allocation and de-allocation, student complaints with resolution workflow.
+- **Transport module** — buses and routes, students/faculty apply for passes, admin activates/expires passes.
+- **Forgot password (admin reset)** — no email or OTP: a user submits a verified request with ID and reason, the admin resets the password manually from the Password Resets page.
+- **Automated testing** — `npm test` runs unit tests (Node test runner) and `npm run test:api` runs an integration smoke test against a running API; GitHub Actions runs the unit tests on every push.
 - **Profile settings** — editable contact details for every role.
 
 ### Student dashboard UI
@@ -153,6 +158,10 @@ Everything else requires `Authorization: Bearer <token>`.
 - `/feedback`, `/feedback/summary`, `/feedback/faculty-list` — feedback submission and ratings
 - `/results/department` — HOD result dashboard
 - `/certificates`, `PUT /certificates/:id/review`, `GET /certificates/:id/print` — certificate workflow
+- `/library/books`, `/library/issue`, `/library/return/:id`, `/library/issues` — library
+- `/hostel/rooms`, `/hostel/allocate`, `/hostel/deallocate/:id`, `/hostel/complaints` — hostel
+- `/transport/buses`, `/transport/passes` — transport
+- `POST /auth/reset-request` (public), `GET/PUT /auth/reset-requests` (admin) — password reset workflow
 
 ---
 
@@ -165,6 +174,8 @@ Everything else requires `Authorization: Bearer <token>`.
 - Academic setup / bulk import / attendance control tests: **14/14 passed**
 - Profile photo & assignment file upload tests: **8/8 passed**
 - Materials / feedback / certificates / HOD results tests: **15/15 passed**
+- Unit tests (`npm test`): **5/5 passed**
+- API integration smoke (`npm run test:api`): **40/40 passed**
 - Browser checks: all role dashboards and pages render with zero console errors; signup → login → dashboard verified for both student and faculty.
 
 ---

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiMessage } from '../api/http';
 import { Alert } from '../components/UI';
@@ -169,6 +169,10 @@ export default function Login() {
               </button>
             </div>
           </label>
+
+          <p style={{ textAlign: 'right', margin: '-6px 0 14px' }}>
+            <Link to="/forgot-password" className="auth-switch-link">Forgot password?</Link>
+          </p>
 
           <button className="btn primary block login-submit" disabled={busy}>
             {busy ? <><span className="spinner" /> Signing in…</> : <>Sign in <Icon name="arrow" size={16} /></>}

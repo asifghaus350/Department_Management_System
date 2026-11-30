@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
@@ -19,7 +20,17 @@ export default function AdminDashboard() {
 
   return (
     <>
-      <PageHeader title="Admin dashboard" subtitle="Overview of your department" />
+      <PageHeader
+        title="Admin dashboard"
+        subtitle="Overview of your department"
+        action={(
+          <div className="dashboard-actions">
+            <Link className="btn primary" to="/admin/students?new=1">Add student</Link>
+            <Link className="btn ghost" to="/admin/timetable">Manage timetable</Link>
+            <Link className="btn ghost" to="/admin/announcements?new=1">Post announcement</Link>
+          </div>
+        )}
+      />
       <div className="stat-grid">
         {cards.map((card) => <StatCard key={card.label} {...card} />)}
       </div>

@@ -8,8 +8,9 @@ const DAYS = [
   { key: 'SATURDAY', short: 'Sat' }
 ];
 
-export default function TimetableGrid({ slots = [], title = 'Time table' }) {
-  const todayIndex = new Date().getDay();
+export default function TimetableGrid({ slots = [], title = 'Timetable', todayDay }) {
+  const serverToday = DAYS.findIndex((day) => day.key === todayDay);
+  const todayIndex = serverToday >= 0 ? serverToday : new Date().getDay();
   const [index, setIndex] = useState(todayIndex);
   const day = DAYS[index].key;
   const rows = slots
@@ -30,7 +31,10 @@ export default function TimetableGrid({ slots = [], title = 'Time table' }) {
         {DAYS.map((item, i) => (
           <button
             key={item.key}
+            type="button"
             className={`day-pill ${i === index ? 'active' : ''} ${i === todayIndex ? 'is-today' : ''}`}
+            aria-pressed={i === index}
+            aria-current={i === todayIndex ? 'date' : undefined}
             onClick={() => setIndex(i)}
           >
             {item.short}
@@ -39,23 +43,38 @@ export default function TimetableGrid({ slots = [], title = 'Time table' }) {
       </div>
 
       {rows.length ? (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Time</th><th>Subject</th><th>Room</th><th>Semester</th></tr>
-            </thead>
-            <tbody>
-              {rows.map((slot) => (
-                <tr key={slot._id}>
-                  <td><strong>{slot.time}</strong></td>
-                  <td>{slot.subjectName || slot.subjectId || '—'}</td>
-                  <td>{slot.roomno || '—'}</td>
-                  <td>{slot.semesterId || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="table-wrap timetable-table">
+            <table>
+              <thead>
+                <tr><th>Time</th><th>Subject</th><th>Room</th><th>Semester</th></tr>
+              </thead>
+              <tbody>
+                {rows.map((slot) => (
+                  <tr key={slot._id}>
+                    <td><strong>{slot.time}</strong></td>
+                    <td>{slot.subjectName || slot.subjectId || '—'}</td>
+                    <td>{slot.roomno || '—'}</td>
+                    <td>{slot.semesterId || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="timetable-list" aria-label={`Classes for ${DAYS[index].short}`}>
+            {rows.map((slot) => (
+              <li key={slot._id}>
+                <span className="timetable-time">{slot.time}</span>
+                <div>
+                  <strong>{slot.subjectName || slot.subjectId || '—'}</strong>
+                  <small>
+                    {[slot.roomno && `Room ${slot.roomno}`, slot.semesterId].filter(Boolean).join(' · ') || 'Room not listed'}
+                  </small>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
       ) : (
         <Empty message={`No classes scheduled for ${DAYS[index].short}`} />
       )}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
@@ -10,13 +11,25 @@ const EMPTY = { title: '', content: '', courseId: '', date: '' };
 export default function Announcements() {
   const notices = useFetch('/api/announcements');
   const courses = useFetch('/api/courses');
-  const [editing, setEditing] = useState(null);
+  const [draft, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const createFromLink = searchParams.get('new') === '1';
+  const editing = draft ?? (createFromLink ? EMPTY : null);
 
   if (notices.loading) return <Loading />;
   if (notices.error) return <ErrorBox message={notices.error} onRetry={notices.reload} />;
+
+  const closeEditor = () => {
+    setEditing(null);
+    if (createFromLink) {
+      const params = new URLSearchParams(searchParams);
+      params.delete('new');
+      setSearchParams(params, { replace: true });
+    }
+  };
 
   const save = async (event) => {
     event.preventDefault();
@@ -27,7 +40,7 @@ export default function Announcements() {
       if (!payload.date) delete payload.date;
       if (editing._id) await api.put(`/api/announcements/${editing._id}`, payload);
       else await api.post('/api/announcements', payload);
-      setEditing(null);
+      closeEditor();
       notices.reload();
     } catch (err) {
       setError(apiMessage(err, 'Could not save announcement'));
@@ -71,7 +84,7 @@ export default function Announcements() {
       <Alert type="error" message={error} onClose={() => setError('')} />
       <DataTable columns={columns} rows={notices.data} empty="No announcements yet" />
       {editing && (
-        <Modal title={editing._id ? 'Edit announcement' : 'Add announcement'} onClose={() => setEditing(null)}>
+        <Modal title={editing._id ? 'Edit announcement' : 'Add announcement'} onClose={closeEditor}>
           <form onSubmit={save} className="form-grid">
             <Field label="Title"><input value={editing.title || ''} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
             <Field label="Course">
@@ -83,7 +96,7 @@ export default function Announcements() {
             <Field label="Content"><textarea rows="4" required value={editing.content || ''} onChange={(e) => setEditing({ ...editing, content: e.target.value })} /></Field>
             <Field label="Date"><input type="date" value={editing.date || ''} onChange={(e) => setEditing({ ...editing, date: e.target.value })} /></Field>
             <div className="form-actions">
-              <button type="button" className="btn ghost" onClick={() => setEditing(null)}>Cancel</button>
+              <button type="button" className="btn ghost" onClick={closeEditor}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
             </div>
           </form>

@@ -11,7 +11,7 @@ export default function StudentTimetable() {
   return (
     <>
       <PageHeader title="Time table" subtitle="Browse your weekly class schedule" />
-      <TimetableGrid slots={data.timetable || []} title="Weekly schedule" />
+      <TimetableGrid slots={data.timetable || []} title="Weekly schedule" todayDay={data.today} />
     </>
   );
 }

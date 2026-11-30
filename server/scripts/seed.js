@@ -21,6 +21,14 @@ import Event from '../src/models/Event.js';
 import LeaveRequest from '../src/models/LeaveRequest.js';
 import AcademicSession from '../src/models/AcademicSession.js';
 import Marks from '../src/models/Marks.js';
+import Book from '../src/models/Book.js';
+import HostelRoom from '../src/models/HostelRoom.js';
+import Bus from '../src/models/Bus.js';
+import BookIssue from '../src/models/BookIssue.js';
+import HostelAllocation from '../src/models/HostelAllocation.js';
+import HostelComplaint from '../src/models/HostelComplaint.js';
+import TransportPass from '../src/models/TransportPass.js';
+import PasswordResetRequest from '../src/models/PasswordResetRequest.js';
 
 dotenv.config();
 
@@ -33,7 +41,8 @@ async function seed() {
   const collections = [
     Admin, Student, Faculty, Course, Semester, Subject, FacultySubject,
     Timetable, Attendance, Announcement, FacultyAssignment, Assignment, Exam,
-    Hod, Dean, Notification, Event, LeaveRequest, AcademicSession, Marks
+    Hod, Dean, Notification, Event, LeaveRequest, AcademicSession, Marks,
+    Book, HostelRoom, Bus, BookIssue, HostelAllocation, HostelComplaint, TransportPass, PasswordResetRequest
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
@@ -239,6 +248,31 @@ async function seed() {
       type: 'Permission', fromDate: date('2026-11-28'), toDate: date('2026-11-28'),
       reason: 'Medical appointment', status: 'Approved', reviewedBy: 'HD1', reviewedAt: date('2026-11-25'), remark: 'Approved'
     }
+  ]);
+
+  // --- Library demo data ---
+  await Book.create([
+    { title: 'Data Structures and Algorithms', author: 'Narasimha Karumanchi', isbn: '9788120349387', category: 'Computer Science', publisher: 'CareerMonk', year: '2017', rack: 'A-12', copies: 5, available: 5 },
+    { title: 'Database Management Systems', author: 'Raghu Ramakrishnan', isbn: '9780073375632', category: 'Computer Science', publisher: 'McGraw Hill', year: '2014', rack: 'B-04', copies: 4, available: 4 },
+    { title: 'Engineering Mathematics', author: 'B. S. Grewal', isbn: '9788131808153', category: 'Mathematics', publisher: 'Khanna Publishers', year: '2018', rack: 'C-09', copies: 6, available: 6 }
+  ]);
+
+  // --- Hostel demo data ---
+  const rooms = [];
+  ['B-101', 'B-102', 'G-201'].forEach((roomNo, i) => rooms.push({
+    roomNo,
+    hostelName: roomNo.startsWith('G') ? 'Girls Hostel' : 'Boys Hostel',
+    capacity: 2,
+    occupants: [],
+    feePerMonth: 1500,
+    status: 'Available'
+  }));
+  await HostelRoom.create(rooms);
+
+  // --- Transport demo data ---
+  await Bus.create([
+    { busNo: 'BUS-01', routeName: 'University → City Centre', driverName: 'R. Kumar', capacity: 40, timing: '08:00 AM', stoppages: ['Main Gate', 'City Centre', 'Railway Station'], status: 'Active' },
+    { busNo: 'BUS-02', routeName: 'University → Satellite Campus', driverName: 'S. Ali', capacity: 35, timing: '09:00 AM', stoppages: ['Main Gate', 'Satellite Campus'], status: 'Active' }
   ]);
 
   console.log('Seed complete');
