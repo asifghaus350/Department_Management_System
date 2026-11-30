@@ -18,10 +18,10 @@ import Event from '../models/Event.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Exam from '../models/Exam.js';
 import { sendError } from '../utils/crud.js';
+import { feeStatusFor } from '../utils/fees.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const dayName = () => new Date().toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
-const isoDay = (date) => new Date(date).toISOString().slice(0, 10);
 
 export async function adminDashboard(req, res) {
   try {
@@ -67,9 +67,10 @@ export async function studentDashboard(req, res) {
       Timetable.find({ semesterId: student.semesterId }).lean()
     ]);
 
+    // Same rule as the student Attendance page: every record is one class session.
     const attendance = subjects.map((subject) => {
       const own = records.filter((r) => r.subjectId === subject.subjectId);
-      const total = new Set(own.map((r) => isoDay(r.attendanceDate))).size;
+      const total = own.length;
       const present = own.filter((r) => r.status === 'Present').length;
       return {
         subjectId: subject.subjectId,
@@ -82,7 +83,7 @@ export async function studentDashboard(req, res) {
 
     const [assignments, exams, events] = await Promise.all([
       Assignment.find({ rollno }).select('completionStatus -_id').lean(),
-      Exam.find().sort({ date: 1 }).limit(3).lean(),
+      Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).sort({ date: 1 }).limit(3).lean(),
       Event.find({ $or: [{ audience: 'all' }, { audience: 'student' }] }).sort({ date: 1 }).limit(4).lean()
     ]);
 
@@ -126,7 +127,8 @@ export async function studentDashboard(req, res) {
         attendance: avgAttendance,
         assignments: assignments.length,
         pendingAssignments: assignments.filter((a) => a.completionStatus === 'Incomplete').length,
-        exams: exams.length
+        exams: exams.length,
+        fee: (await feeStatusFor([student]))[student.rollno]
       },
       today
     });

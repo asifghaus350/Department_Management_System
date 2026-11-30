@@ -1,3 +1,5 @@
+import { summarizeAttendance } from '../utils/attendance.js';
+import { getSettings } from '../utils/settings.js';
 import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
@@ -47,5 +49,54 @@ export async function attendanceReport(req, res) {
     });
   } catch (error) {
     sendError(res, error, 'Could not generate report');
+  }
+}
+
+// GET /api/reports/shortage?courseId=&semesterId=&threshold=
+// One row per student x subject whose attendance is below the threshold.
+export async function shortageReport(req, res) {
+  try {
+    const settings = await getSettings();
+    const threshold = Number(req.query.threshold) || settings.minAttendance;
+    const studentQuery = {};
+    if (req.user.role === 'hod') studentQuery.courseId = req.user.departmentId;
+    else if (req.query.courseId) studentQuery.courseId = req.query.courseId;
+    if (req.query.semesterId) studentQuery.semesterId = req.query.semesterId;
+
+    const students = await Student.find(studentQuery).select('rollno name courseId semesterId -_id').lean();
+    const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
+    const [subjects, records] = await Promise.all([
+      Subject.find({ semesterId: { $in: semesterIds } }).lean(),
+      Attendance.find({ rollno: { $in: students.map((s) => s.rollno) } }).lean()
+    ]);
+
+    const rows = [];
+    students.forEach((student) => {
+      const own = records.filter((r) => r.rollno === student.rollno);
+      const semSubjects = subjects.filter((s) => s.semesterId === student.semesterId);
+      summarizeAttendance(own, semSubjects, threshold).subjects
+        .filter((s) => s.short)
+        .forEach((s) => rows.push({
+          rollno: student.rollno,
+          studentName: student.name,
+          courseId: student.courseId,
+          semesterId: student.semesterId,
+          subjectId: s.subjectId,
+          subjectName: s.subjectName,
+          present: s.present,
+          total: s.total,
+          percentage: s.percentage,
+          needed: s.needed
+        }));
+    });
+    rows.sort((a, b) => a.percentage - b.percentage);
+    res.json({
+      threshold,
+      rows,
+      studentsShort: new Set(rows.map((r) => r.rollno)).size,
+      studentsChecked: students.length
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not generate shortage report');
   }
 }

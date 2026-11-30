@@ -69,8 +69,17 @@ export default function StudentDashboard() {
       <div className="stat-grid four">
         <StatCard label="Avg. attendance" value={`${quickStats.attendance ?? 0}%`} hint="Across subjects" tone="primary" />
         <StatCard label="Assignments" value={quickStats.assignments ?? 0} hint={`${quickStats.pendingAssignments ?? 0} pending`} tone="amber" />
-        <StatCard label="Upcoming exams" value={quickStats.exams ?? 0} hint="Scheduled" tone="rose" />
-        <StatCard label="Classes today" value={todayCount} hint={today?.toLowerCase()} tone="teal" />
+        <StatCard
+          label="Fee due"
+          value={quickStats.fee?.configured ? `₹${Number(quickStats.fee.balance).toLocaleString('en-IN')}` : '—'}
+          hint={!quickStats.fee?.configured
+            ? 'Fee not published'
+            : quickStats.fee.balance
+              ? `${quickStats.fee.status === 'Overdue' ? 'Overdue since' : 'Due by'} ${new Date(quickStats.fee.dueDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}`
+              : 'All paid'}
+          tone={quickStats.fee?.balance ? 'rose' : 'teal'}
+        />
+        <StatCard label="Classes today" value={todayCount} hint={today ? today.charAt(0) + today.slice(1).toLowerCase() : ''} tone="teal" />
       </div>
 
       {/* Attendance */}

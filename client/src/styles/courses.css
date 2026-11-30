@@ -83,6 +83,7 @@
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cs-subject-name { font-size: 13px; }
+.cs-subject-meta { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
 
 .cs-empty { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 48px 20px; }
 .cs-empty strong { font-size: 15px; }

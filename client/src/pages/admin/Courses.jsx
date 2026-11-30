@@ -106,7 +106,10 @@ export default function Courses() {
     if (type === 'subject') {
       setEditing({
         type,
-        data: { subjectId: '', name: '', semesterId: activeSem && !activeSem.virtual ? activeSem.semesterId : '' }
+        data: {
+          subjectId: '', name: '', semesterId: activeSem && !activeSem.virtual ? activeSem.semesterId : '',
+          credits: 4, type: 'Theory', syllabusUrl: ''
+        }
       });
     }
   };
@@ -230,6 +233,18 @@ export default function Courses() {
               <Field label="Subject name">
                 <input required value={data.name} onChange={(e) => setData('name', e.target.value)} />
               </Field>
+              <Field label="Type">
+                <select value={data.type || 'Theory'} onChange={(e) => setData('type', e.target.value)}>
+                  {['Theory', 'Lab', 'Elective', 'Project'].map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </Field>
+              <Field label="Credits">
+                <input type="number" min="0" max="30" value={data.credits ?? 0} onChange={(e) => setData('credits', e.target.value)} />
+              </Field>
+              <div className="field full">
+                <span>Syllabus link (PDF / Drive)</span>
+                <input type="url" placeholder="https://…" value={data.syllabusUrl || ''} onChange={(e) => setData('syllabusUrl', e.target.value)} />
+              </div>
             </>
           )}
           <div className="form-actions">
@@ -374,7 +389,12 @@ export default function Courses() {
                       {shownSubjects.map((s) => (
                         <li key={s._id}>
                           <span className="cs-subject-code">{s.subjectId}</span>
-                          <span className="cs-subject-name">{s.name}</span>
+                          <span className="cs-subject-name">
+                            {s.name}
+                            <small className="cs-subject-meta">
+                              {s.type || 'Theory'} · {s.credits || 0} credits{s.syllabusUrl ? ' · syllabus ✓' : ''}
+                            </small>
+                          </span>
                           <span className="row-actions">
                             <button className="btn small ghost" onClick={() => openEdit('subject', s)}>Edit</button>
                             <button className="btn small danger-ghost" onClick={() => setDeleting({ type: 'subject', data: s })}>Delete</button>

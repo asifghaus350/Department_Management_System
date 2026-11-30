@@ -2,6 +2,7 @@ import Course from '../models/Course.js';
 import Semester from '../models/Semester.js';
 import Subject from '../models/Subject.js';
 import Exam from '../models/Exam.js';
+import Student from '../models/Student.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
 
 export const courses = crudHandlers(Course, 'courseId');
@@ -24,9 +25,19 @@ export async function listSubjects(req, res) {
   }
 }
 
+// Students only see the date sheet of their own semester's subjects.
 export async function listExams(req, res) {
   try {
-    res.json(await Exam.find().sort({ date: 1 }).lean());
+    const query = {};
+    if (req.user.role === 'student') {
+      const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId').lean();
+      const own = await Subject.find({ semesterId: student?.semesterId }).select('subjectId -_id').lean();
+      query.subjectId = { $in: own.map((s) => s.subjectId) };
+    } else if (req.query.semesterId) {
+      const own = await Subject.find({ semesterId: req.query.semesterId }).select('subjectId -_id').lean();
+      query.subjectId = { $in: own.map((s) => s.subjectId) };
+    }
+    res.json(await Exam.find(query).sort({ date: 1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch exams');
   }

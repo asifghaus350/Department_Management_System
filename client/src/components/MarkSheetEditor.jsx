@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react';
+import api, { apiMessage } from '../api/http';
+import useFetch from '../api/useFetch';
+import { Alert, ErrorBox, Loading } from './UI';
+import '../styles/portal.css';
+
+// Grid to enter marks of one subject. Faculty: save draft / submit. Admin: always editable.
+export default function MarkSheetEditor({ subjectId, isAdmin = false, onChanged }) {
+  const { data, loading, error, reload } = useFetch(`/api/marks/${encodeURIComponent(subjectId)}`);
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    if (!data) return;
+    setRows(data.students.map((s) => ({
+      rollno: s.rollno,
+      name: s.name,
+      absent: s.absent,
+      scores: Object.fromEntries(data.scheme.components.map((c) => [c.key, s.scores?.[c.key] ?? '']))
+    })));
+    setDirty(false);
+  }, [data]);
+
+  if (loading && !data) return <Loading />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
+  if (!data) return null;
+
+  const { scheme, status, locked, subject } = data;
+  const max = scheme.components.reduce((n, c) => n + c.max, 0);
+  const readOnly = locked && !isAdmin;
+
+  const setScore = (i, key, value) => {
+    setRows(rows.map((r, idx) => (idx === i ? { ...r, scores: { ...r.scores, [key]: value } } : r)));
+    setDirty(true);
+  };
+  const setAbsent = (i, absent) => {
+    setRows(rows.map((r, idx) => (idx === i ? { ...r, absent } : r)));
+    setDirty(true);
+  };
+
+  const invalid = (c, v) => v !== '' && (Number.isNaN(Number(v)) || Number(v) < 0 || Number(v) > c.max);
+  const totalOf = (r) => scheme.components.reduce((n, c) => n + (Number(r.scores[c.key]) || 0), 0);
+  const filled = rows.filter((r) => r.absent || scheme.components.every((c) => r.scores[c.key] !== '')).length;
+
+  const save = async (submit) => {
+    setBusy(true);
+    setMessage('');
+    setErrorMessage('');
+    try {
+      const { data: res } = await api.put(`/api/marks/${encodeURIComponent(subjectId)}`, {
+        submit,
+        entries: rows.map((r) => ({ rollno: r.rollno, absent: r.absent, scores: r.scores }))
+      });
+      setMessage(res.message);
+      reload();
+      onChanged?.();
+    } catch (err) {
+      setErrorMessage(apiMessage(err, 'Could not save marks'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div>
+      <div className="pt-toolbar" style={{ alignItems: 'center' }}>
+        <div>
+          <strong>{subject.name}</strong> <span className="pt-code">{subject.subjectId}</span>
+          <div className="muted-sm">
+            {scheme.components.map((c) => `${c.name} ${c.max}`).join(' + ')} = {max} · pass {scheme.passPercent}%
+          </div>
+        </div>
+        <span className="spacer" />
+        <span className={`badge ${status === 'Submitted' ? 'success' : 'warning'}`}>{status}</span>
+        {scheme.published && <span className="badge primary">Result published</span>}
+        <span className="muted-sm">{filled}/{rows.length} filled</span>
+      </div>
+
+      <Alert message={message} onClose={() => setMessage('')} />
+      <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+      {readOnly && (
+        <div className="pt-hint info" style={{ marginBottom: 12 }}>
+          {scheme.published ? 'Results are published.' : 'Marks are submitted.'} Ask the admin to unlock if a correction is needed.
+        </div>
+      )}
+
+      {!rows.length ? (
+        <div className="pt-hint warn">No students in this subject's semester.</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Roll no</th>
+                <th>Name</th>
+                {scheme.components.map((c) => <th key={c.key} style={{ textAlign: 'center' }}>{c.name}<br /><span className="muted-sm">/ {c.max}</span></th>)}
+                <th style={{ textAlign: 'center' }}>Total<br /><span className="muted-sm">/ {max}</span></th>
+                <th style={{ textAlign: 'center' }}>Absent</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.rollno} className={r.absent ? 'pt-absent' : ''}>
+                  <td className="mono">{r.rollno}</td>
+                  <td>{r.name}</td>
+                  {scheme.components.map((c) => (
+                    <td key={c.key} style={{ textAlign: 'center' }}>
+                      <input
+                        className={`pt-table-input ${invalid(c, r.scores[c.key]) ? 'bad' : ''}`}
+                        type="number"
+                        min="0"
+                        max={c.max}
+                        step="0.5"
+                        value={r.scores[c.key]}
+                        disabled={readOnly || r.absent}
+                        onChange={(e) => setScore(i, c.key, e.target.value)}
+                      />
+                    </td>
+                  ))}
+                  <td style={{ textAlign: 'center' }}><strong>{r.absent ? 'AB' : totalOf(r)}</strong></td>
+                  <td style={{ textAlign: 'center' }}>
+                    <input type="checkbox" checked={r.absent} disabled={readOnly} onChange={(e) => setAbsent(i, e.target.checked)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!readOnly && rows.length > 0 && (
+        <div className="form-actions" style={{ marginTop: 14 }}>
+          {dirty && <span className="muted-sm" style={{ marginRight: 'auto' }}>Unsaved changes</span>}
+          <button className="btn ghost" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save draft'}</button>
+          {(!isAdmin || status !== 'Submitted') && (
+            <button
+              className="btn primary"
+              disabled={busy || filled < rows.length}
+              title={filled < rows.length ? 'Fill marks for every student or mark them absent' : ''}
+              onClick={() => save(true)}
+            >
+              Submit marks
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

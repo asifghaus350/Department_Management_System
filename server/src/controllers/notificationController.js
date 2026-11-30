@@ -18,7 +18,10 @@ export async function listNotifications(req, res) {
     if (req.user.departmentId) {
       query.$or.push({ departmentId: req.user.departmentId });
     }
-    const rows = await Notification.find(query).sort({ createdAt: -1 }).limit(50).lean();
+    const personal = {
+      $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }]
+    };
+    const rows = await Notification.find({ $and: [query, personal] }).sort({ createdAt: -1 }).limit(50).lean();
     res.json(visible(rows, req.user));
   } catch (error) {
     sendError(res, error, 'Could not fetch notifications');
