@@ -15,7 +15,7 @@ const FIELD_META = {
   address: { label: 'Address', type: 'text', placeholder: 'Permanent / local address' },
   emergencyContactName: { label: 'Emergency contact name', type: 'text', placeholder: 'Full name' },
   emergencyContactPhone: { label: 'Emergency contact number', type: 'tel', placeholder: 'Mobile number' },
-  photo: { label: 'Profile photo', type: 'url', placeholder: 'https://... or upload below', hint: 'Upload an image (max 5 MB) or paste a direct image link.' },
+  photo: { label: 'Profile photo', type: 'text', hint: 'Choose a photo from your gallery or take one with the camera (max 5 MB).' },
   researchInterest: { label: 'Research interest', type: 'text', placeholder: 'e.g. Machine Learning' },
   officeHours: { label: 'Office hours', type: 'text', placeholder: 'e.g. Mon-Fri, 10:00-12:00' },
   cabin: { label: 'Cabin / room', type: 'text', placeholder: 'e.g. C-204' },
@@ -293,8 +293,9 @@ export default function Profile() {
         onChange={(e) => setField(key, e.target.value)}
       />
     );
+    const Wrapper = key === 'photo' ? 'div' : 'label';
     return (
-      <label className={`pf-input ${key === 'photo' ? 'wide' : ''}`} key={key}>
+      <Wrapper className={`pf-input ${key === 'photo' ? 'wide' : ''}`} key={key}>
         <span className="pf-input-label">{meta.label}</span>
         {key === 'photo' ? (
           <div className="pf-photo-row">
@@ -302,16 +303,19 @@ export default function Profile() {
               {value ? <img src={value} alt="" /> : initial}
             </div>
             <div className="pf-photo-actions">
-              {input}
               <label className="btn small ghost pf-upload-btn">
-                Upload image
+                🖼 Gallery
                 <input type="file" accept="image/*" onChange={uploadPhotoFile} hidden />
+              </label>
+              <label className="btn small ghost pf-upload-btn">
+                📷 Camera
+                <input type="file" accept="image/*" capture="environment" onChange={uploadPhotoFile} hidden />
               </label>
             </div>
           </div>
         ) : input}
         {meta.hint && <small className="pf-hint">{meta.hint}</small>}
-      </label>
+      </Wrapper>
     );
   };
 
