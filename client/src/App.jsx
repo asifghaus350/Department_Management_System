@@ -18,6 +18,12 @@ import AdminResults from './pages/admin/Results';
 import AdminExams from './pages/admin/Exams';
 import Academic from './pages/admin/Academic';
 import AttendanceAdmin from './pages/admin/AttendanceAdmin';
+import Certificates from './pages/Certificates';
+import FacultyMaterials from './pages/faculty/Materials';
+import FacultyFeedback from './pages/faculty/Feedback';
+import StudentMaterials from './pages/student/Materials';
+import StudentFeedback from './pages/student/Feedback';
+import HodResults from './pages/hod/Results';
 
 import StudentDashboard from './pages/student/Dashboard';
 import StudentTimetable from './pages/student/Timetable';
@@ -78,6 +84,7 @@ export default function App() {
         <Route path="results" element={<AdminResults />} />
         <Route path="reports" element={<Reports />} />
         <Route path="events" element={<Events />} />
+        <Route path="certificates" element={<Certificates />} />
         {commonRoutes}
       </Route>
 
@@ -92,6 +99,9 @@ export default function App() {
         <Route path="exams" element={<Exams />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="events" element={<Events />} />
+        <Route path="materials" element={<StudentMaterials />} />
+        <Route path="feedback" element={<StudentFeedback />} />
+        <Route path="certificates" element={<Certificates />} />
         {commonRoutes}
       </Route>
 
@@ -103,11 +113,15 @@ export default function App() {
         <Route path="timetable" element={<FacultyTimetable />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="events" element={<Events />} />
+        <Route path="materials" element={<FacultyMaterials />} />
+        <Route path="feedback" element={<FacultyFeedback />} />
         {commonRoutes}
       </Route>
 
       <Route path="/hod" element={<ProtectedRoute roles={['hod']}><Layout role="hod" /></ProtectedRoute>}>
         <Route index element={<HodDashboard />} />
+        <Route path="results" element={<HodResults />} />
+        <Route path="certificates" element={<Certificates />} />
         <Route path="people" element={<HodPeople />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="reports" element={<Reports />} />

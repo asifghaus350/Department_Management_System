@@ -19,7 +19,8 @@ const NAVIGATION = {
     { to: '/admin/management', label: 'Management', icon: '⚑' },
     { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
     { to: '/admin/reports', label: 'Reports', icon: '◫' },
-    { to: '/admin/events', label: 'Events', icon: '▣' }
+    { to: '/admin/events', label: 'Events', icon: '▣' },
+    { to: '/admin/certificates', label: 'Certificates', icon: '▣' }
   ],
   student: [
     { to: '/student', label: 'Dashboard', icon: '▦', end: true },
@@ -31,7 +32,10 @@ const NAVIGATION = {
     { to: '/student/results', label: 'Results', icon: '★' },
     { to: '/student/fees', label: 'Fees', icon: '₹' },
     { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
-    { to: '/student/events', label: 'Events', icon: '▣' }
+    { to: '/student/events', label: 'Events', icon: '▣' },
+    { to: '/student/materials', label: 'Study Material', icon: '▤' },
+    { to: '/student/feedback', label: 'Feedback', icon: '★' },
+    { to: '/student/certificates', label: 'Certificates', icon: '▣' }
   ],
   faculty: [
     { to: '/faculty', label: 'Dashboard', icon: '▦', end: true },
@@ -40,10 +44,14 @@ const NAVIGATION = {
     { to: '/faculty/marks', label: 'Marks Entry', icon: '★' },
     { to: '/faculty/timetable', label: 'Time Table', icon: '▦' },
     { to: '/faculty/leave', label: 'Leave / OD', icon: '✉' },
-    { to: '/faculty/events', label: 'Events', icon: '▣' }
+    { to: '/faculty/events', label: 'Events', icon: '▣' },
+    { to: '/faculty/materials', label: 'Notes / Material', icon: '▤' },
+    { to: '/faculty/feedback', label: 'Feedback', icon: '★' }
   ],
   hod: [
     { to: '/hod', label: 'Dashboard', icon: '▦', end: true },
+    { to: '/hod/results', label: 'Department Results', icon: '★' },
+    { to: '/hod/certificates', label: 'Certificates', icon: '▣' },
     { to: '/hod/people', label: 'People', icon: '◉' },
     { to: '/hod/leave', label: 'Approvals', icon: '✓' },
     { to: '/hod/reports', label: 'Reports', icon: '◫' },

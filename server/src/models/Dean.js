@@ -9,7 +9,8 @@ const deanSchema = new mongoose.Schema(
     phone: { type: String, trim: true },
     dob: { type: Date },
     qualification: { type: String, trim: true },
-    address: { type: String, trim: true }
+    address: { type: String, trim: true },
+    photo: { type: String, trim: true }
   },
   { timestamps: true }
 );

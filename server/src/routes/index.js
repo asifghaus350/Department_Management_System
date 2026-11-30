@@ -20,7 +20,8 @@ import {
   listAllAttendance, updateAttendanceRecord, deleteAttendanceRecord
 } from '../controllers/attendanceController.js';
 import {
-  listAssignments, listMasterAssignments, createAssignment, updateAssignment, removeAssignment
+  listAssignments, listMasterAssignments, createAssignment, updateAssignment, removeAssignment,
+  submitAssignmentFile
 } from '../controllers/assignmentController.js';
 import {
   adminDashboard, studentDashboard, facultyDashboard, hodDashboard, deanDashboard
@@ -46,7 +47,13 @@ import {
 import {
   getAdmitSettings, saveAdmitSettings, eligibilityList, addOverride, removeOverride, myAdmitCard
 } from '../controllers/admitController.js';
-import { getProfile, updateProfile } from '../controllers/profileController.js';
+import { getProfile, updateProfile, uploadPhoto } from '../controllers/profileController.js';
+import { listMaterials, createMaterial, removeMaterial } from '../controllers/materialController.js';
+import { saveFeedback, listFeedback, feedbackSummary, facultyForFeedback } from '../controllers/feedbackController.js';
+import {
+  createCertificateRequest, listCertificateRequests, reviewCertificateRequest, printCertificate
+} from '../controllers/certificateController.js';
+import { departmentResults } from '../controllers/hodResultsController.js';
 import {
   createRequest, listMyRequests, listAllRequests, reviewRequest
 } from '../controllers/profileRequestController.js';
@@ -73,6 +80,7 @@ router.get('/auth/me', me);
 router.post('/auth/change-password', changePassword);
 router.get('/profile', getProfile);
 router.put('/profile', updateProfile);
+router.post('/profile/photo', uploadPhoto);
 
 // Profile change requests (approval workflow for sensitive fields)
 router.post('/profile-requests', createRequest);
@@ -176,6 +184,7 @@ router.get('/assignments/master', listMasterAssignments);
 router.get('/assignments', listAssignments);
 router.post('/assignments', faculty, createAssignment);
 router.put('/assignments/:id', updateAssignment);
+router.post('/assignments/:id/submit', student, submitAssignmentFile);
 router.delete('/assignments/:id', faculty, removeAssignment);
 
 // Notifications & events
@@ -227,6 +236,26 @@ router.get('/marks/subjects', faculty, facultyMarkSubjects);
 router.get('/marks/:subjectId', requireRole('admin', 'faculty'), getMarkSheet);
 router.put('/marks/:subjectId', requireRole('admin', 'faculty'), saveMarkSheet);
 router.post('/marks/:subjectId/unlock', admin, unlockMarkSheet);
+
+// Notes / study material
+router.get('/materials', listMaterials);
+router.post('/materials', requireRole('faculty', 'admin', 'hod'), createMaterial);
+router.delete('/materials/:id', requireRole('faculty', 'admin', 'hod'), removeMaterial);
+
+// Student feedback about faculty
+router.post('/feedback', student, saveFeedback);
+router.get('/feedback/faculty-list', requireRole('student', 'faculty', 'hod', 'admin', 'dean'), facultyForFeedback);
+router.get('/feedback', listFeedback);
+router.get('/feedback/summary', requireRole('faculty', 'hod', 'admin', 'dean'), feedbackSummary);
+
+// Certificate requests (bonafide, TC, migration, character)
+router.post('/certificates', student, createCertificateRequest);
+router.get('/certificates', requireRole('student', 'hod', 'admin', 'dean'), listCertificateRequests);
+router.get('/certificates/:id/print', requireRole('student', 'hod', 'admin', 'dean'), printCertificate);
+router.put('/certificates/:id/review', leadership, reviewCertificateRequest);
+
+// HOD department result dashboard
+router.get('/results/department', requireRole('hod', 'admin', 'dean'), departmentResults);
 
 // Admit card
 router.get('/admit/me', student, myAdmitCard);

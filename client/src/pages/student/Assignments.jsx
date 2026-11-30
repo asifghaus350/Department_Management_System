@@ -9,6 +9,8 @@ export default function Assignments() {
   const [errorMessage, setErrorMessage] = useState('');
   const [filter, setFilter] = useState('all');
   const [answers, setAnswers] = useState({});
+  const [files, setFiles] = useState({});
+  const [submitting, setSubmitting] = useState('');
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
@@ -28,6 +30,27 @@ export default function Assignments() {
       setMessage('Answer saved');
     } catch (err) {
       setErrorMessage(apiMessage(err, 'Could not save answer'));
+    }
+  };
+
+  const submitFile = async (item) => {
+    const file = files[item._id];
+    if (!file) return;
+    setSubmitting(item._id);
+    setMessage('');
+    setErrorMessage('');
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const { data: updated } = await api.post(`/api/assignments/${item._id}/submit`, body, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      setData((current) => current.map((row) => (row._id === updated._id ? updated : row)));
+      setMessage('Assignment file submitted');
+    } catch (err) {
+      setErrorMessage(apiMessage(err, 'Could not submit file'));
+    } finally {
+      setSubmitting('');
     }
   };
 
@@ -71,6 +94,28 @@ export default function Assignments() {
               value={answers[item._id] ?? item.answer ?? ''}
               onChange={(e) => setAnswers({ ...answers, [item._id]: e.target.value })}
             />
+            <div className="assignment-file-row">
+              <label className="btn small ghost file-btn">
+                {files[item._id] ? files[item._id].name : 'Choose file'}
+                <input
+                  type="file" hidden accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.zip"
+                  onChange={(e) => setFiles({ ...files, [item._id]: e.target.files?.[0] || null })}
+                />
+              </label>
+              <button
+                className="btn small primary"
+                disabled={!files[item._id] || submitting === item._id}
+                onClick={() => submitFile(item)}
+              >
+                {submitting === item._id ? 'Uploading…' : 'Submit file'}
+              </button>
+              {item.submissionFile && (
+                <a className="assignment-file-link" href={item.submissionFile} target="_blank" rel="noreferrer">
+                  📎 {item.submissionName || 'View submitted file'}
+                </a>
+              )}
+              {item.submittedAt && <small className="muted">Submitted {new Date(item.submittedAt).toLocaleString()}</small>}
+            </div>
             <div className="assignment-actions">
               <button className="btn ghost" onClick={() => saveAnswer(item)}>Save answer</button>
               <button className="btn primary" onClick={() => toggleStatus(item)}>

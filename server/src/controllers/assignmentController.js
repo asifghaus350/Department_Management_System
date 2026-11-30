@@ -4,6 +4,7 @@ import FacultyAssignment from '../models/FacultyAssignment.js';
 import Subject from '../models/Subject.js';
 import Student from '../models/Student.js';
 import { sendError } from '../utils/crud.js';
+import { uploadAssignment } from '../config/upload.js';
 
 export async function listAssignments(req, res) {
   try {
@@ -100,6 +101,31 @@ export async function updateAssignment(req, res) {
     sendError(res, error, 'Could not update assignment');
   }
 }
+
+export const submitAssignmentFile = [
+  uploadAssignment.single('file'),
+  async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: 'Please choose a file' });
+      const doc = await Assignment.findOneAndUpdate(
+        { _id: req.params.id, rollno: req.user.identifier },
+        {
+          $set: {
+            submissionFile: `/uploads/${req.file.filename}`,
+            submissionName: req.file.originalname,
+            submittedAt: new Date(),
+            completionStatus: 'Complete'
+          }
+        },
+        { new: true, runValidators: true }
+      ).lean();
+      if (!doc) return res.status(404).json({ message: 'Assignment not found' });
+      res.json(doc);
+    } catch (error) {
+      sendError(res, error, 'Could not submit assignment file');
+    }
+  }
+];
 
 export async function removeAssignment(req, res) {
   try {

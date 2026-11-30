@@ -416,8 +416,15 @@ textarea { resize: vertical; }
 .assignment-top small { color: var(--muted); }
 .assignment-card p { color: var(--muted); }
 .assignment-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.assignment-file-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.assignment-file-row .file-btn { cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assignment-file-link { color: var(--primary); font-size: 12px; font-weight: 500; }
+.assignment-file-row small { font-size: 11px; margin-left: auto; }
 
 /* -------- Responsive -------- */
+.rating-stars { color: var(--amber); letter-spacing: 1px; white-space: nowrap; }
+.rating-stars span { color: var(--border); }
+
 /* ---------- Bulk import ---------- */
 .bulk-drop {
   border: 1px dashed var(--border); border-radius: 12px; padding: 22px; text-align: center;

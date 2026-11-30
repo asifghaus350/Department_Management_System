@@ -10,6 +10,9 @@ const assignmentSchema = new mongoose.Schema(
     description: { type: String, trim: true },
     dueDate: { type: Date },
     answer: { type: String, default: '' },
+    submissionFile: { type: String, trim: true },
+    submissionName: { type: String, trim: true },
+    submittedAt: { type: Date },
     completionStatus: { type: String, enum: ['Complete', 'Incomplete'], default: 'Incomplete' }
   },
   { timestamps: true }
