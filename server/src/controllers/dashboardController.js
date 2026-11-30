@@ -17,8 +17,10 @@ import Notification from '../models/Notification.js';
 import Event from '../models/Event.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Exam from '../models/Exam.js';
+import { summarizeAttendance } from '../utils/attendance.js';
 import { sendError } from '../utils/crud.js';
 import { feeStatusFor } from '../utils/fees.js';
+import { getSettings } from '../utils/settings.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const dayName = () => new Date().toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
@@ -58,32 +60,25 @@ export async function studentDashboard(req, res) {
     const student = await Student.findOne({ rollno }).select('-password').lean();
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    const [course, semester, subjects, announcements, records, timetable] = await Promise.all([
+    const [course, semester, subjects, announcements, records, timetable, settings] = await Promise.all([
       Course.findOne({ courseId: student.courseId }).select('courseId name -_id').lean(),
       Semester.findOne({ semesterId: student.semesterId }).select('semesterId name -_id').lean(),
       Subject.find({ semesterId: student.semesterId }).lean(),
       Announcement.find().sort({ date: -1 }).limit(5).lean(),
       Attendance.find({ rollno }).lean(),
-      Timetable.find({ semesterId: student.semesterId }).lean()
+      Timetable.find({ semesterId: student.semesterId }).lean(),
+      getSettings()
     ]);
 
-    // Same rule as the student Attendance page: every record is one class session.
-    const attendance = subjects.map((subject) => {
-      const own = records.filter((r) => r.subjectId === subject.subjectId);
-      const total = own.length;
-      const present = own.filter((r) => r.status === 'Present').length;
-      return {
-        subjectId: subject.subjectId,
-        subjectName: subject.name,
-        total,
-        present,
-        percentage: total ? Math.round((present / total) * 100) : 0
-      };
-    });
+    const { subjects: attendance, threshold: attendanceThreshold } =
+      summarizeAttendance(records, subjects, settings.minAttendance);
+    const todayDate = new Date();
+    todayDate.setUTCHours(0, 0, 0, 0);
 
     const [assignments, exams, events] = await Promise.all([
       Assignment.find({ rollno }).select('completionStatus -_id').lean(),
-      Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).sort({ date: 1 }).limit(3).lean(),
+      Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) }, date: { $gte: todayDate } })
+        .sort({ date: 1, time: 1 }).limit(3).lean(),
       Event.find({ $or: [{ audience: 'all' }, { audience: 'student' }] }).sort({ date: 1 }).limit(4).lean()
     ]);
 
@@ -118,6 +113,7 @@ export async function studentDashboard(req, res) {
     res.json({
       student: { ...student, courseName: course?.name || '', semesterName: semester?.name || '' },
       attendance,
+      attendanceThreshold,
       announcements,
       todayFaculty,
       timetable: enrichedTimetable,

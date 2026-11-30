@@ -35,6 +35,17 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 - **Academic sessions & promotion** — sessions like `2025-26` / `2026-27`; at year end students can be promoted from one semester/class to the next with a new session.
 - **School support** — courses can be typed as `B.Tech`, `M.Tech`, `PhD`, `Diploma`, `School` or `Other`. School courses use sessions/classes (e.g. Class 5–A) instead of semesters, with section and class-wise roll numbers and percentage/grade based marks.
 - **Bulk import** — students and marks can be uploaded in bulk from Excel (`.xlsx`) or CSV (`.csv`) from the Academic Setup page; marks flow into the existing mark sheets and results.
+- **Profile photo upload** — every role can upload a real image (max 5 MB) from the Profile page, or paste an image URL.
+- **Assignment file submission** — students can attach a PDF/DOC/image/ZIP to an assignment; the file is stored, marked submitted and linked from the assignment card.
+- **Notes / study material** — faculty upload notes, PDFs or reference files; students browse and download them by subject, HOD sees department-wide material.
+- **Student feedback** — students rate faculty (teaching, clarity, punctuality, communication) and add comments; faculty/HOD see aggregated rating summaries.
+- **HOD department result dashboard** — pass %, average marks, subject-wise performance, top students and at-risk students for the department.
+- **Certificate requests** — students request Bonafide / TC / Migration / Character certificates; HOD/admin review, approve and issue them, with a printable certificate.
+- **Library module** — book catalogue with copies/availability, admin issues and returns books, students see the catalogue and their borrowed books; overdue fines calculated automatically.
+- **Hostel module** — rooms with capacity/occupants, allocation and de-allocation, student complaints with resolution workflow.
+- **Transport module** — buses and routes, students/faculty apply for passes, admin activates/expires passes.
+- **Forgot password (admin reset)** — no email or OTP: a user submits a verified request with ID and reason, the admin resets the password manually from the Password Resets page.
+- **Automated testing** — `npm test` runs unit tests (Node test runner) and `npm run test:api` runs an integration smoke test against a running API; GitHub Actions runs the unit tests on every push.
 - **Profile settings** — editable contact details for every role.
 
 ### Student dashboard UI
@@ -141,6 +152,16 @@ Everything else requires `Authorization: Bearer <token>`.
 - `/academic-sessions`, `/students/promotion-preview`, `/students/promote` — sessions and promotion (admin)
 - `/students/bulk`, `/marks/bulk` — Excel/CSV bulk import (admin)
 - `/attendance/all`, `PUT|DELETE /attendance/:id` — admin/HOD attendance corrections
+- `POST /api/profile/photo` — multipart image upload (field `photo`)
+- `POST /api/assignments/:id/submit` — multipart assignment file (field `file`, student only)
+- `/materials` — faculty upload/download notes and study material (multipart field `file`)
+- `/feedback`, `/feedback/summary`, `/feedback/faculty-list` — feedback submission and ratings
+- `/results/department` — HOD result dashboard
+- `/certificates`, `PUT /certificates/:id/review`, `GET /certificates/:id/print` — certificate workflow
+- `/library/books`, `/library/issue`, `/library/return/:id`, `/library/issues` — library
+- `/hostel/rooms`, `/hostel/allocate`, `/hostel/deallocate/:id`, `/hostel/complaints` — hostel
+- `/transport/buses`, `/transport/passes` — transport
+- `POST /auth/reset-request` (public), `GET/PUT /auth/reset-requests` (admin) — password reset workflow
 
 ---
 
@@ -151,6 +172,10 @@ Everything else requires `Authorization: Bearer <token>`.
 - Roles / workflows API tests: **35/35 passed**
 - Registration API tests: **9/9 passed**
 - Academic setup / bulk import / attendance control tests: **14/14 passed**
+- Profile photo & assignment file upload tests: **8/8 passed**
+- Materials / feedback / certificates / HOD results tests: **15/15 passed**
+- Unit tests (`npm test`): **5/5 passed**
+- API integration smoke (`npm run test:api`): **40/40 passed**
 - Browser checks: all role dashboards and pages render with zero console errors; signup → login → dashboard verified for both student and faculty.
 
 ---
@@ -158,5 +183,6 @@ Everything else requires `Authorization: Bearer <token>`.
 ## Notes
 
 - Passwords are stored as bcrypt hashes; no credentials are hardcoded in the source (the legacy `root` / MySQL password is gone).
+- Uploaded files are stored in `server/uploads/` and served at `/uploads/...`; the folder is git-ignored. Max sizes: 5 MB for photos, 15 MB for assignment files.
 - Original JSP/Servlet code was intentionally removed in favour of the MERN implementation.
 - The database is seeded with realistic demo data (courses, semesters, subjects, faculty, students, attendance, assignments, exams, events, notices and leave requests).

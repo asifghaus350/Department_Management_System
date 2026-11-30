@@ -3,6 +3,7 @@ import { useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
 import Login from './pages/Login';
+import ForgotPassword from './pages/ForgotPassword';
 import ChangePassword from './pages/ChangePassword';
 
 import AdminDashboard from './pages/admin/Dashboard';
@@ -18,6 +19,19 @@ import AdminResults from './pages/admin/Results';
 import AdminExams from './pages/admin/Exams';
 import Academic from './pages/admin/Academic';
 import AttendanceAdmin from './pages/admin/AttendanceAdmin';
+import Certificates from './pages/Certificates';
+import FacultyMaterials from './pages/faculty/Materials';
+import FacultyFeedback from './pages/faculty/Feedback';
+import StudentMaterials from './pages/student/Materials';
+import StudentFeedback from './pages/student/Feedback';
+import HodResults from './pages/hod/Results';
+import AdminLibrary from './pages/admin/Library';
+import AdminHostel from './pages/admin/Hostel';
+import AdminTransport from './pages/admin/Transport';
+import PasswordRequests from './pages/admin/PasswordRequests';
+import StudentLibrary from './pages/student/Library';
+import StudentHostel from './pages/student/Hostel';
+import Transport from './pages/Transport';
 
 import StudentDashboard from './pages/student/Dashboard';
 import StudentTimetable from './pages/student/Timetable';
@@ -60,6 +74,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
 
       <Route path="/admin" element={<ProtectedRoute roles={['admin']}><Layout role="admin" /></ProtectedRoute>}>
@@ -78,6 +93,11 @@ export default function App() {
         <Route path="results" element={<AdminResults />} />
         <Route path="reports" element={<Reports />} />
         <Route path="events" element={<Events />} />
+        <Route path="certificates" element={<Certificates />} />
+        <Route path="library" element={<AdminLibrary />} />
+        <Route path="hostel" element={<AdminHostel />} />
+        <Route path="transport" element={<AdminTransport />} />
+        <Route path="password-requests" element={<PasswordRequests />} />
         {commonRoutes}
       </Route>
 
@@ -92,6 +112,12 @@ export default function App() {
         <Route path="exams" element={<Exams />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="events" element={<Events />} />
+        <Route path="materials" element={<StudentMaterials />} />
+        <Route path="feedback" element={<StudentFeedback />} />
+        <Route path="certificates" element={<Certificates />} />
+        <Route path="library" element={<StudentLibrary />} />
+        <Route path="hostel" element={<StudentHostel />} />
+        <Route path="transport" element={<Transport />} />
         {commonRoutes}
       </Route>
 
@@ -103,11 +129,16 @@ export default function App() {
         <Route path="timetable" element={<FacultyTimetable />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="events" element={<Events />} />
+        <Route path="materials" element={<FacultyMaterials />} />
+        <Route path="feedback" element={<FacultyFeedback />} />
+        <Route path="transport" element={<Transport />} />
         {commonRoutes}
       </Route>
 
       <Route path="/hod" element={<ProtectedRoute roles={['hod']}><Layout role="hod" /></ProtectedRoute>}>
         <Route index element={<HodDashboard />} />
+        <Route path="results" element={<HodResults />} />
+        <Route path="certificates" element={<Certificates />} />
         <Route path="people" element={<HodPeople />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="reports" element={<Reports />} />

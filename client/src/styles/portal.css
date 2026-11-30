@@ -103,6 +103,11 @@ tr.pt-absent td { opacity: .55; }
 
 @media print {
   body * { visibility: hidden !important; }
+  .modal::backdrop { display: none; }
+  .modal:has(.print-area) {
+    position: absolute; inset: 0; margin: 0; width: 100%;
+    max-width: none !important; max-height: none; overflow: visible;
+  }
   .print-area, .print-area * { visibility: visible !important; }
   .print-area { position: absolute; left: 0; top: 0; width: 100%; }
   .print-area .doc { border: 0; border-radius: 0; padding: 0; }

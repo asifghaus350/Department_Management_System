@@ -15,7 +15,7 @@ const FIELD_META = {
   address: { label: 'Address', type: 'text', placeholder: 'Permanent / local address' },
   emergencyContactName: { label: 'Emergency contact name', type: 'text', placeholder: 'Full name' },
   emergencyContactPhone: { label: 'Emergency contact number', type: 'tel', placeholder: 'Mobile number' },
-  photo: { label: 'Profile photo URL', type: 'url', placeholder: 'https://...', hint: 'Paste a direct link to a square image.' },
+  photo: { label: 'Profile photo', type: 'url', placeholder: 'https://... or upload below', hint: 'Upload an image (max 5 MB) or paste a direct image link.' },
   researchInterest: { label: 'Research interest', type: 'text', placeholder: 'e.g. Machine Learning' },
   officeHours: { label: 'Office hours', type: 'text', placeholder: 'e.g. Mon-Fri, 10:00-12:00' },
   cabin: { label: 'Cabin / room', type: 'text', placeholder: 'e.g. C-204' },
@@ -50,16 +50,19 @@ const PROFILE_GROUPS = {
   hod: [
     { title: 'Personal details', description: 'Your identity as recorded by the university.', fields: ['name', 'dob'] },
     { title: 'Employment details', description: 'Issued and verified by the department.', fields: ['hodId', 'departmentId', 'qualification', 'email'] },
-    { title: 'Contact details', description: 'How the department can reach you.', fields: ['phone', 'address'] }
+    { title: 'Contact details', description: 'How the department can reach you.', fields: ['phone', 'address'] },
+    { title: 'Profile photo', description: 'Shown on your profile and across the portal.', fields: ['photo'] }
   ],
   dean: [
     { title: 'Personal details', description: 'Your identity as recorded by the university.', fields: ['name', 'dob'] },
     { title: 'Employment details', description: 'Issued and verified by the university.', fields: ['deanId', 'qualification', 'email'] },
-    { title: 'Contact details', description: 'How the department can reach you.', fields: ['phone', 'address'] }
+    { title: 'Contact details', description: 'How the department can reach you.', fields: ['phone', 'address'] },
+    { title: 'Profile photo', description: 'Shown on your profile and across the portal.', fields: ['photo'] }
   ],
   admin: [
     { title: 'Account details', description: 'Your administrator identity.', fields: ['username', 'name'] },
-    { title: 'Contact details', description: 'Your contact number.', fields: ['phone'] }
+    { title: 'Contact details', description: 'Your contact number.', fields: ['phone'] },
+    { title: 'Profile photo', description: 'Shown on your profile and across the portal.', fields: ['photo'] }
   ]
 };
 
@@ -166,6 +169,28 @@ export default function Profile() {
   };
 
   const setField = (key, value) => setForm({ ...current, [key]: value });
+
+  const uploadPhotoFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    setMessage('');
+    setErrorMessage('');
+    try {
+      const body = new FormData();
+      body.append('photo', file);
+      const { data: updated } = await api.post('/api/profile/photo', body, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      setForm(updated);
+      setMessage('Profile photo uploaded');
+    } catch (err) {
+      setErrorMessage(apiMessage(err, 'Could not upload photo'));
+    } finally {
+      setBusy(false);
+      event.target.value = '';
+    }
+  };
 
   const save = async (event) => {
     event.preventDefault();
@@ -276,7 +301,13 @@ export default function Profile() {
             <div className="pf-photo-preview">
               {value ? <img src={value} alt="" /> : initial}
             </div>
-            {input}
+            <div className="pf-photo-actions">
+              {input}
+              <label className="btn small ghost pf-upload-btn">
+                Upload image
+                <input type="file" accept="image/*" onChange={uploadPhotoFile} hidden />
+              </label>
+            </div>
           </div>
         ) : input}
         {meta.hint && <small className="pf-hint">{meta.hint}</small>}

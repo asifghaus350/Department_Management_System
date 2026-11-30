@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
@@ -26,11 +27,13 @@ export default function Students() {
   const [selSem, setSelSem] = useState(ALL);
   const [courseQuery, setCourseQuery] = useState('');
   const [query, setQuery] = useState('');
-  const [editing, setEditing] = useState(null);
+  const [draft, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const createFromLink = searchParams.get('new') === '1';
 
   const studentList = students.data || [];
   const courseList = courses.data || [];
@@ -95,13 +98,26 @@ export default function Students() {
 
   const pickCourse = (id) => { setSelCourse(id); setSelSem(ALL); setQuery(''); };
 
+  const newStudent = {
+    ...EMPTY,
+    courseId: activeCourse?.courseId || '',
+    semesterId: activeSem !== ALL && activeSem !== NO_SEMESTER ? activeSem : ''
+  };
+  const editing = draft ?? (createFromLink ? newStudent : null);
+
   const openAdd = () => {
     setModalError('');
-    setEditing({
-      ...EMPTY,
-      courseId: activeCourse?.courseId || '',
-      semesterId: activeSem !== ALL && activeSem !== NO_SEMESTER ? activeSem : ''
-    });
+    setEditing(newStudent);
+  };
+
+  const closeEditor = () => {
+    setEditing(null);
+    setModalError('');
+    if (createFromLink) {
+      const params = new URLSearchParams(searchParams);
+      params.delete('new');
+      setSearchParams(params, { replace: true });
+    }
   };
 
   const save = async (event) => {
@@ -114,7 +130,7 @@ export default function Students() {
       if (editing._id) await api.put(`/api/students/${editing._id}`, payload);
       else await api.post('/api/students', payload);
       if (!editing._id && editing.courseId) pickCourse(editing.courseId);
-      setEditing(null);
+      closeEditor();
       students.reload();
     } catch (err) {
       setModalError(apiMessage(err, 'Could not save student'));
@@ -256,7 +272,7 @@ export default function Students() {
       </div>
 
       {editing && (
-        <Modal title={editing._id ? 'Edit student' : 'Add student'} onClose={() => setEditing(null)} width={640}>
+        <Modal title={editing._id ? 'Edit student' : 'Add student'} onClose={closeEditor} width={640}>
           <Alert type="error" message={modalError} onClose={() => setModalError('')} />
           <form onSubmit={save} className="form-grid">
             <Field label="Roll number"><input required value={editing.rollno} onChange={(e) => setEditing({ ...editing, rollno: e.target.value })} disabled={!!editing._id} /></Field>
@@ -281,7 +297,7 @@ export default function Students() {
             </Field>
             <Field label="Address"><input value={editing.address || ''} onChange={(e) => setEditing({ ...editing, address: e.target.value })} /></Field>
             <div className="form-actions">
-              <button type="button" className="btn ghost" onClick={() => setEditing(null)}>Cancel</button>
+              <button type="button" className="btn ghost" onClick={closeEditor}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save student'}</button>
             </div>
           </form>

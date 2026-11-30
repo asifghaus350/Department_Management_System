@@ -1,25 +1,38 @@
-import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './NotificationBell';
 
 const NAVIGATION = {
   admin: [
-    { to: '/admin', label: 'Dashboard', icon: '▦', end: true },
-    { to: '/admin/students', label: 'Students', icon: '◉' },
-    { to: '/admin/faculty', label: 'Faculty', icon: '◈' },
-    { to: '/admin/courses', label: 'Courses', icon: '▤' },
-    { to: '/admin/timetable', label: 'Time Table', icon: '▦' },
-    { to: '/admin/fees', label: 'Fees', icon: '₹' },
-    { to: '/admin/exams', label: 'Exams', icon: '◷' },
-    { to: '/admin/results', label: 'Results', icon: '★' },
-    { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
-    { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
-    { to: '/admin/attendance-control', label: 'Attendance Control', icon: '✓' },
-    { to: '/admin/management', label: 'Management', icon: '⚑' },
-    { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
-    { to: '/admin/reports', label: 'Reports', icon: '◫' },
-    { to: '/admin/events', label: 'Events', icon: '▣' }
+    { links: [{ to: '/admin', label: 'Dashboard', icon: '▦', end: true }] },
+    { label: 'People', links: [
+      { to: '/admin/students', label: 'Students', icon: '◉' },
+      { to: '/admin/faculty', label: 'Faculty', icon: '◈' },
+      { to: '/admin/management', label: 'Management', icon: '⚑' }
+    ] },
+    { label: 'Academics', links: [
+      { to: '/admin/courses', label: 'Courses', icon: '▤' },
+      { to: '/admin/timetable', label: 'Timetable', icon: '▦' },
+      { to: '/admin/exams', label: 'Exams', icon: '◷' },
+      { to: '/admin/results', label: 'Results', icon: '★' },
+      { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
+      { to: '/admin/attendance-control', label: 'Attendance Control', icon: '✓' }
+    ] },
+    { label: 'Approvals', links: [
+      { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
+      { to: '/admin/password-requests', label: 'Password Resets', icon: '⚿' },
+      { to: '/admin/certificates', label: 'Certificates', icon: '▣' }
+    ] },
+    { label: 'Operations', links: [
+      { to: '/admin/fees', label: 'Fees', icon: '₹' },
+      { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
+      { to: '/admin/reports', label: 'Reports', icon: '◫' },
+      { to: '/admin/events', label: 'Events', icon: '▣' },
+      { to: '/admin/library', label: 'Library', icon: '▤' },
+      { to: '/admin/hostel', label: 'Hostel', icon: '⌂' },
+      { to: '/admin/transport', label: 'Transport', icon: '▣' }
+    ] }
   ],
   student: [
     { to: '/student', label: 'Dashboard', icon: '▦', end: true },
@@ -31,7 +44,13 @@ const NAVIGATION = {
     { to: '/student/results', label: 'Results', icon: '★' },
     { to: '/student/fees', label: 'Fees', icon: '₹' },
     { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
-    { to: '/student/events', label: 'Events', icon: '▣' }
+    { to: '/student/events', label: 'Events', icon: '▣' },
+    { to: '/student/materials', label: 'Study Material', icon: '▤' },
+    { to: '/student/feedback', label: 'Feedback', icon: '★' },
+    { to: '/student/certificates', label: 'Certificates', icon: '▣' },
+    { to: '/student/library', label: 'Library', icon: '▤' },
+    { to: '/student/hostel', label: 'Hostel', icon: '⌂' },
+    { to: '/student/transport', label: 'Transport', icon: '▣' }
   ],
   faculty: [
     { to: '/faculty', label: 'Dashboard', icon: '▦', end: true },
@@ -40,10 +59,15 @@ const NAVIGATION = {
     { to: '/faculty/marks', label: 'Marks Entry', icon: '★' },
     { to: '/faculty/timetable', label: 'Time Table', icon: '▦' },
     { to: '/faculty/leave', label: 'Leave / OD', icon: '✉' },
-    { to: '/faculty/events', label: 'Events', icon: '▣' }
+    { to: '/faculty/events', label: 'Events', icon: '▣' },
+    { to: '/faculty/materials', label: 'Notes / Material', icon: '▤' },
+    { to: '/faculty/feedback', label: 'Feedback', icon: '★' },
+    { to: '/faculty/transport', label: 'Transport', icon: '▣' }
   ],
   hod: [
     { to: '/hod', label: 'Dashboard', icon: '▦', end: true },
+    { to: '/hod/results', label: 'Department Results', icon: '★' },
+    { to: '/hod/certificates', label: 'Certificates', icon: '▣' },
     { to: '/hod/people', label: 'People', icon: '◉' },
     { to: '/hod/leave', label: 'Approvals', icon: '✓' },
     { to: '/hod/reports', label: 'Reports', icon: '◫' },
@@ -68,13 +92,38 @@ const TITLES = {
 export default function Layout({ role }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(() => localStorage.getItem('dms_theme') === 'dark');
+  const menuButton = useRef(null);
+  const closeButton = useRef(null);
+  const groups = role === 'admin' ? NAVIGATION.admin : [{ links: NAVIGATION[role] }];
 
   useEffect(() => {
     document.body.classList.toggle('dark-theme', dark);
     localStorage.setItem('dms_theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const desktop = window.matchMedia('(min-width: 901px)');
+    const closeOnDesktop = (event) => {
+      if (event.matches) setOpen(false);
+    };
+
+    closeButton.current?.focus();
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => {
+      desktop.removeEventListener('change', closeOnDesktop);
+      menuButton.current?.focus();
+    };
+  }, [open]);
+
+  const closeMenu = () => setOpen(false);
 
   const handleLogout = () => {
     logout();
@@ -83,27 +132,42 @@ export default function Layout({ role }) {
 
   return (
     <div className={`app-shell ${open ? 'sidebar-open' : ''}`}>
-      <aside className="sidebar">
+      <aside
+        className="sidebar"
+        id="portal-sidebar"
+        role={open ? 'dialog' : undefined}
+        aria-modal={open ? true : undefined}
+        aria-label={open ? `${TITLES[role]} menu` : undefined}
+        onKeyDown={(event) => {
+          if (open && event.key === 'Escape') closeMenu();
+        }}
+      >
         <div className="brand">
           <div className="brand-mark">D</div>
           <div>
             <strong>DMS</strong>
             <small>Department Management</small>
           </div>
+          {open && <button ref={closeButton} type="button" className="icon-btn sidebar-close" onClick={closeMenu} aria-label="Close menu">×</button>}
         </div>
         <p className="nav-caption">{TITLES[role]}</p>
-        <nav>
-          {NAVIGATION[role].map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-              onClick={() => setOpen(false)}
-            >
-              <span className="nav-icon">{item.icon}</span>
-              {item.label}
-            </NavLink>
+        <nav aria-label={`${TITLES[role]} navigation`}>
+          {groups.map(({ label, links }) => (
+            <div className="nav-group" key={label || 'main'} role={label ? 'group' : undefined} aria-label={label}>
+              {label && <p className="nav-group-label" aria-hidden="true">{label}</p>}
+              {links.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  onClick={closeMenu}
+                >
+                  <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+                  {item.label}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-bottom">
@@ -119,9 +183,17 @@ export default function Layout({ role }) {
         </div>
       </aside>
 
-      <div className="main-area">
+      <div className="main-area" inert={open ? '' : undefined}>
         <header className="topbar">
-          <button className="icon-btn menu-btn" onClick={() => setOpen((value) => !value)} aria-label="Toggle menu">
+          <button
+            ref={menuButton}
+            type="button"
+            className="icon-btn menu-btn"
+            onClick={() => setOpen(true)}
+            aria-label="Open menu"
+            aria-expanded={open}
+            aria-controls="portal-sidebar"
+          >
             ☰
           </button>
           <div className="topbar-right">
@@ -142,7 +214,7 @@ export default function Layout({ role }) {
           <Outlet />
         </main>
       </div>
-      {open && <button className="sidebar-overlay" onClick={() => setOpen(false)} aria-label="Close menu" />}
+      {open && <div className="sidebar-overlay" onClick={closeMenu} aria-hidden="true" />}
     </div>
   );
 }

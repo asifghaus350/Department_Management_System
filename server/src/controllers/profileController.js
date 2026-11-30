@@ -4,6 +4,7 @@ import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
 import { sendError } from '../utils/crud.js';
+import { uploadImage } from '../config/upload.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 
@@ -12,9 +13,9 @@ const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dea
 const DIRECT_EDIT = {
   student: ['phone', 'address', 'alternateEmail', 'emergencyContactName', 'emergencyContactPhone', 'photo'],
   faculty: ['phone', 'address', 'alternateEmail', 'emergencyContactName', 'emergencyContactPhone', 'photo', 'researchInterest', 'officeHours', 'cabin'],
-  hod: ['phone', 'address'],
-  dean: ['phone', 'address'],
-  admin: ['phone']
+  hod: ['phone', 'address', 'photo'],
+  dean: ['phone', 'address', 'photo'],
+  admin: ['phone', 'photo']
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -40,7 +41,7 @@ export async function updateProfile(req, res) {
       if (field === 'alternateEmail' && value && !EMAIL_RE.test(value)) {
         return res.status(400).json({ message: 'Invalid alternate email address' });
       }
-      if (field === 'photo' && value && !/^https?:\/\//i.test(value) && !value.startsWith('data:image/')) {
+      if (field === 'photo' && value && !/^https?:\/\//i.test(value) && !value.startsWith('data:image/') && !value.startsWith('/uploads/')) {
         return res.status(400).json({ message: 'Photo must be an image URL' });
       }
       data[field] = value;
@@ -60,3 +61,22 @@ export async function updateProfile(req, res) {
     sendError(res, error, 'Could not update profile');
   }
 }
+
+export const uploadPhoto = [
+  uploadImage.single('photo'),
+  async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: 'Please choose an image file' });
+      const Model = MODELS[req.user.role];
+      const photo = `/uploads/${req.file.filename}`;
+      const doc = await Model.findByIdAndUpdate(req.user.id, { photo }, {
+        new: true,
+        runValidators: true
+      }).select('-password').lean();
+      if (!doc) return res.status(404).json({ message: 'Profile not found' });
+      res.json({ ...doc, photo, message: 'Profile photo updated' });
+    } catch (error) {
+      sendError(res, error, 'Could not upload photo');
+    }
+  }
+];
