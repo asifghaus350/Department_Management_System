@@ -12,7 +12,7 @@ app.use(
     origin: process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',') : true
   })
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'dms-api' }));

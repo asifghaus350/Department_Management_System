@@ -16,6 +16,8 @@ import ProfileRequests from './pages/admin/ProfileRequests';
 import AdminFees from './pages/admin/Fees';
 import AdminResults from './pages/admin/Results';
 import AdminExams from './pages/admin/Exams';
+import Academic from './pages/admin/Academic';
+import AttendanceAdmin from './pages/admin/AttendanceAdmin';
 
 import StudentDashboard from './pages/student/Dashboard';
 import StudentTimetable from './pages/student/Timetable';
@@ -68,6 +70,8 @@ export default function App() {
         <Route path="timetable" element={<AdminTimetable />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="management" element={<Management />} />
+        <Route path="academic" element={<Academic />} />
+        <Route path="attendance-control" element={<AttendanceAdmin />} />
         <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="fees" element={<AdminFees />} />
         <Route path="exams" element={<AdminExams />} />

@@ -19,6 +19,8 @@ import Dean from '../src/models/Dean.js';
 import Notification from '../src/models/Notification.js';
 import Event from '../src/models/Event.js';
 import LeaveRequest from '../src/models/LeaveRequest.js';
+import AcademicSession from '../src/models/AcademicSession.js';
+import Marks from '../src/models/Marks.js';
 
 dotenv.config();
 
@@ -31,7 +33,7 @@ async function seed() {
   const collections = [
     Admin, Student, Faculty, Course, Semester, Subject, FacultySubject,
     Timetable, Attendance, Announcement, FacultyAssignment, Assignment, Exam,
-    Hod, Dean, Notification, Event, LeaveRequest
+    Hod, Dean, Notification, Event, LeaveRequest, AcademicSession, Marks
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
@@ -51,16 +53,34 @@ async function seed() {
 
   // --- Courses & semesters ---
   await Course.create([
-    { courseId: 'CS', name: 'Computer Science & Engineering' },
-    { courseId: 'EC', name: 'Electronics & Communication' }
+    { courseId: 'CS', name: 'Computer Science & Engineering', courseType: 'B.Tech' },
+    { courseId: 'EC', name: 'Electronics & Communication', courseType: 'B.Tech' },
+    { courseId: 'SCH', name: 'School (Classes 5–12)', courseType: 'School' }
   ]);
-  await Semester.create(
-    Array.from({ length: 8 }, (_, i) => ({
+  await Semester.create([
+    ...Array.from({ length: 8 }, (_, i) => ({
       semesterId: `BT${i + 1}`,
       name: `Semester ${i + 1}`,
-      courseId: 'CS'
-    }))
-  );
+      courseId: 'CS',
+      kind: 'Semester'
+    })),
+    ...Array.from({ length: 8 }, (_, i) => {
+      const grade = i + 5;
+      return ['A', 'B'].map((section) => ({
+        semesterId: `CL${grade}${section}`,
+        name: `Class ${grade} – ${section}`,
+        courseId: 'SCH',
+        kind: 'Session',
+        session: '2026-27',
+        section,
+        grade: String(grade)
+      }));
+    }).flat()
+  ]);
+  await AcademicSession.create([
+    { sessionId: '2025-26', label: 'Academic Session 2025–26', startDate: date('2025-07-01'), endDate: date('2026-06-30') },
+    { sessionId: '2026-27', label: 'Academic Session 2026–27', startDate: date('2026-07-01'), endDate: date('2027-06-30'), isCurrent: true }
+  ]);
 
   // --- Subjects ---
   await Subject.create([
@@ -105,6 +125,8 @@ async function seed() {
       email: `student${i + 1}@manuu.edu.in`,
       courseId: 'CS',
       semesterId: 'BT1',
+      section: 'A',
+      session: '2026-27',
       dob: date(`200${i % 3}-0${(i % 9) + 1}-1${i % 9}`),
       address: 'Hyderabad, Telangana'
     }))

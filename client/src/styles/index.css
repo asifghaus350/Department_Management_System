@@ -418,6 +418,13 @@ textarea { resize: vertical; }
 .assignment-actions { display: flex; gap: 10px; justify-content: flex-end; }
 
 /* -------- Responsive -------- */
+/* ---------- Bulk import ---------- */
+.bulk-drop {
+  border: 1px dashed var(--border); border-radius: 12px; padding: 22px; text-align: center;
+  background: var(--surface-2); display: grid; justify-items: center; gap: 10px;
+}
+.bulk-drop p { font-size: 11px; max-width: 640px; line-height: 1.6; }
+
 /* ---------- Registration ---------- */
 .register-card { max-width: 540px; }
 .register-tabs { margin: 4px 0 18px; }

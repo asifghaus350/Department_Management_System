@@ -14,6 +14,8 @@ const NAVIGATION = {
     { to: '/admin/exams', label: 'Exams', icon: '◷' },
     { to: '/admin/results', label: 'Results', icon: '★' },
     { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
+    { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
+    { to: '/admin/attendance-control', label: 'Attendance Control', icon: '✓' },
     { to: '/admin/management', label: 'Management', icon: '⚑' },
     { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
     { to: '/admin/reports', label: 'Reports', icon: '◫' },

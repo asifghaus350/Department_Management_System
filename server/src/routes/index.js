@@ -15,7 +15,10 @@ import { listTimetable, listFacultyTimetable, createSlot, removeSlot } from '../
 import {
   listAnnouncements, createAnnouncement, getAnnouncement, updateAnnouncement, removeAnnouncement
 } from '../controllers/announcementController.js';
-import { listAttendance, studentsForSubject, submitAttendance } from '../controllers/attendanceController.js';
+import {
+  listAttendance, studentsForSubject, submitAttendance,
+  listAllAttendance, updateAttendanceRecord, deleteAttendanceRecord
+} from '../controllers/attendanceController.js';
 import {
   listAssignments, listMasterAssignments, createAssignment, updateAssignment, removeAssignment
 } from '../controllers/assignmentController.js';
@@ -47,6 +50,10 @@ import { getProfile, updateProfile } from '../controllers/profileController.js';
 import {
   createRequest, listMyRequests, listAllRequests, reviewRequest
 } from '../controllers/profileRequestController.js';
+import {
+  sessions, listSessionsWithMeta, createSessionRecord, updateSessionRecord,
+  bulkStudents, bulkMarks, listMarks, promotionPreview, promoteStudents
+} from '../controllers/academicController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -79,6 +86,19 @@ router.get('/dashboard/student', student, studentDashboard);
 router.get('/dashboard/faculty', faculty, facultyDashboard);
 router.get('/dashboard/hod', hod, hodDashboard);
 router.get('/dashboard/dean', dean, deanDashboard);
+
+// Academic sessions, promotion and bulk import (admin only)
+router.get('/academic-sessions', listSessionsWithMeta);
+router.post('/academic-sessions', admin, createSessionRecord);
+router.put('/academic-sessions/:id', admin, updateSessionRecord);
+router.delete('/academic-sessions/:id', admin, sessions.remove);
+
+router.get('/students/promotion-preview', admin, promotionPreview);
+router.post('/students/promote', admin, promoteStudents);
+router.post('/students/bulk', admin, bulkStudents);
+
+router.get('/marks', listMarks);
+router.post('/marks/bulk', admin, bulkMarks);
 
 // Catalog
 router.get('/courses', courses.list);
@@ -144,8 +164,12 @@ router.delete('/announcements/:id', leadership, removeAnnouncement);
 
 // Attendance
 router.get('/attendance/students', faculty, studentsForSubject);
+router.get('/attendance/all', requireRole('admin', 'hod'), listAllAttendance);
 router.get('/attendance', listAttendance);
 router.post('/attendance', faculty, submitAttendance);
+// Admin/HOD correction of attendance recorded by faculty
+router.put('/attendance/:id', requireRole('admin', 'hod'), updateAttendanceRecord);
+router.delete('/attendance/:id', requireRole('admin', 'hod'), deleteAttendanceRecord);
 
 // Assignments
 router.get('/assignments/master', listMasterAssignments);
