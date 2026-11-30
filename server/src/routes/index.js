@@ -30,7 +30,19 @@ import {
 } from '../controllers/notificationController.js';
 import { listEvents, createEvent, updateEvent, removeEvent } from '../controllers/eventController.js';
 import { createLeave, listLeaves, reviewLeave } from '../controllers/leaveController.js';
-import { attendanceReport } from '../controllers/reportController.js';
+import { attendanceReport, shortageReport } from '../controllers/reportController.js';
+import { mySubjects, myAttendance } from '../controllers/studentPortalController.js';
+import {
+  listStructures, saveStructure, removeStructure, feeStatusList, studentFeeAccount, recordPayment,
+  removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment
+} from '../controllers/feeController.js';
+import {
+  getScheme, saveScheme, resultOverview, publishResults, facultyMarkSubjects, getMarkSheet,
+  saveMarkSheet, unlockMarkSheet, myResults
+} from '../controllers/resultController.js';
+import {
+  getAdmitSettings, saveAdmitSettings, eligibilityList, addOverride, removeOverride, myAdmitCard
+} from '../controllers/admitController.js';
 import { getProfile, updateProfile } from '../controllers/profileController.js';
 import {
   createRequest, listMyRequests, listAllRequests, reviewRequest
@@ -160,5 +172,44 @@ router.put('/leave-requests/:id/review', leadership, reviewLeave);
 
 // Reports
 router.get('/reports/attendance', requireRole('admin', 'hod', 'dean'), attendanceReport);
+router.get('/reports/shortage', requireRole('admin', 'hod', 'dean'), shortageReport);
+
+// Student portal
+router.get('/student/subjects', student, mySubjects);
+router.get('/student/attendance', student, myAttendance);
+
+// Fees
+router.get('/fees/structures', requireRole('admin', 'hod'), listStructures);
+router.post('/fees/structures', admin, saveStructure);
+router.put('/fees/structures/:id', admin, saveStructure);
+router.delete('/fees/structures/:id', admin, removeStructure);
+router.get('/fees/status', requireRole('admin', 'hod'), feeStatusList);
+router.get('/fees/student/:rollno', admin, studentFeeAccount);
+router.post('/fees/payments', admin, recordPayment);
+router.delete('/fees/payments/:id', admin, removePayment);
+router.post('/fees/remind', admin, sendReminders);
+router.get('/fees/me', student, myFees);
+router.get('/fees/receipt/:id', requireRole('admin', 'student'), receipt);
+router.post('/fees/online/order', student, createOnlineOrder);
+router.post('/fees/online/verify', student, verifyOnlinePayment);
+
+// Results & marks
+router.get('/results/me', student, myResults);
+router.get('/results/overview', admin, resultOverview);
+router.get('/results/scheme/:semesterId', requireRole('admin', 'faculty'), getScheme);
+router.put('/results/scheme/:semesterId', admin, saveScheme);
+router.post('/results/publish/:semesterId', admin, publishResults);
+router.get('/marks/subjects', faculty, facultyMarkSubjects);
+router.get('/marks/:subjectId', requireRole('admin', 'faculty'), getMarkSheet);
+router.put('/marks/:subjectId', requireRole('admin', 'faculty'), saveMarkSheet);
+router.post('/marks/:subjectId/unlock', admin, unlockMarkSheet);
+
+// Admit card
+router.get('/admit/me', student, myAdmitCard);
+router.get('/admit/settings', admin, getAdmitSettings);
+router.put('/admit/settings', admin, saveAdmitSettings);
+router.get('/admit/eligibility', admin, eligibilityList);
+router.post('/admit/override', admin, addOverride);
+router.delete('/admit/override/:rollno', admin, removeOverride);
 
 export default router;

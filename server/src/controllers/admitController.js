@@ -1,0 +1,168 @@
+import Student from '../models/Student.js';
+import Subject from '../models/Subject.js';
+import Attendance from '../models/Attendance.js';
+import Exam from '../models/Exam.js';
+import AdmitOverride from '../models/AdmitOverride.js';
+import { summarizeAttendance } from '../utils/attendance.js';
+import { feeStatusFor } from '../utils/fees.js';
+import { getSettings, updateSettings } from '../utils/settings.js';
+import { loadStudent } from './studentPortalController.js';
+import { sendError } from '../utils/crud.js';
+
+// Works out admit-card eligibility for a list of students (all from any semesters).
+async function eligibilityFor(students, settings) {
+  const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
+  const rollnos = students.map((s) => s.rollno);
+  const [subjects, records, fees, overrides] = await Promise.all([
+    Subject.find({ semesterId: { $in: semesterIds } }).lean(),
+    settings.admitRequireAttendance ? Attendance.find({ rollno: { $in: rollnos } }).lean() : [],
+    settings.admitRequireFees ? feeStatusFor(students) : {},
+    AdmitOverride.find({ rollno: { $in: rollnos } }).lean()
+  ]);
+
+  return students.map((st) => {
+    const reasons = [];
+    let attendance = null;
+    if (settings.admitRequireAttendance) {
+      const summary = summarizeAttendance(
+        records.filter((r) => r.rollno === st.rollno),
+        subjects.filter((s) => s.semesterId === st.semesterId),
+        settings.minAttendance
+      );
+      attendance = summary.overall.percentage;
+      const short = summary.subjects.filter((s) => s.short);
+      if (short.length) {
+        reasons.push(`Attendance below ${settings.minAttendance}% in ${short.map((s) => `${s.subjectName} (${s.percentage}%)`).join(', ')}`);
+      }
+    }
+    let feeBalance = null;
+    if (settings.admitRequireFees) {
+      const fee = fees[st.rollno];
+      feeBalance = fee?.balance ?? 0;
+      if (fee?.configured && fee.balance > 0) reasons.push(`Fee of Rs ${fee.balance.toLocaleString('en-IN')} is pending`);
+    }
+    const override = overrides.find((o) => o.rollno === st.rollno && o.semesterId === st.semesterId) || null;
+    return {
+      rollno: st.rollno,
+      name: st.name,
+      semesterId: st.semesterId,
+      courseId: st.courseId,
+      attendance,
+      feeBalance,
+      reasons,
+      override,
+      eligible: reasons.length === 0 || Boolean(override)
+    };
+  });
+}
+
+// GET /api/admit/settings  & PUT
+export async function getAdmitSettings(req, res) {
+  try {
+    res.json(await getSettings());
+  } catch (error) {
+    sendError(res, error, 'Could not load settings');
+  }
+}
+
+export async function saveAdmitSettings(req, res) {
+  try {
+    res.json(await updateSettings(req.body));
+  } catch (error) {
+    sendError(res, error, 'Could not save settings');
+  }
+}
+
+// GET /api/admit/eligibility?courseId=&semesterId=
+export async function eligibilityList(req, res) {
+  try {
+    const query = {};
+    if (req.query.courseId) query.courseId = req.query.courseId;
+    if (req.query.semesterId) query.semesterId = req.query.semesterId;
+    const [students, settings] = await Promise.all([
+      Student.find(query).select('rollno name courseId semesterId -_id').sort({ rollno: 1 }).lean(),
+      getSettings()
+    ]);
+    const rows = await eligibilityFor(students, settings);
+    res.json({
+      settings,
+      rows,
+      summary: {
+        total: rows.length,
+        eligible: rows.filter((r) => r.eligible).length,
+        blocked: rows.filter((r) => !r.eligible).length,
+        overridden: rows.filter((r) => r.override).length
+      }
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load eligibility');
+  }
+}
+
+// POST /api/admit/override { rollno, reason }
+export async function addOverride(req, res) {
+  try {
+    const { rollno, reason } = req.body;
+    if (!rollno || !reason?.trim()) return res.status(400).json({ message: 'Roll number and reason are required' });
+    const student = await Student.findOne({ rollno }).lean();
+    if (!student?.semesterId) return res.status(404).json({ message: 'Student or semester not found' });
+    const doc = await AdmitOverride.findOneAndUpdate(
+      { rollno, semesterId: student.semesterId },
+      { $set: { reason: reason.trim(), allowedBy: req.user.identifier } },
+      { new: true, upsert: true }
+    ).lean();
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save override');
+  }
+}
+
+// DELETE /api/admit/override/:rollno
+export async function removeOverride(req, res) {
+  try {
+    const student = await Student.findOne({ rollno: req.params.rollno }).lean();
+    await AdmitOverride.deleteOne({ rollno: req.params.rollno, semesterId: student?.semesterId });
+    res.json({ message: 'Override removed' });
+  } catch (error) {
+    sendError(res, error, 'Could not remove override');
+  }
+}
+
+// GET /api/admit/me — student's admit card (or why it is blocked)
+export async function myAdmitCard(req, res) {
+  try {
+    const student = await loadStudent(req.user.identifier);
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    const settings = await getSettings();
+    const [status] = await eligibilityFor([student], settings);
+    const subjects = await Subject.find({ semesterId: student.semesterId }).lean();
+    const exams = await Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).sort({ date: 1 }).lean();
+    const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
+    const released = !settings.admitReleaseDate || new Date(settings.admitReleaseDate) <= new Date();
+
+    res.json({
+      released,
+      releaseDate: settings.admitReleaseDate,
+      eligible: status.eligible,
+      reasons: status.reasons,
+      overridden: Boolean(status.override),
+      examTitle: settings.examTitle,
+      institutionName: settings.institutionName,
+      student: {
+        rollno: student.rollno,
+        name: student.name,
+        enroll: student.enroll,
+        photo: student.photo,
+        dob: student.dob,
+        courseName: student.courseName,
+        semesterName: student.semesterName
+      },
+      // The card itself is only sent when the student may download it.
+      exams: released && status.eligible
+        ? exams.map((e) => ({ ...e, subjectName: names[e.subjectId] || e.subjectName || e.subjectId }))
+        : []
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load admit card');
+  }
+}

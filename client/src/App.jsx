@@ -13,16 +13,24 @@ import AdminTimetable from './pages/admin/Timetable';
 import Announcements from './pages/admin/Announcements';
 import Management from './pages/admin/Management';
 import ProfileRequests from './pages/admin/ProfileRequests';
+import AdminFees from './pages/admin/Fees';
+import AdminResults from './pages/admin/Results';
+import AdminExams from './pages/admin/Exams';
 
 import StudentDashboard from './pages/student/Dashboard';
 import StudentTimetable from './pages/student/Timetable';
 import Assignments from './pages/student/Assignments';
 import Exams from './pages/student/Exams';
+import StudentSubjects from './pages/student/Subjects';
+import StudentAttendance from './pages/student/Attendance';
+import StudentFees from './pages/student/Fees';
+import StudentResults from './pages/student/Results';
 
 import FacultyDashboard from './pages/faculty/Dashboard';
 import FacultyAttendance from './pages/faculty/Attendance';
 import FacultyAssignments from './pages/faculty/Assignments';
 import FacultyTimetable from './pages/faculty/Timetable';
+import FacultyMarks from './pages/faculty/Marks';
 
 import HodDashboard from './pages/hod/Dashboard';
 import HodPeople from './pages/hod/People';
@@ -61,6 +69,9 @@ export default function App() {
         <Route path="announcements" element={<Announcements />} />
         <Route path="management" element={<Management />} />
         <Route path="profile-requests" element={<ProfileRequests />} />
+        <Route path="fees" element={<AdminFees />} />
+        <Route path="exams" element={<AdminExams />} />
+        <Route path="results" element={<AdminResults />} />
         <Route path="reports" element={<Reports />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}
@@ -70,6 +81,10 @@ export default function App() {
         <Route index element={<StudentDashboard />} />
         <Route path="timetable" element={<StudentTimetable />} />
         <Route path="assignments" element={<Assignments />} />
+        <Route path="subjects" element={<StudentSubjects />} />
+        <Route path="attendance" element={<StudentAttendance />} />
+        <Route path="fees" element={<StudentFees />} />
+        <Route path="results" element={<StudentResults />} />
         <Route path="exams" element={<Exams />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="events" element={<Events />} />
@@ -80,6 +95,7 @@ export default function App() {
         <Route index element={<FacultyDashboard />} />
         <Route path="attendance" element={<FacultyAttendance />} />
         <Route path="assignments" element={<FacultyAssignments />} />
+        <Route path="marks" element={<FacultyMarks />} />
         <Route path="timetable" element={<FacultyTimetable />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="events" element={<Events />} />

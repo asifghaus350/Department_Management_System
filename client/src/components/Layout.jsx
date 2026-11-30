@@ -10,6 +10,9 @@ const NAVIGATION = {
     { to: '/admin/faculty', label: 'Faculty', icon: '◈' },
     { to: '/admin/courses', label: 'Courses', icon: '▤' },
     { to: '/admin/timetable', label: 'Time Table', icon: '▦' },
+    { to: '/admin/fees', label: 'Fees', icon: '₹' },
+    { to: '/admin/exams', label: 'Exams', icon: '◷' },
+    { to: '/admin/results', label: 'Results', icon: '★' },
     { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
     { to: '/admin/management', label: 'Management', icon: '⚑' },
     { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
@@ -18,9 +21,13 @@ const NAVIGATION = {
   ],
   student: [
     { to: '/student', label: 'Dashboard', icon: '▦', end: true },
+    { to: '/student/subjects', label: 'My Subjects', icon: '▤' },
     { to: '/student/timetable', label: 'Time Table', icon: '▦' },
+    { to: '/student/attendance', label: 'Attendance', icon: '✓' },
     { to: '/student/assignments', label: 'Assignments', icon: '▤' },
-    { to: '/student/exams', label: 'Exams', icon: '◷' },
+    { to: '/student/exams', label: 'Exams & Admit Card', icon: '◷' },
+    { to: '/student/results', label: 'Results', icon: '★' },
+    { to: '/student/fees', label: 'Fees', icon: '₹' },
     { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
     { to: '/student/events', label: 'Events', icon: '▣' }
   ],
@@ -28,6 +35,7 @@ const NAVIGATION = {
     { to: '/faculty', label: 'Dashboard', icon: '▦', end: true },
     { to: '/faculty/attendance', label: 'Attendance', icon: '✓' },
     { to: '/faculty/assignments', label: 'Assignments', icon: '▤' },
+    { to: '/faculty/marks', label: 'Marks Entry', icon: '★' },
     { to: '/faculty/timetable', label: 'Time Table', icon: '▦' },
     { to: '/faculty/leave', label: 'Leave / OD', icon: '✉' },
     { to: '/faculty/events', label: 'Events', icon: '▣' }
