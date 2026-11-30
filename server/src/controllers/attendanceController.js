@@ -94,3 +94,52 @@ export async function submitAttendance(req, res) {
     sendError(res, error, 'Could not save attendance');
   }
 }
+
+// Admin / HOD can correct mistakes made by faculty.
+export async function listAllAttendance(req, res) {
+  try {
+    const query = {};
+    if (req.query.subjectId) query.subjectId = req.query.subjectId;
+    if (req.query.rollno) query.rollno = req.query.rollno;
+    if (req.query.status) query.status = req.query.status;
+    if (req.query.from || req.query.to) {
+      query.attendanceDate = {};
+      if (req.query.from) query.attendanceDate.$gte = new Date(req.query.from);
+      if (req.query.to) query.attendanceDate.$lte = new Date(`${req.query.to}T23:59:59.999Z`);
+    }
+    const rows = await Attendance.find(query).sort({ attendanceDate: -1 }).limit(1000).lean();
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not fetch attendance');
+  }
+}
+
+export async function updateAttendanceRecord(req, res) {
+  try {
+    const { status, attendanceDate, subjectId, rollno, facultyId } = req.body;
+    const data = {};
+    if (status) data.status = status;
+    if (attendanceDate) data.attendanceDate = new Date(attendanceDate);
+    if (subjectId) data.subjectId = subjectId;
+    if (rollno) data.rollno = rollno;
+    if (facultyId) data.facultyId = facultyId;
+    const doc = await Attendance.findByIdAndUpdate(req.params.id, data, {
+      new: true,
+      runValidators: true
+    }).lean();
+    if (!doc) return res.status(404).json({ message: 'Attendance record not found' });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not update attendance');
+  }
+}
+
+export async function deleteAttendanceRecord(req, res) {
+  try {
+    const doc = await Attendance.findByIdAndDelete(req.params.id);
+    if (!doc) return res.status(404).json({ message: 'Attendance record not found' });
+    res.json({ message: 'Attendance record deleted' });
+  } catch (error) {
+    sendError(res, error, 'Could not delete attendance');
+  }
+}

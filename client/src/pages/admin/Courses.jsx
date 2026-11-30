@@ -95,12 +95,21 @@ export default function Courses() {
 
   const openAdd = (type) => {
     setModalError('');
-    if (type === 'course') setEditing({ type, data: { courseId: '', name: '' } });
+    if (type === 'course') setEditing({ type, data: { courseId: '', name: '', courseType: 'B.Tech', level: '' } });
     if (type === 'semester') {
       const next = courseSems.length + 1;
+      const isSchool = activeCourse?.courseType === 'School';
       setEditing({
         type,
-        data: { semesterId: '', name: `Semester ${next}`, courseId: activeCourse?.courseId || '' }
+        data: {
+          semesterId: '',
+          name: isSchool ? 'Class 5 – A' : `Semester ${next}`,
+          courseId: activeCourse?.courseId || '',
+          kind: isSchool ? 'Session' : 'Semester',
+          session: isSchool ? '2026-27' : '',
+          section: isSchool ? 'A' : '',
+          grade: isSchool ? '5' : ''
+        }
       });
     }
     if (type === 'subject') {
@@ -188,6 +197,14 @@ export default function Courses() {
               <Field label="Course name">
                 <input required value={data.name} onChange={(e) => setData('name', e.target.value)} />
               </Field>
+              <Field label="Course type">
+                <select value={data.courseType || 'B.Tech'} onChange={(e) => setData('courseType', e.target.value)}>
+                  {['B.Tech', 'M.Tech', 'PhD', 'Diploma', 'School', 'Other'].map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </Field>
+              <Field label="Level (school class / program level)" hint="For school use 5, 6, 7…12">
+                <input value={data.level || ''} onChange={(e) => setData('level', e.target.value)} placeholder="5" />
+              </Field>
             </>
           )}
           {type === 'semester' && (
@@ -204,6 +221,19 @@ export default function Courses() {
               <Field label="Name">
                 <input required value={data.name} onChange={(e) => setData('name', e.target.value)} />
               </Field>
+              <Field label="Type">
+                <select value={data.kind || 'Semester'} onChange={(e) => setData('kind', e.target.value)}>
+                  <option value="Semester">Semester (college)</option>
+                  <option value="Session">Session / class (school)</option>
+                </select>
+              </Field>
+              {(data.kind || 'Semester') === 'Session' && (
+                <>
+                  <Field label="Academic session"><input value={data.session || ''} placeholder="2026-27" onChange={(e) => setData('session', e.target.value)} /></Field>
+                  <Field label="Section"><input value={data.section || ''} placeholder="A" onChange={(e) => setData('section', e.target.value)} /></Field>
+                  <Field label="Class"><input value={data.grade || ''} placeholder="5" onChange={(e) => setData('grade', e.target.value)} /></Field>
+                </>
+              )}
             </>
           )}
           {type === 'subject' && (

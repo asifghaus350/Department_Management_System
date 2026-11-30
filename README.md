@@ -17,7 +17,7 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 
 | Role | Capabilities |
 |---|---|
-| **Admin** | Dashboard stats, manage students/faculty, courses/semesters/subjects, faculty subject allotments, timetable slots, announcements, appoint HODs & Deans, reports |
+| **Admin** | Full control: dashboard, students & faculty (department-wise grouped), courses/subjects with course types, timetable, fees, exams, results, announcements, appoint HODs & Deans, academic setup, attendance corrections, reports |
 | **Dean** | University-wide dashboard, department overview with per-department stats, leave/OD approvals, reports, events, announcements |
 | **HOD** | Department-scoped dashboard and people directory, leave/OD approvals, attendance reports (CSV export), events, announcements |
 | **Faculty** | Profile, allotted subjects, timetable, two-step attendance marking, assignment creation with per-student fan-out, leave/OD requests, events |
@@ -31,6 +31,10 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 - **Notifications** — top-bar bell with unread badge, role/department targeting, mark-as-read, popover closes on outside click or route change.
 - **Academic calendar** — role-targeted events with date, time and venue; managed by leadership.
 - **Reports** — filterable attendance records with summary counts and CSV export.
+- **Admin attendance control** — admin/HOD can correct or delete attendance recorded by faculty.
+- **Academic sessions & promotion** — sessions like `2025-26` / `2026-27`; at year end students can be promoted from one semester/class to the next with a new session.
+- **School support** — courses can be typed as `B.Tech`, `M.Tech`, `PhD`, `Diploma`, `School` or `Other`. School courses use sessions/classes (e.g. Class 5–A) instead of semesters, with section and class-wise roll numbers and percentage/grade based marks.
+- **Bulk import** — students and marks can be uploaded in bulk from Excel (`.xlsx`) or CSV (`.csv`) from the Academic Setup page; marks flow into the existing mark sheets and results.
 - **Profile settings** — editable contact details for every role.
 
 ### Student dashboard UI
@@ -107,7 +111,7 @@ client/
     api/          axios client + useFetch hook
     components/   layout, UI kit, timetable grid, notification bell
     context/      auth state
-    pages/        admin / dean / hod / faculty / student + shared pages
+    pages/        admin (incl. Academic setup + Attendance control) / dean / hod / faculty / student + shared pages
     styles/       global CSS (light + dark theme)
 ```
 
@@ -134,6 +138,9 @@ Everything else requires `Authorization: Bearer <token>`.
 - `/notifications`, `/events` — targeted notices and academic calendar
 - `/leave-requests`, `/reports/attendance` — approval workflow and reports
 - `/departments`, `/hods`, `/deans` — university leadership and structure
+- `/academic-sessions`, `/students/promotion-preview`, `/students/promote` — sessions and promotion (admin)
+- `/students/bulk`, `/marks/bulk` — Excel/CSV bulk import (admin)
+- `/attendance/all`, `PUT|DELETE /attendance/:id` — admin/HOD attendance corrections
 
 ---
 
@@ -143,6 +150,7 @@ Everything else requires `Authorization: Bearer <token>`.
 - Core API smoke tests: **27/27 passed**
 - Roles / workflows API tests: **35/35 passed**
 - Registration API tests: **9/9 passed**
+- Academic setup / bulk import / attendance control tests: **14/14 passed**
 - Browser checks: all role dashboards and pages render with zero console errors; signup → login → dashboard verified for both student and faculty.
 
 ---
