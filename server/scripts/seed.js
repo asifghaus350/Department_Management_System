@@ -35,6 +35,9 @@ import TeachingAllocation from '../src/models/TeachingAllocation.js';
 import AttendanceCorrection from '../src/models/AttendanceCorrection.js';
 import AttendanceReminder from '../src/models/AttendanceReminder.js';
 import MarkSheetReview from '../src/models/MarkSheetReview.js';
+import HodPermission from '../src/models/HodPermission.js';
+import AttendanceSession from '../src/models/AttendanceSession.js';
+import ResultPublication from '../src/models/ResultPublication.js';
 
 dotenv.config();
 
@@ -50,7 +53,8 @@ async function seed() {
     Hod, Dean, Notification, Event, LeaveRequest, AcademicSession, Marks,
     Book, HostelRoom, Bus, BookIssue, HostelAllocation, HostelComplaint, TransportPass, PasswordResetRequest,
     FeeStructure, FeePayment,
-    TeachingAllocation, AttendanceCorrection, AttendanceReminder, MarkSheetReview
+    TeachingAllocation, AttendanceCorrection, AttendanceReminder, MarkSheetReview,
+    HodPermission, AttendanceSession, ResultPublication
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
@@ -62,6 +66,15 @@ async function seed() {
     email: 'nadia.rahman@manuu.edu.in', phone: '9990000001', departmentId: 'CS',
     qualification: 'Ph.D', address: 'Hyderabad'
   });
+  await Hod.create({
+    hodId: 'HD2', password: await hash('hod123'), name: 'Dr. Raviendra Singh',
+    email: 'raviendra.singh@manuu.edu.in', phone: '9990000003', departmentId: 'EC',
+    qualification: 'Ph.D', address: 'Hyderabad'
+  });
+  await HodPermission.create([
+    { departmentId: 'CS', view: true, assign: true, approve: true, publish: true, export: true },
+    { departmentId: 'EC', view: true, assign: true, approve: true, publish: true, export: true }
+  ]);
   await Dean.create({
     deanId: 'DN1', password: await hash('dean123'), name: 'Prof. A. H. Siddiqui',
     email: 'dean@manuu.edu.in', phone: '9990000002', qualification: 'Ph.D',

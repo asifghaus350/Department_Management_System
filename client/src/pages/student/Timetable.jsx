@@ -3,7 +3,7 @@ import TimetableGrid from '../../components/TimetableGrid';
 import { ErrorBox, Loading, PageHeader } from '../../components/UI';
 
 export default function StudentTimetable() {
-  const { data, loading, error, reload } = useFetch('/api/dashboard/student');
+  const { data, loading, error, reload } = useFetch('/api/student/timetable');
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

@@ -1,4 +1,7 @@
 export function sendError(res, error, fallback = 'Operation failed') {
+  if (error.status) {
+    return res.status(error.status).json({ message: error.message });
+  }
   if (error.code === 11000) {
     return res.status(409).json({ message: 'A record with this ID already exists' });
   }

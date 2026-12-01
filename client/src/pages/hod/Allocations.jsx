@@ -9,12 +9,12 @@ const EMPTY = { facultyId: '', semesterId: '', section: '', subjectId: '', batch
 
 export default function HodAllocations() {
   const allocations = useFetch('/api/hod/allocations');
-  const faculty = useFetch('/api/faculty');
+  const faculty = useFetch('/api/hod/allocation-options');
   const subjects = useFetch('/api/subjects');
   const semesters = useFetch('/api/semesters');
   const [editing, setEditing] = useState(null);
   const [reviewing, setReviewing] = useState(null);
-  const [form, setForm] = useState({ status: 'Approved', remark: '', startDate: '' });
+  const [form, setForm] = useState({ status: 'Approved', remark: '', startDate: '', endDate: '' });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,13 +84,18 @@ export default function HodAllocations() {
             <Field label="Faculty">
               <select required value={editing.facultyId} onChange={(e) => setEditing({ ...editing, facultyId: e.target.value })}>
                 <option value="">Select faculty</option>
-                {(faculty.data || []).map((f) => <option key={f._id} value={f.facultyId}>{f.name} ({f.facultyId})</option>)}
+                {(faculty.data?.faculty || []).map((f) => <option key={f.facultyId} value={f.facultyId}>{f.name} ({f.facultyId}) — {f.classes} class(es)</option>)}
               </select>
             </Field>
             <Field label="Subject">
               <select required value={editing.subjectId} onChange={(e) => setEditing({ ...editing, subjectId: e.target.value })}>
                 <option value="">Select subject</option>
-                {(subjects.data || []).map((s) => <option key={s._id} value={s.subjectId}>{s.name} ({s.subjectId})</option>)}
+                {(subjects.data || []).filter((s) => !editing.semesterId || s.semesterId === editing.semesterId).map((s) => {
+                  const taken = (allocations.data || []).find(
+                    (a) => a.status === 'Approved' && a.semesterId === editing.semesterId && a.section === editing.section && a.subjectId === s.subjectId
+                  );
+                  return <option key={s._id} value={s.subjectId} disabled={!!taken}>{s.name} ({s.subjectId}){taken ? ' — already assigned' : ''}</option>;
+                })}
               </select>
             </Field>
             <Field label="Semester">
@@ -103,6 +108,7 @@ export default function HodAllocations() {
             <Field label="Section"><input value={editing.section} onChange={(e) => setEditing({ ...editing, section: e.target.value })} placeholder="A" /></Field>
             <Field label="Lab group"><input value={editing.labGroup} onChange={(e) => setEditing({ ...editing, labGroup: e.target.value })} placeholder="G1" /></Field>
             <Field label="Start date"><input type="date" value={editing.startDate} onChange={(e) => setEditing({ ...editing, startDate: e.target.value })} /></Field>
+            <Field label="End date"><input type="date" value={editing.endDate || ''} onChange={(e) => setEditing({ ...editing, endDate: e.target.value })} /></Field>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setEditing(null)}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Create allocation'}</button>
@@ -119,9 +125,11 @@ export default function HodAllocations() {
                 <option value="Approved">Approve</option>
                 <option value="Rejected">Reject</option>
                 <option value="Replaced">Replace / end assignment</option>
+                <option value="Returned">Return to department office</option>
               </select>
             </Field>
             <Field label="Start date"><input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></Field>
+            <Field label="End date (for replacement)"><input type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} /></Field>
             <Field label="Remark"><textarea rows="3" value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} /></Field>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>

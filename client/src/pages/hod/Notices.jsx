@@ -6,7 +6,7 @@ import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, PageHeader } f
 export default function HodNotices() {
   const { data, loading, error, reload } = useFetch('/api/hod/notices');
   const semesters = useFetch('/api/semesters');
-  const [form, setForm] = useState({ title: '', content: '', scope: 'department', batch: '', section: '' });
+  const [form, setForm] = useState({ title: '', content: '', scope: 'department', batch: '', section: '', date: '', expiresAt: '' });
   const [message, setMessage] = useState('');
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -20,7 +20,7 @@ export default function HodNotices() {
     setFormError('');
     try {
       await api.post('/api/hod/notices', form);
-      setForm({ title: '', content: '', scope: 'department', batch: '', section: '' });
+      setForm({ title: '', content: '', scope: 'department', batch: '', section: '', date: '', expiresAt: '' });
       setMessage('Notice published');
       reload();
     } catch (err) { setFormError(apiMessage(err, 'Could not publish notice')); }
@@ -68,6 +68,8 @@ export default function HodNotices() {
               <Field label="Section"><input required value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} placeholder="A" /></Field>
             </>
           )}
+          <Field label="Publish date"><input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+          <Field label="Expiry date"><input type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></Field>
           <Field label="Message"><textarea rows="4" required value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} /></Field>
           <div className="form-actions"><button className="btn primary" disabled={busy}>{busy ? 'Publishing…' : 'Publish notice'}</button></div>
         </form>

@@ -65,6 +65,30 @@ export async function mySubjects(req, res) {
 }
 
 // GET /api/student/attendance
+export async function myTimetable(req, res) {
+  try {
+    const student = await loadStudent(req.user.identifier);
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    const query = {
+      semesterId: student.semesterId,
+      status: 'Approved',
+      publishedAt: { $ne: null }
+    };
+    // Restrict to the student's own section / lab group when slots specify one.
+    query.$or = [
+      { section: { $in: ['', student.section || '__none__'] } },
+      { labGroup: { $in: ['', student.labGroup || '__none__'] } }
+    ];
+    const slots = await Timetable.find(query).sort({ day: 1, time: 1 }).lean();
+    const subjects = await Subject.find({ subjectId: { $in: slots.map((s) => s.subjectId) } })
+      .select('subjectId name -_id').lean();
+    const subjectMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
+    res.json(slots.map((s) => ({ ...s, subjectName: subjectMap[s.subjectId] || s.subjectId })));
+  } catch (error) {
+    sendError(res, error, 'Could not load your timetable');
+  }
+}
+
 export async function myAttendance(req, res) {
   try {
     const student = await loadStudent(req.user.identifier);

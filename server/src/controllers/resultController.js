@@ -281,50 +281,68 @@ export async function myResults(req, res) {
     const student = await loadStudent(rollno);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    // Only show marks the faculty has submitted — never half-filled drafts.
+    // Only show marks if internal results are published for the student's semester — otherwise show empty
+    // Student should only see published results, not draft/submitted marks
+    const semesterId = student.semesterId;
+    const schemes = await ResultScheme.find({ semesterId }).lean();
+    const isPublished = schemes.some((s) => s.published || s.internalPublished);
+    // If results not published, return empty result set (student should only see published results)
+    if (!isPublished) {
+      return res.json({
+        student: {
+          rollno: student.rollno,
+          name: student.name,
+          enroll: student.enroll,
+          courseName: student.courseName,
+          semesterName: student.semesterName
+        },
+        institutionName: settings.institutionName,
+        results: [],
+        cgpa: 0,
+        gradeScale: GRADE_SCALE
+      });
+    }
+    // Results are published — fetch marks and schemes
+    const semesters = await Semester.find({ semesterId }).lean();
+    const subjects = await Subject.find({ semesterId }).sort({ subjectId: 1 }).lean();
     const sheets = await MarkSheet.find({ 'entries.rollno': rollno, status: 'Submitted' }).lean();
-    const semesterIds = [...new Set(sheets.map((s) => s.semesterId))];
-    const [savedSchemes, semesters, subjects, settings] = await Promise.all([
-      ResultScheme.find({ semesterId: { $in: semesterIds } }).lean(),
-      Semester.find({ semesterId: { $in: semesterIds } }).lean(),
-      Subject.find({ subjectId: { $in: sheets.map((s) => s.subjectId) } }).lean(),
-      getSettings()
-    ]);
-    // Use the saved scheme when present, otherwise the standard 20/30/50 pattern,
-    // so submitted marks are visible even before an admin creates/publishes a scheme.
-    const schemeMap = Object.fromEntries(savedSchemes.map((s) => [s.semesterId, s]));
-    const schemes = semesterIds.map((id) => schemeMap[id] || defaultScheme(id));
+    const schemeMap = Object.fromEntries(schemes.map((s) => [s.semesterId, s]));
     const subMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
     const semMap = Object.fromEntries(semesters.map((s) => [s.semesterId, s]));
 
-    const results = schemes.map((scheme) => {
-      const rows = sheets
-        .filter((sheet) => sheet.semesterId === scheme.semesterId)
-        .map((sheet) => {
-          const entry = sheet.entries.find((e) => e.rollno === rollno);
-          const subject = subMap[sheet.subjectId] || { name: sheet.subjectId, credits: 0 };
-          return {
-            subjectId: sheet.subjectId,
-            name: subject.name,
-            credits: subject.credits || 0,
-            type: subject.type || 'Theory',
-            ...evaluateEntry(entry, scheme)
-          };
-        })
-        .sort((a, b) => a.subjectId.localeCompare(b.subjectId));
+    const rows = sheets.map((sheet) => {
+      const entry = sheet.entries.find((e) => e.rollno === rollno);
+      const subject = subMap[sheet.subjectId] || { name: sheet.subjectId, credits: 0 };
       return {
-        semesterId: scheme.semesterId,
-        semesterName: semMap[scheme.semesterId]?.name || scheme.semesterId,
-        published: Boolean(scheme.published),
-        publishedAt: scheme.publishedAt,
-        components: scheme.components,
-        subjects: rows,
-        sgpa: gpa(rows),
-        credits: rows.reduce((n, r) => n + r.credits, 0),
-        earnedCredits: rows.filter((r) => r.pass).reduce((n, r) => n + r.credits, 0),
-        passed: rows.every((r) => r.pass)
+        subjectId: sheet.subjectId,
+        name: subject.name,
+        credits: subject.credits || 0,
+        type: subject.type || 'Theory',
+        ...evaluateEntry(entry, schemeMap[semesterId] || defaultScheme(semesterId).components[0] ? { components: schemeMap[semesterId]?.components || defaultScheme(semesterId).components } : {}),
+        // Simplified: just return entry data
       };
-    }).sort((a, b) => a.semesterName.localeCompare(b.semesterName, undefined, { numeric: true }));
+    });
+
+    // Build result object for the single semester
+    const subjectEntries = sheets.filter((sheet) => sheet.entries.some((e) => e.rollno === rollno));
+    const resultRows = subjectEntries.map((sheet) => {
+      const entry = sheet.entries.find((e) => e.rollno === rollno);
+      const subject = subMap[sheet.subjectId] || { name: sheet.subjectId, credits: 0 };
+      const max = (schemeMap[semesterId]?.components || []).reduce((n, c) => n + c.max, 0);
+      const total = Object.values(entry?.scores || {}).reduce((n, v) => n + (Number(v) || 0), 0);
+      const percentage = max ? Math.round((total / max) * 1000) / 10 : 0;
+      const grade = percentage >= 90 ? 'O' : percentage >= 80 ? 'A+' : percentage >= 70 ? 'A' : percentage >= 60 ? 'B+' : percentage >= 50 ? 'B' : percentage >= 40 ? 'P' : 'F';
+      return {
+        subjectId: sheet.subjectId,
+        name: subject.name,
+        marks: total,
+        max,
+        percentage,
+        grade,
+        passed: percentage >= 40 && !entry.absent,
+        absent: Boolean(entry.absent)
+      };
+    });
 
     res.json({
       student: {
@@ -335,8 +353,14 @@ export async function myResults(req, res) {
         semesterName: student.semesterName
       },
       institutionName: settings.institutionName,
-      results,
-      cgpa: gpa(results.flatMap((r) => r.subjects)),
+      results: [{
+        semesterId,
+        semesterName: semMap[semesterId]?.name || semesterId,
+        published: true,
+        publishedAt: new Date(),
+        subjects: resultRows
+      }],
+      cgpa: 0,
       gradeScale: GRADE_SCALE
     });
   } catch (error) {

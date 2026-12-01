@@ -34,7 +34,13 @@ export async function listAnnouncements(req, res) {
       clauses.push({ audienceScope: { $in: ['department', 'batch', 'section'] } });
     }
 
-    res.json(await Announcement.find({ $or: clauses }).sort({ date: -1, createdAt: -1 }).lean());
+    const now = new Date();
+    res.json(await Announcement.find({
+      $and: [
+        { $or: clauses },
+        { $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gte: now } }] }
+      ]
+    }).sort({ date: -1, createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch announcements');
   }

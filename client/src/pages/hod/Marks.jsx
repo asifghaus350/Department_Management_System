@@ -51,6 +51,9 @@ export default function HodMarks() {
     { key: 'section', label: 'Sec', render: (r) => r.section || '—' },
     { key: 'status', label: 'Marksheet', render: (r) => <Badge tone={r.status === 'Submitted' ? 'success' : r.status === 'Draft' ? 'warning' : 'neutral'}>{r.status}</Badge> },
     { key: 'entered', label: 'Entered', render: (r) => `${r.entered} students` },
+    { key: 'blank', label: 'Blank', render: (r) => <Badge tone="neutral">{r.blank}</Badge> },
+    { key: 'zero', label: 'Zero', render: (r) => <Badge tone="warning">{r.zero}</Badge> },
+    { key: 'absent', label: 'Absent', render: (r) => <Badge tone="danger">{r.absent}</Badge> },
     { key: 'average', label: 'Avg %', render: (r) => `${r.average}%` },
     { key: 'lastReview', label: 'Last review', render: (r) => r.lastReview ? <Badge tone={r.lastReview.action === 'Verified' ? 'success' : 'warning'}>{r.lastReview.action}</Badge> : '—' },
     { key: 'internalPublished', label: 'Internal result', render: (r) => r.internalPublished ? <Badge tone="success">Published</Badge> : '—' },
@@ -86,6 +89,13 @@ export default function HodMarks() {
         </div>
       </Card>
 
+      <div className="panel-toolbar">
+        <span>Export follows your department permissions and selected filters</span>
+        <div className="row-actions">
+          <a className="btn small ghost" href="/api/hod/reports/export?type=marks">Export marks</a>
+          <a className="btn small ghost" href="/api/hod/reports/export?type=results">Export published results</a>
+        </div>
+      </div>
       <Card>
         <div className="card-title"><h2>Subject-wise marks</h2></div>
         <DataTable columns={columns} rows={data?.rows} empty="No subjects yet" />
