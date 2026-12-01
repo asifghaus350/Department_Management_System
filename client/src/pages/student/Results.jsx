@@ -17,7 +17,7 @@ export default function Results() {
     return (
       <>
         <PageHeader title="Results" subtitle="Marks, grades and SGPA / CGPA" />
-        <Card><Empty message="No result has been published for you yet." /></Card>
+        <Card><Empty message="No marks have been submitted by your faculty yet." /></Card>
       </>
     );
   }
@@ -53,7 +53,10 @@ export default function Results() {
       <Card>
         <div className="card-title">
           <h2>{active.semesterName}</h2>
-          <span>Published {fmtDate(active.publishedAt)} · {active.passed ? 'Passed' : 'Has backlog'}</span>
+          <span>
+            {active.published ? `Published ${fmtDate(active.publishedAt)}` : 'Submitted · awaiting final publication'}
+            {' · '}{active.passed ? 'Passed' : 'Has backlog'}
+          </span>
         </div>
         <ResultTable result={active} />
       </Card>
@@ -69,7 +72,7 @@ export default function Results() {
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <strong>{active.semesterName}</strong>
-                  <p>Published {fmtDate(active.publishedAt)}</p>
+                  <p>{active.published ? `Published ${fmtDate(active.publishedAt)}` : 'Provisional — awaiting final publication'}</p>
                 </div>
               </div>
               <div className="doc-title">Statement of marks</div>

@@ -29,6 +29,12 @@ import HostelAllocation from '../src/models/HostelAllocation.js';
 import HostelComplaint from '../src/models/HostelComplaint.js';
 import TransportPass from '../src/models/TransportPass.js';
 import PasswordResetRequest from '../src/models/PasswordResetRequest.js';
+import FeeStructure from '../src/models/FeeStructure.js';
+import FeePayment from '../src/models/FeePayment.js';
+import TeachingAllocation from '../src/models/TeachingAllocation.js';
+import AttendanceCorrection from '../src/models/AttendanceCorrection.js';
+import AttendanceReminder from '../src/models/AttendanceReminder.js';
+import MarkSheetReview from '../src/models/MarkSheetReview.js';
 
 dotenv.config();
 
@@ -42,7 +48,9 @@ async function seed() {
     Admin, Student, Faculty, Course, Semester, Subject, FacultySubject,
     Timetable, Attendance, Announcement, FacultyAssignment, Assignment, Exam,
     Hod, Dean, Notification, Event, LeaveRequest, AcademicSession, Marks,
-    Book, HostelRoom, Bus, BookIssue, HostelAllocation, HostelComplaint, TransportPass, PasswordResetRequest
+    Book, HostelRoom, Bus, BookIssue, HostelAllocation, HostelComplaint, TransportPass, PasswordResetRequest,
+    FeeStructure, FeePayment,
+    TeachingAllocation, AttendanceCorrection, AttendanceReminder, MarkSheetReview
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
@@ -274,6 +282,53 @@ async function seed() {
     { busNo: 'BUS-01', routeName: 'University → City Centre', driverName: 'R. Kumar', capacity: 40, timing: '08:00 AM', stoppages: ['Main Gate', 'City Centre', 'Railway Station'], status: 'Active' },
     { busNo: 'BUS-02', routeName: 'University → Satellite Campus', driverName: 'S. Ali', capacity: 35, timing: '09:00 AM', stoppages: ['Main Gate', 'Satellite Campus'], status: 'Active' }
   ]);
+
+  // --- Fee structures for each semester ---
+  await FeeStructure.create(
+    Array.from({ length: 8 }, (_, i) => ({
+      courseId: 'CS',
+      semesterId: `BT${i + 1}`,
+      session: '2026-27',
+      heads: [
+        { name: 'Tuition fee', amount: 25000 },
+        { name: 'Development fee', amount: 3000 },
+        { name: 'Library & lab', amount: 2000 },
+        { name: 'Examination fee', amount: 1500 }
+      ],
+      dueDate: date('2026-12-31'),
+      lateFinePerDay: 50,
+      maxLateFine: 3000,
+      notes: 'Pay at the accounts office or through the online gateway.'
+    }))
+  );
+
+  // --- HOD governance: teaching allocations (who teaches whom) ---
+  await TeachingAllocation.create([
+    { facultyId: 'FT1', facultyName: 'Khaleda Afroaz', courseId: 'CS', semesterId: 'BT1', batch: '2025-29', section: 'A', subjectId: 'BTCS111EST', subjectName: 'Mathematics I', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
+    { facultyId: 'FT1', facultyName: 'Khaleda Afroaz', courseId: 'CS', semesterId: 'BT1', batch: '2025-29', section: 'B', subjectId: 'BTCS101BST', subjectName: 'Physics', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
+    { facultyId: 'FT2', facultyName: 'Khalid Ahmed', courseId: 'CS', semesterId: 'BT1', batch: '2025-29', section: 'A', subjectId: 'BTCS112PCT', subjectName: 'Programming in C', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
+    { facultyId: 'FT3', facultyName: 'Priya Sharma', courseId: 'CS', semesterId: 'BT2', batch: '2025-29', section: 'A', subjectId: 'BTCS211PCT', subjectName: 'Data Structures', status: 'Proposed', remark: 'Awaiting HOD approval', createdBy: 'admin' }
+  ]);
+
+  // One timetable slot awaiting HOD review (department office proposal).
+  await Timetable.create({
+    semesterId: 'BT1', courseId: 'CS', day: 'MONDAY', time: '11:00 AM', roomno: '204',
+    subjectId: 'BTCS111EST', section: 'A', batch: '2025-29', classType: 'Lecture',
+    status: 'Pending', remark: 'Proposed by department office'
+  });
+
+  // One attendance correction request awaiting HOD decision.
+  await AttendanceCorrection.create({
+    facultyId: 'FT1', facultyName: 'Khaleda Afroaz', rollno: '2023CS001',
+    subjectId: 'BTCS111EST', semesterId: 'BT1', section: 'A',
+    attendanceDate: date('2026-11-25'), oldStatus: 'Absent', newStatus: 'Present',
+    reason: 'Student was present; marked absent by mistake in the register.'
+  });
+
+  await Announcement.create({
+    title: 'Department meeting', content: 'HOD meeting with all faculty at 4:00 PM in Room 204.',
+    courseId: 'CS', audienceScope: 'department', departmentId: 'CS'
+  });
 
   console.log('Seed complete');
   console.log('Accounts — admin/admin123 | hod/HD1/hod123 | dean/DN1/dean123');

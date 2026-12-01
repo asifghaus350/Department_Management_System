@@ -25,6 +25,13 @@ import FacultyFeedback from './pages/faculty/Feedback';
 import StudentMaterials from './pages/student/Materials';
 import StudentFeedback from './pages/student/Feedback';
 import HodResults from './pages/hod/Results';
+import HodOverview from './pages/hod/Overview';
+import HodAllocations from './pages/hod/Allocations';
+import HodTimetable from './pages/hod/Timetable';
+import HodAttendance from './pages/hod/Attendance';
+import HodMarks from './pages/hod/Marks';
+import HodNotices from './pages/hod/Notices';
+import FacultySubjects from './pages/faculty/Subjects';
 import AdminLibrary from './pages/admin/Library';
 import AdminHostel from './pages/admin/Hostel';
 import AdminTransport from './pages/admin/Transport';
@@ -132,11 +139,18 @@ export default function App() {
         <Route path="materials" element={<FacultyMaterials />} />
         <Route path="feedback" element={<FacultyFeedback />} />
         <Route path="transport" element={<Transport />} />
+        <Route path="subjects" element={<FacultySubjects />} />
         {commonRoutes}
       </Route>
 
       <Route path="/hod" element={<ProtectedRoute roles={['hod']}><Layout role="hod" /></ProtectedRoute>}>
         <Route index element={<HodDashboard />} />
+        <Route path="overview" element={<HodOverview />} />
+        <Route path="allocations" element={<HodAllocations />} />
+        <Route path="timetable" element={<HodTimetable />} />
+        <Route path="attendance" element={<HodAttendance />} />
+        <Route path="marks" element={<HodMarks />} />
+        <Route path="notices" element={<HodNotices />} />
         <Route path="results" element={<HodResults />} />
         <Route path="certificates" element={<Certificates />} />
         <Route path="people" element={<HodPeople />} />

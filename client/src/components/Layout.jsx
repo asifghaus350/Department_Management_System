@@ -54,6 +54,7 @@ const NAVIGATION = {
   ],
   faculty: [
     { to: '/faculty', label: 'Dashboard', icon: '▦', end: true },
+    { to: '/faculty/subjects', label: 'My Subjects', icon: '▤' },
     { to: '/faculty/attendance', label: 'Attendance', icon: '✓' },
     { to: '/faculty/assignments', label: 'Assignments', icon: '▤' },
     { to: '/faculty/marks', label: 'Marks Entry', icon: '★' },
@@ -66,7 +67,13 @@ const NAVIGATION = {
   ],
   hod: [
     { to: '/hod', label: 'Dashboard', icon: '▦', end: true },
-    { to: '/hod/results', label: 'Department Results', icon: '★' },
+    { to: '/hod/overview', label: 'Department Overview', icon: '◫' },
+    { to: '/hod/allocations', label: 'Teaching Allocation', icon: '◈' },
+    { to: '/hod/timetable', label: 'Timetable & Labs', icon: '▦' },
+    { to: '/hod/attendance', label: 'Attendance & Registers', icon: '✓' },
+    { to: '/hod/marks', label: 'Marks Review', icon: '★' },
+    { to: '/hod/notices', label: 'Notices', icon: '✦' },
+    { to: '/hod/results', label: 'Department Results', icon: '◫' },
     { to: '/hod/certificates', label: 'Certificates', icon: '▣' },
     { to: '/hod/people', label: 'People', icon: '◉' },
     { to: '/hod/leave', label: 'Approvals', icon: '✓' },

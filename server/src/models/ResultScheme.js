@@ -14,7 +14,9 @@ const resultSchemeSchema = new mongoose.Schema(
     ],
     passPercent: { type: Number, min: 0, max: 100, default: 40 },
     published: { type: Boolean, default: false },
-    publishedAt: { type: Date, default: null }
+    publishedAt: { type: Date, default: null },
+    internalPublished: { type: Boolean, default: false },
+    internalPublishedAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

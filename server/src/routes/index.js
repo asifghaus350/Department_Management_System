@@ -55,6 +55,12 @@ import {
 } from '../controllers/certificateController.js';
 import { departmentResults } from '../controllers/hodResultsController.js';
 import {
+  hodOverview, listAllocations as listHodAllocations, createAllocation, reviewAllocation, removeAllocation,
+  facultyAllocations, hodTimetable, reviewTimetableSlot, attendanceRegisters, remindAttendance,
+  listCorrections, reviewCorrection, requestCorrection, myCorrections, marksOverview,
+  verifyMarksheet, publishInternalResults, listHodNotices, createHodNotice, hodRequests
+} from '../controllers/hodController.js';
+import {
   listBooks, books, issueBook, returnBook, listIssues, libraryStats
 } from '../controllers/libraryController.js';
 import {
@@ -102,6 +108,11 @@ router.post('/profile-requests', createRequest);
 router.get('/profile-requests', listMyRequests);
 router.get('/profile-requests/all', leadership, listAllRequests);
 router.put('/profile-requests/:id/review', leadership, reviewRequest);
+
+// Faculty self-service (must precede /faculty/:id)
+router.get('/faculty/allocations', faculty, facultyAllocations);
+router.get('/faculty/corrections', faculty, myCorrections);
+router.post('/faculty/corrections', faculty, requestCorrection);
 
 // Dashboards
 router.get('/dashboard/admin', admin, adminDashboard);
@@ -271,6 +282,25 @@ router.put('/certificates/:id/review', leadership, reviewCertificateRequest);
 
 // HOD department result dashboard
 router.get('/results/department', requireRole('hod', 'admin', 'dean'), departmentResults);
+
+// HOD governance — three questions, allocations, timetable, attendance, marks, notices, requests
+router.get('/hod/overview', hod, hodOverview);
+router.get('/hod/allocations', hod, listHodAllocations);
+router.post('/hod/allocations', hod, createAllocation);
+router.put('/hod/allocations/:id/review', hod, reviewAllocation);
+router.delete('/hod/allocations/:id', hod, removeAllocation);
+router.get('/hod/timetable', hod, hodTimetable);
+router.put('/hod/timetable/:id/review', hod, reviewTimetableSlot);
+router.get('/hod/attendance', hod, attendanceRegisters);
+router.post('/hod/attendance/remind', hod, remindAttendance);
+router.get('/hod/corrections', hod, listCorrections);
+router.put('/hod/corrections/:id/review', hod, reviewCorrection);
+router.get('/hod/marks', hod, marksOverview);
+router.post('/hod/marks/verify', hod, verifyMarksheet);
+router.post('/hod/results/publish', hod, publishInternalResults);
+router.get('/hod/notices', hod, listHodNotices);
+router.post('/hod/notices', hod, createHodNotice);
+router.get('/hod/requests', hod, hodRequests);
 
 // Admit card
 router.get('/admit/me', student, myAdmitCard);
