@@ -31,6 +31,7 @@ import HodTimetable from './pages/hod/Timetable';
 import HodAttendance from './pages/hod/Attendance';
 import HodMarks from './pages/hod/Marks';
 import HodNotices from './pages/hod/Notices';
+import HodReports from './pages/hod/Reports';
 import FacultySubjects from './pages/faculty/Subjects';
 import AdminLibrary from './pages/admin/Library';
 import AdminHostel from './pages/admin/Hostel';
@@ -155,7 +156,7 @@ export default function App() {
         <Route path="certificates" element={<Certificates />} />
         <Route path="people" element={<HodPeople />} />
         <Route path="leave" element={<LeaveRequests />} />
-        <Route path="reports" element={<Reports />} />
+        <Route path="reports" element={<HodReports />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}

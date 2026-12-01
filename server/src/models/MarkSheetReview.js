@@ -7,7 +7,8 @@ const markSheetReviewSchema = new mongoose.Schema(
     facultyId: { type: String, trim: true },
     action: { type: String, enum: ['Verified', 'Returned'], required: true },
     comment: { type: String, trim: true },
-    reviewedBy: { type: String, trim: true }
+    reviewedBy: { type: String, trim: true },
+    snapshot: { type: mongoose.Schema.Types.Mixed }
   },
   { timestamps: true }
 );

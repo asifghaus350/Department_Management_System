@@ -32,7 +32,11 @@ export async function listFacultyTimetable(req, res) {
       .select('subjectId -_id')
       .lean();
     const subjectIds = allotments.map((a) => a.subjectId);
-    const rows = await Timetable.find({ subjectId: { $in: subjectIds } }).lean();
+    const rows = await Timetable.find({
+      subjectId: { $in: subjectIds },
+      status: 'Approved',
+      publishedAt: { $ne: null }
+    }).lean();
     const subjects = await Subject.find({ subjectId: { $in: subjectIds } })
       .select('subjectId name -_id')
       .lean();
@@ -49,7 +53,10 @@ export async function listFacultyTimetable(req, res) {
 
 export async function createSlot(req, res) {
   try {
-    const { semesterId, roomno, day, time, courseId, subjectId } = req.body;
+    const {
+      semesterId, roomno, day, time, courseId, subjectId,
+      startTime, endTime, batch, section, labGroup, classType, status
+    } = req.body;
     if (!semesterId || !day || !time) {
       return res.status(400).json({ message: 'semesterId, day and time are required' });
     }
@@ -59,7 +66,14 @@ export async function createSlot(req, res) {
       day: day.toUpperCase(),
       time,
       courseId,
-      subjectId
+      subjectId,
+      startTime,
+      endTime,
+      batch,
+      section,
+      labGroup,
+      classType,
+      status: status || 'Approved'
     });
     res.status(201).json(doc);
   } catch (error) {

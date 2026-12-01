@@ -24,7 +24,9 @@ export async function studentsForSubject(req, res) {
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
 
-    const students = await Student.find({ semesterId: subject.semesterId })
+    const studentQuery = { semesterId: subject.semesterId };
+    if (req.query.section) studentQuery.section = req.query.section;
+    const students = await Student.find(studentQuery)
       .select('rollno name enroll -_id')
       .sort({ rollno: 1 })
       .lean();
@@ -48,21 +50,26 @@ export async function studentsForSubject(req, res) {
 
 export async function submitAttendance(req, res) {
   try {
-    const { subjectId, attendanceDate, presentRollnos } = req.body;
+    const { subjectId, attendanceDate, presentRollnos, section } = req.body;
     if (!subjectId || !attendanceDate || !Array.isArray(presentRollnos)) {
       return res.status(400).json({ message: 'subjectId, attendanceDate and presentRollnos are required' });
     }
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
 
-    const students = await Student.find({ semesterId: subject.semesterId })
+    // Build student query respecting section filter from allocation
+    const studentQuery = { semesterId: subject.semesterId };
+    if (section) studentQuery.section = section;
+    const students = await Student.find(studentQuery)
       .select('rollno -_id')
       .lean();
     const present = new Set(presentRollnos);
     const day = new Date(`${attendanceDate}T00:00:00.000Z`);
     if (Number.isNaN(day.getTime())) return res.status(400).json({ message: 'Invalid date' });
 
-    const ops = students.map((student) => ({
+    // Only update students matching the section filter
+    const filteredStudents = students.filter((s) => !section || s.section === section);
+    const ops = filteredStudents.map((student) => ({
       updateOne: {
         filter: {
           facultyId: req.user.identifier,
@@ -79,16 +86,30 @@ export async function submitAttendance(req, res) {
             attendanceDate: day,
             status: present.has(student.rollno) ? 'Present' : 'Absent'
           }
-        },
-        upsert: true
+        }
       }
     }));
 
     if (ops.length) await Attendance.bulkWrite(ops);
+    const { default: AttendanceSession } = await import('../models/AttendanceSession.js');
+    await AttendanceSession.findOneAndUpdate(
+      { subjectId, attendanceDate: day, section: section || '' },
+      {
+        $set: {
+          subjectId,
+          semesterId: subject.semesterId,
+          section: section || '',
+          facultyId: req.user.identifier,
+          attendanceDate: day,
+          status: 'Submitted'
+        }
+      },
+      { upsert: true, new: true }
+    );
     res.json({
       message: 'Attendance saved',
-      present: students.filter((s) => present.has(s.rollno)).length,
-      total: students.length
+      present: filteredStudents.length > 0 ? filteredStudents.filter((s) => present.has(s.rollno)).length : 0,
+      total: filteredStudents.length
     });
   } catch (error) {
     sendError(res, error, 'Could not save attendance');

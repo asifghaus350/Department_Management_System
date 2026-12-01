@@ -14,6 +14,17 @@ export default function HodTimetable() {
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
+  const publish = async (row) => {
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      await api.post(`/api/hod/timetable/${row._id}/publish`);
+      setMessage('Timetable published to faculty and students');
+      reload();
+    } catch (err) { setErrorMessage(apiMessage(err, 'Could not publish slot')); }
+    finally { setBusy(false); }
+  };
+
   const review = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -38,7 +49,11 @@ export default function HodTimetable() {
     { key: 'section', label: 'Sec', render: (r) => r.section || '—' },
     { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Approved' ? 'success' : r.status === 'Rejected' ? 'warning' : 'primary'}>{r.status}</Badge> },
     { key: 'actions', label: 'Actions', render: (r) => (
-      <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: r.status === 'Pending' ? 'Approved' : 'Pending', remark: r.remark || '' }); }}>Review</button>
+      <div className="row-actions">
+        <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: r.status === 'Pending' ? 'Approved' : 'Pending', remark: r.remark || '' }); }}>Review</button>
+        {!r.publishedAt && <button className="btn small primary" disabled={busy} onClick={() => publish(r)}>Publish</button>}
+        {r.publishedAt && <Badge tone="success">Published</Badge>}
+      </div>
     ) }
   ];
 

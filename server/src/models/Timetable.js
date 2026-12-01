@@ -8,6 +8,8 @@ const timetableSchema = new mongoose.Schema(
     roomno: { type: String, trim: true },
     day: { type: String, required: true, enum: DAYS, uppercase: true, trim: true },
     time: { type: String, required: true, trim: true },
+    startTime: { type: String, trim: true },
+    endTime: { type: String, trim: true },
     courseId: { type: String, trim: true },
     subjectId: { type: String, trim: true },
     batch: { type: String, trim: true },
@@ -21,7 +23,9 @@ const timetableSchema = new mongoose.Schema(
     },
     remark: { type: String, trim: true },
     approvedBy: { type: String, trim: true },
-    approvedAt: { type: Date }
+    approvedAt: { type: Date },
+    publishedBy: { type: String, trim: true },
+    publishedAt: { type: Date }
   },
   { timestamps: true }
 );

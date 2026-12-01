@@ -16,6 +16,9 @@ import ResultScheme from '../models/ResultScheme.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import AttendanceSession from '../models/AttendanceSession.js';
+import ResultPublication from '../models/ResultPublication.js';
+import { inDepartment } from '../middleware/hodAccess.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 
@@ -25,6 +28,15 @@ const todayStart = () => {
   return d;
 };
 const dateParam = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`) : todayStart());
+
+// Record-level guard: changing an ID in the URL must never expose another department.
+function assertDept(value, departmentId, label) {
+  if (!inDepartment(value, departmentId)) {
+    const error = new Error(`${label} does not belong to your department`);
+    error.status = 403;
+    throw error;
+  }
+}
 
 async function deptContext(req) {
   const departmentId = req.user.departmentId;
@@ -54,10 +66,42 @@ export async function hodOverview(req, res) {
   try {
     const ctx = await deptContext(req);
     const date = dateParam(req.query.date);
+    const filters = {
+      term: String(req.query.term || ''),
+      semesterId: String(req.query.semesterId || ''),
+      batch: String(req.query.batch || ''),
+      section: String(req.query.section || ''),
+      subjectId: String(req.query.subjectId || '')
+    };
+
+    // Academic year / term narrows the semester set before anything else.
+    if (filters.term) {
+      const termSemesters = await Semester.find({
+        courseId: ctx.departmentId,
+        session: filters.term
+      }).select('semesterId -_id').lean();
+      ctx.semesterIds = ctx.semesterIds.filter((id) => termSemesters.some((s) => s.semesterId === id));
+    }
+    if (filters.semesterId) {
+      ctx.semesterIds = ctx.semesterIds.filter((id) => id === filters.semesterId);
+    }
+    ctx.subjects = ctx.subjects.filter(
+      (s) => ctx.semesterIds.includes(s.semesterId) && (!filters.subjectId || s.subjectId === filters.subjectId)
+    );
+    ctx.subjectIds = ctx.subjects.map((s) => s.subjectId);
+
+    const allocationQuery = {
+      courseId: ctx.departmentId,
+      status: 'Approved',
+      semesterId: { $in: ctx.semesterIds }
+    };
+    if (filters.batch) allocationQuery.batch = filters.batch;
+    if (filters.section) allocationQuery.section = filters.section;
+    if (filters.subjectId) allocationQuery.subjectId = filters.subjectId;
 
     const [allocations, pendingAllocations, timetable, pendingTimetable, corrections, pendingLeaves, pendingCertificates, pendingProfileRequests] =
       await Promise.all([
-        TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean(),
+        TeachingAllocation.find(allocationQuery).lean(),
         TeachingAllocation.countDocuments({ courseId: ctx.departmentId, status: 'Proposed' }),
         Timetable.find({ courseId: ctx.departmentId, semesterId: { $in: ctx.semesterIds } }).lean(),
         Timetable.countDocuments({ courseId: ctx.departmentId, status: 'Pending' }),
@@ -107,7 +151,7 @@ export async function hodOverview(req, res) {
           ...a,
           students: studentsInScope,
           marked,
-          status: marked >= studentsInScope && studentsInScope > 0 ? 'Submitted' : 'Pending'
+          status: studentsInScope === 0 ? 'No students' : marked >= studentsInScope ? 'Submitted' : 'Pending'
         };
       })
     );
@@ -133,9 +177,18 @@ export async function hodOverview(req, res) {
       ...scopedProfileRequests.map((r) => ({ type: 'Profile change', id: r._id, label: `${r.identifier} · ${r.field}`, detail: r.reason || '' }))
     ];
 
+    const q = new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([, v]) => v))).toString();
     res.json({
       department: (await Course.findOne({ courseId: ctx.departmentId }).select('name -_id').lean())?.name || ctx.departmentId,
       date: date.toISOString().slice(0, 10),
+      filters,
+      drilldown: {
+        allocations: `/hod/allocations${q ? `?${q}` : ''}`,
+        timetable: `/hod/timetable${q ? `?${q}` : ''}`,
+        attendance: `/hod/attendance${q ? `?${q}` : ''}`,
+        marks: `/hod/marks${q ? `?${q}` : ''}`,
+        requests: '/hod/leave'
+      },
       teachingMap,
       classesPerFaculty,
       vacantSubjects,
@@ -193,6 +246,7 @@ export async function createAllocation(req, res) {
       status: body.status || 'Proposed',
       createdBy: req.user.identifier,
       startDate: body.startDate ? new Date(body.startDate) : undefined,
+      endDate: body.endDate ? new Date(body.endDate) : undefined,
       approvedBy: body.status === 'Approved' ? req.user.identifier : undefined,
       approvedAt: body.status === 'Approved' ? new Date() : undefined
     });
@@ -220,14 +274,18 @@ async function syncFacultySubject(allocation) {
 
 export async function reviewAllocation(req, res) {
   try {
-    const { status, remark, startDate } = req.body;
-    if (!['Approved', 'Rejected', 'Replaced'].includes(status)) {
+    const { status, remark, startDate, endDate } = req.body;
+    if (!['Approved', 'Rejected', 'Replaced', 'Returned'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
     }
     const allocation = await TeachingAllocation.findById(req.params.id);
     if (!allocation) return res.status(404).json({ message: 'Allocation not found' });
+    assertDept(allocation.courseId, req.user.departmentId, 'Allocation');
 
     if (status === 'Approved') {
+      if (allocation.status === 'Approved') {
+        allocation.endDate = new Date();
+      }
       await TeachingAllocation.updateMany(
         {
           _id: { $ne: allocation._id },
@@ -241,11 +299,15 @@ export async function reviewAllocation(req, res) {
       );
       await syncFacultySubject(allocation);
     }
+    if (['Replaced', 'Returned', 'Rejected'].includes(status) && !allocation.endDate) {
+      allocation.endDate = new Date();
+    }
     allocation.status = status;
     allocation.remark = remark || '';
     allocation.approvedBy = req.user.identifier;
     allocation.approvedAt = new Date();
     if (startDate) allocation.startDate = new Date(startDate);
+    if (endDate) allocation.endDate = new Date(endDate);
     await allocation.save();
     res.json(allocation);
   } catch (error) {
@@ -255,8 +317,10 @@ export async function reviewAllocation(req, res) {
 
 export async function removeAllocation(req, res) {
   try {
+    const existing = await TeachingAllocation.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'Allocation not found' });
+    assertDept(existing.courseId, req.user.departmentId, 'Allocation');
     const doc = await TeachingAllocation.findByIdAndDelete(req.params.id);
-    if (!doc) return res.status(404).json({ message: 'Allocation not found' });
     res.json({ message: 'Allocation removed' });
   } catch (error) {
     sendError(res, error, 'Could not remove allocation');
@@ -352,6 +416,9 @@ export async function reviewTimetableSlot(req, res) {
     if (!['Approved', 'Pending', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
     }
+    const existing = await Timetable.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'Timetable slot not found' });
+    assertDept(existing.courseId, req.user.departmentId, 'Timetable slot');
     const doc = await Timetable.findByIdAndUpdate(
       req.params.id,
       {
@@ -366,6 +433,83 @@ export async function reviewTimetableSlot(req, res) {
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review timetable slot');
+  }
+}
+
+const toMinutes = (value) => {
+  if (!value) return null;
+  const match = String(value).match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!match) return null;
+  let hours = Number(match[1]) % 12;
+  if (match[3] && match[3].toUpperCase() === 'PM') hours += 12;
+  return hours * 60 + Number(match[2]);
+};
+
+// Publish only after room / faculty / section(lab group) overlap checks pass.
+export async function publishTimetableSlot(req, res) {
+  try {
+    const slot = await Timetable.findById(req.params.id);
+    if (!slot) return res.status(404).json({ message: 'Timetable slot not found' });
+    assertDept(slot.courseId, req.user.departmentId, 'Timetable slot');
+
+    const parseRange = (value) => {
+      if (!value) return { start: null, end: null };
+      const parts = String(value).split(/\s*-\s*/);
+      const first = toMinutes(parts[0]);
+      const second = parts[1] ? toMinutes(parts[1]) : null;
+      return { start: first, end: second ?? first };
+    };
+    const range = parseRange(slot.startTime && slot.endTime ? `${slot.startTime} - ${slot.endTime}` : slot.time);
+    const start = range.start;
+    const end = range.end;
+    if (start === null) {
+      return res.status(400).json({ message: 'Slot needs a valid start time before publishing' });
+    }
+
+  const published = await Timetable.find({
+      _id: { $ne: slot._id },
+      courseId: req.user.departmentId,
+      status: 'Approved',
+      publishedAt: { $ne: null }
+    }).lean();
+
+    const allocations = await TeachingAllocation.find({
+      courseId: req.user.departmentId,
+      status: 'Approved'
+    }).lean();
+    const facultyFor = (subjectId) => allocations.filter((a) => a.subjectId === subjectId).map((a) => a.facultyId);
+
+    const overlaps = (other) => {
+      const otherRange = parseRange(other.startTime && other.endTime ? `${other.startTime} - ${other.endTime}` : other.time);
+      const otherStart = otherRange.start;
+      const otherEnd = otherRange.end;
+      if (otherStart === null || other.day !== slot.day) return false;
+      return start < otherEnd && otherStart < end;
+    };
+    const clash = published.find((other) => {
+      if (!overlaps(other)) return false;
+      const sameRoom = slot.roomno && other.roomno && String(slot.roomno) === String(other.roomno);
+      const sameSection = slot.section && other.section && String(slot.section).toUpperCase() === String(other.section).toUpperCase();
+      const sameLab = slot.labGroup && other.labGroup && String(slot.labGroup).toUpperCase() === String(other.labGroup).toUpperCase();
+      const sameFaculty = facultyFor(slot.subjectId).some((id) => facultyFor(other.subjectId).includes(id));
+      return sameRoom || sameSection || sameLab || sameFaculty;
+    });
+    if (clash) {
+      return res.status(409).json({
+        message: 'Cannot publish: overlapping slot with another published class',
+        clash: { day: clash.day, time: clash.time, roomno: clash.roomno, subjectId: clash.subjectId }
+      });
+    }
+
+    slot.status = 'Approved';
+    slot.publishedAt = new Date();
+    slot.publishedBy = req.user.identifier;
+    slot.approvedBy = req.user.identifier;
+    slot.approvedAt = new Date();
+    await slot.save();
+    res.json({ ...slot.toObject(), message: 'Timetable published' });
+  } catch (error) {
+    sendError(res, error, 'Could not publish timetable slot');
   }
 }
 
@@ -395,7 +539,7 @@ export async function attendanceRegisters(req, res) {
         ...allocation,
         students,
         marked,
-        status: students > 0 && marked >= students ? 'Submitted' : 'Pending'
+        status: students === 0 ? 'No students' : marked >= students ? 'Submitted' : 'Pending'
       };
     }));
 
@@ -406,6 +550,61 @@ export async function attendanceRegisters(req, res) {
     res.json({ date: date.toISOString().slice(0, 10), rows, reminders });
   } catch (error) {
     sendError(res, error, 'Could not load attendance registers');
+  }
+}
+
+export async function listAttendanceSessions(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const date = dateParam(req.query.date);
+    const sessions = await AttendanceSession.find({
+      subjectId: { $in: ctx.subjectIds },
+      attendanceDate: { $gte: date, $lt: new Date(date.getTime() + 86400000) }
+    }).lean();
+    res.json(sessions);
+  } catch (error) {
+    sendError(res, error, 'Could not fetch attendance sessions');
+  }
+}
+
+export async function scheduleAttendance(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const { subjectId, semesterId, section, batch, facultyId, date } = req.body;
+    if (!subjectId || !date) return res.status(400).json({ message: 'subjectId and date are required' });
+    if (!ctx.subjectIds.includes(subjectId)) return res.status(403).json({ message: 'Subject is outside your department' });
+    const doc = await AttendanceSession.findOneAndUpdate(
+      { subjectId, attendanceDate: dateParam(date), section: section || '' },
+      {
+        $set: {
+          subjectId, semesterId: semesterId || '', section: section || '', batch: batch || '',
+          facultyId: facultyId || '', attendanceDate: dateParam(date), status: 'Scheduled',
+          scheduledBy: req.user.identifier, remark: ''
+        }
+      },
+      { upsert: true, new: true, runValidators: true }
+    ).lean();
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not schedule session');
+  }
+}
+
+export async function cancelAttendanceSession(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const session = await AttendanceSession.findById(req.params.id);
+    if (!session) return res.status(404).json({ message: 'Session not found' });
+    if (!ctx.subjectIds.includes(session.subjectId)) {
+      return res.status(403).json({ message: 'Session is outside your department' });
+    }
+    session.status = 'Cancelled';
+    session.cancelledBy = req.user.identifier;
+    session.remark = req.body.remark || 'Cancelled by HOD';
+    await session.save();
+    res.json(session);
+  } catch (error) {
+    sendError(res, error, 'Could not cancel session');
   }
 }
 
@@ -455,9 +654,21 @@ export async function reviewCorrection(req, res) {
     }
     const doc = await AttendanceCorrection.findById(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Correction request not found' });
+    const ctx = await deptContext(req);
+    if (!ctx.subjectIds.includes(doc.subjectId) && !ctx.faculty.some((f) => f.facultyId === doc.facultyId)) {
+      return res.status(403).json({ message: 'Correction is outside your department' });
+    }
     if (doc.status !== 'Pending') {
       return res.status(400).json({ message: 'This request is already reviewed' });
     }
+    doc.history = doc.history || [];
+    doc.history.push({
+      action: 'Submitted',
+      reason: doc.reason,
+      user: doc.facultyId,
+      remark: '',
+      at: doc.createdAt
+    });
     if (status === 'Approved') {
       await Attendance.findOneAndUpdate(
         {
@@ -473,6 +684,13 @@ export async function reviewCorrection(req, res) {
     doc.remark = remark || '';
     doc.reviewedBy = req.user.identifier;
     doc.reviewedAt = new Date();
+    doc.history.push({
+      action: status,
+      reason: doc.reason,
+      user: req.user.identifier,
+      remark: remark || '',
+      at: new Date()
+    });
     await doc.save();
     res.json(doc);
   } catch (error) {
@@ -531,15 +749,20 @@ export async function marksOverview(req, res) {
     const rows = ctx.subjects.map((subject) => {
       const sheet = sheets.find((s) => s.subjectId === subject.subjectId);
       const scheme = schemeMap[subject.semesterId] || defaultScheme(subject.semesterId);
+      let blank = 0;
+      let zero = 0;
       const evaluated = (sheet?.entries || []).map((entry) => {
         const max = scheme.components.reduce((n, c) => n + c.max, 0);
-        const parts = scheme.components.map((c) => ({
-          key: c.key,
-          score: entry?.scores?.get ? entry.scores.get(c.key) : entry?.scores?.[c.key] ?? null
-        }));
+        const parts = scheme.components.map((c) => {
+          const raw = entry?.scores?.get ? entry.scores.get(c.key) : entry?.scores?.[c.key];
+          if (raw === null || raw === undefined) blank++;
+          else if (Number(raw) === 0) zero++;
+          return { key: c.key, score: raw ?? null };
+        });
         const total = parts.reduce((n, p) => n + (Number(p.score) || 0), 0);
         return { total, percentage: max ? Math.round((total / max) * 1000) / 10 : 0 };
       });
+      const absent = (sheet?.entries || []).filter((e) => e.absent).length;
       const latestReview = reviews.find((r) => r.subjectId === subject.subjectId);
       return {
         subjectId: subject.subjectId,
@@ -548,6 +771,9 @@ export async function marksOverview(req, res) {
         section: subject.section || '',
         status: sheet?.status || 'Not started',
         entered: sheet?.entries?.length || 0,
+        blank,
+        zero,
+        absent,
         average: evaluated.length
           ? Math.round((evaluated.reduce((n, e) => n + e.percentage, 0) / evaluated.length) * 10) / 10
           : 0,
@@ -577,6 +803,10 @@ export async function verifyMarksheet(req, res) {
     if (!subjectId || !semesterId || !['Verified', 'Returned'].includes(action)) {
       return res.status(400).json({ message: 'subjectId, semesterId and action are required' });
     }
+    const ctx = await deptContext(req);
+    if (!ctx.subjectIds.includes(subjectId)) {
+      return res.status(403).json({ message: 'Mark sheet is outside your department' });
+    }
     const sheet = await MarkSheet.findOne({ subjectId });
     if (!sheet) return res.status(404).json({ message: 'Mark sheet not found' });
     if (action === 'Returned') {
@@ -590,7 +820,16 @@ export async function verifyMarksheet(req, res) {
       facultyId: sheet.updatedBy || '',
       action,
       comment: comment || '',
-      reviewedBy: req.user.identifier
+      reviewedBy: req.user.identifier,
+      snapshot: {
+        status: sheet.status,
+        entries: (sheet.entries || []).map((e) => ({
+          rollno: e.rollno,
+          scores: e.scores ? Object.fromEntries(e.scores) : {},
+          absent: Boolean(e.absent)
+        })),
+        at: new Date()
+      }
     });
     res.status(201).json({ ...review.toObject(), sheetStatus: sheet.status });
   } catch (error) {
@@ -602,6 +841,10 @@ export async function publishInternalResults(req, res) {
   try {
     const { semesterId, publish } = req.body;
     if (!semesterId) return res.status(400).json({ message: 'semesterId is required' });
+    const ctx = await deptContext(req);
+    if (!ctx.semesterIds.includes(semesterId)) {
+      return res.status(403).json({ message: 'Semester is outside your department' });
+    }
     const value = publish !== false;
     const doc = await ResultScheme.findOneAndUpdate(
       { semesterId },
@@ -613,6 +856,51 @@ export async function publishInternalResults(req, res) {
       },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
+
+    if (value) {
+      const sheets = await MarkSheet.find({ semesterId, status: 'Submitted' }).lean();
+      const scheme = doc.components || defaultScheme(semesterId).components;
+      const max = scheme.reduce((n, c) => n + c.max, 0);
+      const students = await Student.find({ semesterId }).select('rollno name -_id').lean();
+      const nameMap = Object.fromEntries(students.map((s) => [s.rollno, s.name]));
+      const rows = [];
+      sheets.forEach((sheet) => {
+        (sheet.entries || []).forEach((entry) => {
+          const scores = entry.scores ? Object.fromEntries(entry.scores) : {};
+          const marks = Object.values(scores).reduce((n, v) => n + (Number(v) || 0), 0);
+          const percentage = max ? Math.round((marks / max) * 1000) / 10 : 0;
+          rows.push({
+            rollno: entry.rollno,
+            name: nameMap[entry.rollno] || entry.rollno,
+            subjectId: sheet.subjectId,
+            subjectName: ctx.subjectMap[sheet.subjectId]?.name || sheet.subjectId,
+            marks,
+            max,
+            percentage,
+            grade: percentage >= 90 ? 'O' : percentage >= 80 ? 'A+' : percentage >= 70 ? 'A' : percentage >= 60 ? 'B+' : percentage >= 50 ? 'B' : percentage >= doc.passPercent ? 'P' : 'F',
+            passed: percentage >= doc.passPercent && !entry.absent,
+            absent: Boolean(entry.absent)
+          });
+        });
+      });
+      const prev = await ResultPublication.findOne({ semesterId }).lean();
+      await ResultPublication.findOneAndUpdate(
+        { semesterId },
+        {
+          $set: {
+            semesterId,
+            version: (prev?.version || 0) + 1,
+            scope: 'internal',
+            publishedBy: req.user.identifier,
+            publishedAt: new Date(),
+            rows,
+            previousVersion: prev?.version || null
+          }
+        },
+        { upsert: true, new: true }
+      );
+    }
+
     res.json({ ...doc, message: value ? 'Internal results published' : 'Internal results unpublished' });
   } catch (error) {
     sendError(res, error, 'Could not publish internal results');
@@ -634,7 +922,7 @@ export async function listHodNotices(req, res) {
 
 export async function createHodNotice(req, res) {
   try {
-    const { title, content, scope = 'department', batch = '', section = '', date } = req.body;
+    const { title, content, scope = 'department', batch = '', section = '', date, expiresAt } = req.body;
     if (!content) return res.status(400).json({ message: 'Content is required' });
     const doc = await Announcement.create({
       title: title || 'Department notice',
@@ -644,11 +932,158 @@ export async function createHodNotice(req, res) {
       departmentId: req.user.departmentId,
       batch,
       section,
-      date: date ? new Date(date) : new Date()
+      date: date ? new Date(date) : new Date(),
+      expiresAt: expiresAt ? new Date(expiresAt) : undefined
     });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not publish notice');
+  }
+}
+
+export async function facultyWorkload(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const allocations = await TeachingAllocation.find({
+      courseId: ctx.departmentId,
+      status: 'Approved'
+    }).lean();
+    const rows = ctx.faculty.map((f) => {
+      const mine = allocations.filter((a) => a.facultyId === f.facultyId);
+      return {
+        facultyId: f.facultyId,
+        name: f.name,
+        classes: mine.length,
+        subjects: mine.map((a) => a.subjectId),
+        sections: [...new Set(mine.map((a) => a.section).filter(Boolean))]
+      };
+    }).sort((a, b) => b.classes - a.classes);
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not compute workload');
+  }
+}
+
+export async function allocationOptions(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const semesterId = String(req.query.semesterId || '');
+    const section = String(req.query.section || '');
+    const labGroup = String(req.query.labGroup || '');
+    const candidates = ctx.subjects.filter((s) => !semesterId || s.semesterId === semesterId);
+    const assigned = await TeachingAllocation.find({
+      courseId: ctx.departmentId,
+      status: 'Approved',
+      ...(semesterId ? { semesterId } : {}),
+      ...(section ? { section } : {}),
+      ...(labGroup ? { labGroup } : {})
+    }).lean();
+    const assignedIds = new Set(assigned.map((a) => a.subjectId));
+    const workloads = await facultyWorkloadData(ctx);
+    res.json({
+      subjects: candidates.filter((s) => !assignedIds.has(s.subjectId)),
+      faculty: workloads,
+      batches: [...new Set((await Semester.find({ courseId: ctx.departmentId }).select('session -_id').lean()).map((s) => s.session).filter(Boolean))]
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load allocation options');
+  }
+}
+
+async function facultyWorkloadData(ctx) {
+  const allocations = await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean();
+  return ctx.faculty.map((f) => ({
+    facultyId: f.facultyId,
+    name: f.name,
+    classes: allocations.filter((a) => a.facultyId === f.facultyId).length
+  }));
+}
+
+export async function permissionSettings(req, res) {
+  try {
+    const { default: HodPermission } = await import('../models/HodPermission.js');
+    let doc = await HodPermission.findOne({ departmentId: req.user.departmentId }).lean();
+    if (!doc) doc = await HodPermission.create({ departmentId: req.user.departmentId });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not load permissions');
+  }
+}
+
+export async function updatePermissionSettings(req, res) {
+  try {
+    const { default: HodPermission } = await import('../models/HodPermission.js');
+    const allowed = ['view', 'assign', 'approve', 'publish', 'export'];
+    const data = {};
+    allowed.forEach((key) => { if (req.body[key] !== undefined) data[key] = Boolean(req.body[key]); });
+    const departmentId = req.user.role === 'admin'
+      ? (req.body.departmentId || req.user.departmentId)
+      : req.user.departmentId;
+    if (!departmentId) return res.status(400).json({ message: 'departmentId is required' });
+    const doc = await HodPermission.findOneAndUpdate(
+      { departmentId },
+      { $set: { ...data, updatedBy: req.user.identifier } },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+    ).lean();
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not update permissions');
+  }
+}
+
+const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+export async function exportHodReport(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const type = String(req.query.type || 'workload');
+    const semesterId = String(req.query.semesterId || '');
+    let header = [];
+    let rows = [];
+
+    if (type === 'workload') {
+      header = ['Faculty', 'ID', 'Classes', 'Subjects'];
+      const workloads = await facultyWorkloadData(ctx);
+      rows = workloads.map((w) => [w.name, w.facultyId, w.classes, w.subjects?.join('; ') || '']);
+    } else if (type === 'unassigned') {
+      header = ['Subject', 'Code', 'Semester'];
+      const assignedIds = new Set((await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean()).map((a) => a.subjectId));
+      rows = ctx.subjects.filter((s) => !assignedIds.has(s.subjectId) && (!semesterId || s.semesterId === semesterId))
+        .map((s) => [s.name, s.subjectId, s.semesterId]);
+    } else if (type === 'attendance') {
+      header = ['Subject', 'Faculty', 'Semester', 'Section', 'Marked', 'Students', 'Status', 'Date'];
+      const date = dateParam(req.query.date);
+      const allocations = await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean();
+      rows = await Promise.all(allocations.filter((a) => !semesterId || a.semesterId === semesterId).map(async (a) => {
+        const students = await Student.countDocuments({ semesterId: a.semesterId, ...(a.section ? { section: a.section } : {}) });
+        const marked = await Attendance.countDocuments({ subjectId: a.subjectId, attendanceDate: { $gte: date, $lt: new Date(date.getTime() + 86400000) } });
+        return [a.subjectName || a.subjectId, a.facultyName || a.facultyId, a.semesterId, a.section || '', marked, students, students === 0 ? 'No students' : marked >= students ? 'Submitted' : 'Pending', date.toISOString().slice(0, 10)];
+      }));
+    } else if (type === 'marks') {
+      header = ['Subject', 'Semester', 'Status', 'Entered', 'Blank', 'Zero', 'Absent', 'Average'];
+      const sheets = await MarkSheet.find({ subjectId: { $in: ctx.subjectIds } }).lean();
+      rows = ctx.subjects.map((s) => {
+        const sheet = sheets.find((x) => x.subjectId === s.subjectId);
+        return [s.name, s.semesterId, sheet?.status || 'Not started', sheet?.entries?.length || 0, 0, 0, (sheet?.entries || []).filter((e) => e.absent).length, ''];
+      });
+    } else if (type === 'results') {
+      header = ['Roll no', 'Name', 'Subject', 'Marks', 'Max', 'Percentage', 'Grade', 'Passed'];
+      const semesterForFilter = semesterId || (ctx.semesterIds.length > 0 ? ctx.semesterIds[0] : '');
+      const publication = await ResultPublication.findOne({ semesterId: semesterForFilter }).sort({ version: -1 }).lean();
+      // Filter rows to only include students from HOD's department
+      const filteredRows = publication?.rows || [];
+      if (semesterForFilter) {
+        const studentsInDept = await Student.find({ semesterId: semesterForFilter, courseId: ctx.departmentId }).select('rollno -_id').lean();
+        const studentRollnos = new Set(studentsInDept.map((s) => s.rollno));
+        rows = filteredRows.filter((r) => studentRollnos.has(r.rollno)).map((r) => [r.rollno, r.name, r.subjectName, r.marks, r.max, r.percentage, r.grade, r.passed]);
+      } else {
+        rows = filteredRows.map((r) => [r.rollno, r.name, r.subjectName, r.marks, r.max, r.percentage, r.grade, r.passed]);
+      }
+    }
+
+    const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
+    res.type('text/csv').attachment(`hod-${type}-${new Date().toISOString().slice(0, 10)}.csv`).send(csv);
+  } catch (error) {
+    sendError(res, error, 'Could not export report');
   }
 }
 

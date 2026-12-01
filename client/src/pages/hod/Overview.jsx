@@ -1,10 +1,15 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
 export default function HodOverview() {
-  const { data, loading, error, reload } = useFetch('/api/hod/overview');
+  const [filters, setFilters] = useState({ term: '', semesterId: '', batch: '', section: '', subjectId: '' });
+  const query = new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([, v]) => v))).toString();
+  const { data, loading, error, reload } = useFetch(`/api/hod/overview${query ? `?${query}` : ''}`);
+  const semesters = useFetch('/api/semesters');
 
-  if (loading) return <Loading />;
+  if (loading || semesters.loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
   const { department = '', stats = {}, teachingMap = {}, classesPerFaculty = {}, vacantSubjects = [], pendingRegisters = [], missingMarks = [], approvals = [] } = data;
@@ -18,15 +23,35 @@ export default function HodOverview() {
 
   return (
     <>
-      <PageHeader title="Department overview" subtitle={`${department} · ${data.date}`} />
+      <PageHeader
+        title="Department overview"
+        subtitle={`${department} · ${data.date}`}
+        action={
+          <button className="btn ghost" onClick={() => setFilters({ term: '', semesterId: '', batch: '', section: '', subjectId: '' })}>Clear filters</button>
+        }
+      />
+
+      <div className="filter-bar">
+        <select value={filters.term} onChange={(e) => setFilters({ ...filters, term: e.target.value })}>
+          <option value="">All academic years</option>
+          <option value="2026-27">2026-27</option><option value="2025-26">2025-26</option>
+        </select>
+        <select value={filters.semesterId} onChange={(e) => setFilters({ ...filters, semesterId: e.target.value })}>
+          <option value="">All semesters</option>
+          {(semesters.data || []).map((s) => <option key={s._id} value={s.semesterId}>{s.name}</option>)}
+        </select>
+        <input value={filters.batch} onChange={(e) => setFilters({ ...filters, batch: e.target.value })} placeholder="Batch (2025-29)" />
+        <input value={filters.section} onChange={(e) => setFilters({ ...filters, section: e.target.value })} placeholder="Section A" />
+        <input value={filters.subjectId} onChange={(e) => setFilters({ ...filters, subjectId: e.target.value })} placeholder="Subject code" />
+      </div>
 
       <div className="stat-grid">
-        <StatCard label="Faculty" value={stats.faculty} tone="primary" />
-        <StatCard label="Students" value={stats.students} tone="violet" />
-        <StatCard label="Subjects" value={stats.subjects} tone="teal" />
-        <StatCard label="Labs" value={stats.labs} tone="amber" />
-        <StatCard label="Pending registers" value={stats.pendingRegisters} tone="rose" />
-        <StatCard label="Needs approval" value={stats.approvals} tone="blue" />
+        <Link className="stat-link" to="/hod/people"><StatCard label="Faculty" value={stats.faculty} tone="primary" /></Link>
+        <Link className="stat-link" to="/hod/people"><StatCard label="Students" value={stats.students} tone="violet" /></Link>
+        <Link className="stat-link" to={`/hod/allocations${query ? `?${query}` : ''}`}><StatCard label="Subjects" value={stats.subjects} tone="teal" /></Link>
+        <Link className="stat-link" to={`/hod/timetable${query ? `?${query}` : ''}`}><StatCard label="Labs" value={stats.labs} tone="amber" /></Link>
+        <Link className="stat-link" to={`/hod/attendance${query ? `?${query}` : ''}`}><StatCard label="Pending registers" value={stats.pendingRegisters} tone="rose" /></Link>
+        <Link className="stat-link" to="/hod/leave"><StatCard label="Needs approval" value={stats.approvals} tone="blue" /></Link>
       </div>
 
       <div className="pt-banner warn">

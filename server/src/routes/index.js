@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { protect, requireRole } from '../middleware/auth.js';
 import { applyScope } from '../middleware/scope.js';
+import { requireHodPermission } from '../middleware/hodAccess.js';
 
 import { login, me, changePassword } from '../controllers/authController.js';
 import {
@@ -35,7 +36,7 @@ import {
 import { listEvents, createEvent, updateEvent, removeEvent } from '../controllers/eventController.js';
 import { createLeave, listLeaves, reviewLeave } from '../controllers/leaveController.js';
 import { attendanceReport, shortageReport } from '../controllers/reportController.js';
-import { mySubjects, myAttendance } from '../controllers/studentPortalController.js';
+import { mySubjects, myAttendance, myTimetable } from '../controllers/studentPortalController.js';
 import {
   listStructures, saveStructure, removeStructure, feeStatusList, studentFeeAccount, recordPayment,
   removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment
@@ -56,9 +57,11 @@ import {
 import { departmentResults } from '../controllers/hodResultsController.js';
 import {
   hodOverview, listAllocations as listHodAllocations, createAllocation, reviewAllocation, removeAllocation,
-  facultyAllocations, hodTimetable, reviewTimetableSlot, attendanceRegisters, remindAttendance,
+  facultyAllocations, hodTimetable, reviewTimetableSlot, publishTimetableSlot,
+  attendanceRegisters, listAttendanceSessions, scheduleAttendance, cancelAttendanceSession, remindAttendance,
   listCorrections, reviewCorrection, requestCorrection, myCorrections, marksOverview,
-  verifyMarksheet, publishInternalResults, listHodNotices, createHodNotice, hodRequests
+  verifyMarksheet, publishInternalResults, listHodNotices, createHodNotice, hodRequests,
+  facultyWorkload, allocationOptions, permissionSettings, updatePermissionSettings, exportHodReport
 } from '../controllers/hodController.js';
 import {
   listBooks, books, issueBook, returnBook, listIssues, libraryStats
@@ -236,6 +239,7 @@ router.get('/reports/shortage', requireRole('admin', 'hod', 'dean'), shortageRep
 // Student portal
 router.get('/student/subjects', student, mySubjects);
 router.get('/student/attendance', student, myAttendance);
+router.get('/student/timetable', student, myTimetable);
 
 // Fees
 router.get('/fees/structures', requireRole('admin', 'hod'), listStructures);
@@ -284,23 +288,38 @@ router.put('/certificates/:id/review', leadership, reviewCertificateRequest);
 router.get('/results/department', requireRole('hod', 'admin', 'dean'), departmentResults);
 
 // HOD governance — three questions, allocations, timetable, attendance, marks, notices, requests
-router.get('/hod/overview', hod, hodOverview);
-router.get('/hod/allocations', hod, listHodAllocations);
-router.post('/hod/allocations', hod, createAllocation);
-router.put('/hod/allocations/:id/review', hod, reviewAllocation);
-router.delete('/hod/allocations/:id', hod, removeAllocation);
-router.get('/hod/timetable', hod, hodTimetable);
-router.put('/hod/timetable/:id/review', hod, reviewTimetableSlot);
-router.get('/hod/attendance', hod, attendanceRegisters);
-router.post('/hod/attendance/remind', hod, remindAttendance);
-router.get('/hod/corrections', hod, listCorrections);
-router.put('/hod/corrections/:id/review', hod, reviewCorrection);
-router.get('/hod/marks', hod, marksOverview);
-router.post('/hod/marks/verify', hod, verifyMarksheet);
-router.post('/hod/results/publish', hod, publishInternalResults);
-router.get('/hod/notices', hod, listHodNotices);
-router.post('/hod/notices', hod, createHodNotice);
-router.get('/hod/requests', hod, hodRequests);
+const hodView = [hod, requireHodPermission('view')];
+const hodAssign = [hod, requireHodPermission('view', 'assign')];
+const hodApprove = [hod, requireHodPermission('view', 'approve')];
+const hodPublish = [hod, requireHodPermission('view', 'publish')];
+const hodExport = [hod, requireHodPermission('view', 'export')];
+
+router.get('/hod/overview', ...hodView, hodOverview);
+router.get('/hod/permissions', ...hodView, permissionSettings);
+router.put('/hod/permissions', admin, updatePermissionSettings);
+router.get('/hod/workload', ...hodView, facultyWorkload);
+router.get('/hod/allocation-options', ...hodView, allocationOptions);
+router.get('/hod/allocations', ...hodView, listHodAllocations);
+router.post('/hod/allocations', ...hodAssign, createAllocation);
+router.put('/hod/allocations/:id/review', ...hodApprove, reviewAllocation);
+router.delete('/hod/allocations/:id', ...hodAssign, removeAllocation);
+router.get('/hod/timetable', ...hodView, hodTimetable);
+router.put('/hod/timetable/:id/review', ...hodApprove, reviewTimetableSlot);
+router.post('/hod/timetable/:id/publish', ...hodPublish, publishTimetableSlot);
+router.get('/hod/attendance', ...hodView, attendanceRegisters);
+router.get('/hod/attendance/sessions', ...hodView, listAttendanceSessions);
+router.post('/hod/attendance/sessions', ...hodAssign, scheduleAttendance);
+router.put('/hod/attendance/sessions/:id/cancel', ...hodApprove, cancelAttendanceSession);
+router.post('/hod/attendance/remind', ...hodView, remindAttendance);
+router.get('/hod/corrections', ...hodView, listCorrections);
+router.put('/hod/corrections/:id/review', ...hodApprove, reviewCorrection);
+router.get('/hod/marks', ...hodView, marksOverview);
+router.post('/hod/marks/verify', ...hodApprove, verifyMarksheet);
+router.post('/hod/results/publish', ...hodPublish, publishInternalResults);
+router.get('/hod/notices', ...hodView, listHodNotices);
+router.post('/hod/notices', ...hodAssign, createHodNotice);
+router.get('/hod/requests', ...hodView, hodRequests);
+router.get('/hod/reports/export', ...hodExport, exportHodReport);
 
 // Admit card
 router.get('/admit/me', student, myAdmitCard);

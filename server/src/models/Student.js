@@ -11,6 +11,7 @@ const studentSchema = new mongoose.Schema(
     courseId: { type: String, trim: true },
     semesterId: { type: String, trim: true },
     section: { type: String, trim: true },
+    labGroup: { type: String, trim: true },
     session: { type: String, trim: true },
     percentage: { type: Number },
     dob: { type: Date },

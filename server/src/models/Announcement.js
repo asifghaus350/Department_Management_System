@@ -13,7 +13,8 @@ const announcementSchema = new mongoose.Schema(
     departmentId: { type: String, trim: true },
     batch: { type: String, trim: true },
     section: { type: String, trim: true },
-    date: { type: Date, default: Date.now }
+    date: { type: Date, default: Date.now },
+    expiresAt: { type: Date },
   },
   { timestamps: true }
 );

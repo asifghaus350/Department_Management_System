@@ -5,9 +5,10 @@ import useFetch from '../../api/useFetch';
 import { Alert, Card, ErrorBox, Field, Loading, PageHeader } from '../../components/UI';
 
 export default function FacultyAttendance() {
-  const dashboard = useFetch('/api/dashboard/faculty');
+  const dashboard = useFetch('/api/faculty/allocations');
   const [searchParams] = useSearchParams();
   const [subjectId, setSubjectId] = useState(searchParams.get('subject') || '');
+  const [section, setSection] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [students, setStudents] = useState([]);
   const [present, setPresent] = useState([]);
@@ -20,7 +21,7 @@ export default function FacultyAttendance() {
     if (!subjectId || !date) return setStudents([]);
     let active = true;
     setLoadingStudents(true);
-    api.get(`/api/attendance/students?subjectId=${subjectId}&date=${date}`)
+    api.get(`/api/attendance/students?subjectId=${subjectId}&date=${date}${section ? `&section=${section}` : ''}`)
       .then(({ data }) => {
         if (!active) return;
         setStudents(data.students);
@@ -29,7 +30,7 @@ export default function FacultyAttendance() {
       .catch((err) => active && setErrorMessage(apiMessage(err, 'Could not load students')))
       .finally(() => active && setLoadingStudents(false));
     return () => { active = false; };
-  }, [subjectId, date]);
+  }, [subjectId, date, section]);
 
   if (dashboard.loading) return <Loading />;
   if (dashboard.error) return <ErrorBox message={dashboard.error} onRetry={dashboard.reload} />;
@@ -45,7 +46,7 @@ export default function FacultyAttendance() {
     setErrorMessage('');
     setBusy(true);
     try {
-      const { data } = await api.post('/api/attendance', { subjectId, attendanceDate: date, presentRollnos: present });
+      const { data } = await api.post('/api/attendance', { subjectId, attendanceDate: date, presentRollnos: present, section });
       setMessage(`Saved ${data.present} present / ${data.total} students`);
       setStudents((current) => current.map((s) => ({
         ...s, status: present.includes(s.rollno) ? 'Present' : 'Absent'
@@ -65,9 +66,15 @@ export default function FacultyAttendance() {
       <Card className="form-card">
         <div className="form-grid two">
           <Field label="Subject">
-            <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+            <select value={subjectId} onChange={(e) => {
+              const allocation = (dashboard.data.allocations || []).find((a) => a.subjectId === e.target.value);
+              setSection(allocation?.section || '');
+              setSubjectId(e.target.value);
+            }}>
               <option value="">Select subject</option>
-              {(dashboard.data.subjects || []).map((s) => <option key={s._id} value={s.subjectId}>{s.name}</option>)}
+              {(dashboard.data.allocations || []).map((a) => (
+                <option key={a._id} value={a.subjectId}>{a.subjectName} · {a.semesterId}{a.section ? ` · Sec ${a.section}` : ''}</option>
+              ))}
             </select>
           </Field>
           <Field label="Date">

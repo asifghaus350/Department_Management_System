@@ -15,7 +15,17 @@ const attendanceCorrectionSchema = new mongoose.Schema(
     status: { type: String, enum: ['Pending', 'Approved', 'Rejected'], default: 'Pending' },
     remark: { type: String, trim: true },
     reviewedBy: { type: String, trim: true },
-    reviewedAt: { type: Date }
+    reviewedAt: { type: Date },
+    history: [
+      {
+        _id: false,
+        action: { type: String, trim: true },
+        reason: { type: String, trim: true },
+        user: { type: String, trim: true },
+        remark: { type: String, trim: true },
+        at: { type: Date, default: Date.now }
+      }
+    ]
   },
   { timestamps: true }
 );
