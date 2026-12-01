@@ -9,7 +9,19 @@ const timetableSchema = new mongoose.Schema(
     day: { type: String, required: true, enum: DAYS, uppercase: true, trim: true },
     time: { type: String, required: true, trim: true },
     courseId: { type: String, trim: true },
-    subjectId: { type: String, trim: true }
+    subjectId: { type: String, trim: true },
+    batch: { type: String, trim: true },
+    section: { type: String, trim: true },
+    labGroup: { type: String, trim: true },
+    classType: { type: String, enum: ['Lecture', 'Lab', 'Tutorial'], default: 'Lecture' },
+    status: {
+      type: String,
+      enum: ['Approved', 'Pending', 'Rejected'],
+      default: 'Approved'
+    },
+    remark: { type: String, trim: true },
+    approvedBy: { type: String, trim: true },
+    approvedAt: { type: Date }
   },
   { timestamps: true }
 );

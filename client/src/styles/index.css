@@ -429,6 +429,14 @@ textarea { resize: vertical; }
 .assignment-file-row small { font-size: 11px; margin-left: auto; }
 
 /* -------- Responsive -------- */
+.hod-group { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.hod-group h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.hod-section { display: flex; gap: 14px; align-items: flex-start; padding: 6px 0; flex-wrap: wrap; }
+.hod-section > strong { min-width: 90px; font-size: 12px; }
+.hod-split { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 16px; }
+.hod-split h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.hod-split p { font-size: 12px; padding: 4px 0; }
+
 .rating-stars { color: var(--amber); letter-spacing: 1px; white-space: nowrap; }
 .rating-stars span { color: var(--border); }
 
@@ -522,7 +530,7 @@ textarea { resize: vertical; }
   .topbar { padding: 0 14px; }
   .user-text { display: none; }
   .stat-grid, .stat-grid.three, .stat-grid.four, .form-grid, .form-grid.two, .slot-form { grid-template-columns: 1fr; }
-  .hero-card { flex-wrap: wrap; }
+  .hero-card, .hod-split { flex-wrap: wrap; grid-template-columns: 1fr; }
   .hero-action { width: 100%; }
   .timetable-table { display: none; }
   .timetable-list { display: block; }

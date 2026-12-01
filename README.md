@@ -46,6 +46,8 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 - **Transport module** — buses and routes, students/faculty apply for passes, admin activates/expires passes.
 - **Forgot password (admin reset)** — no email or OTP: a user submits a verified request with ID and reason, the admin resets the password manually from the Password Resets page.
 - **Automated testing** — `npm test` runs unit tests (Node test runner) and `npm run test:api` runs an integration smoke test against a running API; GitHub Actions runs the unit tests on every push.
+- **HOD governance module** — department-scoped control answering three questions: who teaches whom, which class work is pending, and what needs approval. Includes teaching allocation with approval and start dates, timetable/lab review with clash detection, attendance register reminders and correction approvals, marksheet verification/return and internal-result publishing, and notices targeted at a department, batch or section.
+- **Faculty My Subjects** — approved allocations with batch/section and today's classes linked directly to the attendance register; faculty can raise attendance corrections with reasons.
 - **Profile settings** — editable contact details for every role.
 
 ### Student dashboard UI
@@ -158,6 +160,8 @@ Everything else requires `Authorization: Bearer <token>`.
 - `/feedback`, `/feedback/summary`, `/feedback/faculty-list` — feedback submission and ratings
 - `/results/department` — HOD result dashboard
 - `/certificates`, `PUT /certificates/:id/review`, `GET /certificates/:id/print` — certificate workflow
+- `/hod/overview`, `/hod/allocations`, `/hod/timetable`, `/hod/attendance`, `/hod/corrections`, `/hod/marks`, `/hod/notices`, `/hod/requests` — HOD governance (HOD only)
+- `/faculty/allocations`, `/faculty/corrections` — faculty subjects and correction requests
 - `/library/books`, `/library/issue`, `/library/return/:id`, `/library/issues` — library
 - `/hostel/rooms`, `/hostel/allocate`, `/hostel/deallocate/:id`, `/hostel/complaints` — hostel
 - `/transport/buses`, `/transport/passes` — transport
@@ -176,6 +180,7 @@ Everything else requires `Authorization: Bearer <token>`.
 - Materials / feedback / certificates / HOD results tests: **15/15 passed**
 - Unit tests (`npm test`): **5/5 passed**
 - API integration smoke (`npm run test:api`): **40/40 passed**
+- HOD governance workflow tests: **19/19 passed**
 - Browser checks: all role dashboards and pages render with zero console errors; signup → login → dashboard verified for both student and faculty.
 
 ---

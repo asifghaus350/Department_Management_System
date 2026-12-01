@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Alert, Card, ErrorBox, Field, Loading, PageHeader } from '../../components/UI';
 
 export default function FacultyAttendance() {
   const dashboard = useFetch('/api/dashboard/faculty');
-  const [subjectId, setSubjectId] = useState('');
+  const [searchParams] = useSearchParams();
+  const [subjectId, setSubjectId] = useState(searchParams.get('subject') || '');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [students, setStudents] = useState([]);
   const [present, setPresent] = useState([]);

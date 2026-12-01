@@ -281,14 +281,19 @@ export async function myResults(req, res) {
     const student = await loadStudent(rollno);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    const sheets = await MarkSheet.find({ 'entries.rollno': rollno }).lean();
+    // Only show marks the faculty has submitted — never half-filled drafts.
+    const sheets = await MarkSheet.find({ 'entries.rollno': rollno, status: 'Submitted' }).lean();
     const semesterIds = [...new Set(sheets.map((s) => s.semesterId))];
-    const [schemes, semesters, subjects, settings] = await Promise.all([
-      ResultScheme.find({ semesterId: { $in: semesterIds }, published: true }).lean(),
+    const [savedSchemes, semesters, subjects, settings] = await Promise.all([
+      ResultScheme.find({ semesterId: { $in: semesterIds } }).lean(),
       Semester.find({ semesterId: { $in: semesterIds } }).lean(),
       Subject.find({ subjectId: { $in: sheets.map((s) => s.subjectId) } }).lean(),
       getSettings()
     ]);
+    // Use the saved scheme when present, otherwise the standard 20/30/50 pattern,
+    // so submitted marks are visible even before an admin creates/publishes a scheme.
+    const schemeMap = Object.fromEntries(savedSchemes.map((s) => [s.semesterId, s]));
+    const schemes = semesterIds.map((id) => schemeMap[id] || defaultScheme(id));
     const subMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
     const semMap = Object.fromEntries(semesters.map((s) => [s.semesterId, s]));
 
@@ -310,6 +315,7 @@ export async function myResults(req, res) {
       return {
         semesterId: scheme.semesterId,
         semesterName: semMap[scheme.semesterId]?.name || scheme.semesterId,
+        published: Boolean(scheme.published),
         publishedAt: scheme.publishedAt,
         components: scheme.components,
         subjects: rows,
