@@ -19,6 +19,7 @@ const teachingAllocationSchema = new mongoose.Schema(
     },
     startDate: { type: Date },
     endDate: { type: Date },
+    sourceRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'SharedFacultyRequest' },
     remark: { type: String, trim: true },
     createdBy: { type: String, trim: true },
     approvedBy: { type: String, trim: true },

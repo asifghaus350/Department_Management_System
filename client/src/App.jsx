@@ -32,6 +32,15 @@ import HodAttendance from './pages/hod/Attendance';
 import HodMarks from './pages/hod/Marks';
 import HodNotices from './pages/hod/Notices';
 import HodReports from './pages/hod/Reports';
+import HodSharedRequests from './pages/hod/SharedRequests';
+import HodResourceRequests from './pages/hod/ResourceRequests';
+import DeanAcademics from './pages/dean/Academics';
+import DeanSharedRequests from './pages/dean/SharedRequests';
+import DeanRequests from './pages/dean/Requests';
+import DeanBookings from './pages/dean/Bookings';
+import DeanResults from './pages/dean/Results';
+import DeanNotices from './pages/dean/Notices';
+import DeanReports from './pages/dean/Reports';
 import FacultySubjects from './pages/faculty/Subjects';
 import AdminLibrary from './pages/admin/Library';
 import AdminHostel from './pages/admin/Hostel';
@@ -59,7 +68,7 @@ import FacultyMarks from './pages/faculty/Marks';
 import HodDashboard from './pages/hod/Dashboard';
 import HodPeople from './pages/hod/People';
 import DeanDashboard from './pages/dean/Dashboard';
-import Departments from './pages/dean/Departments';
+import DeanDepartments from './pages/dean/Departments';
 
 import Events from './pages/Events';
 import LeaveRequests from './pages/LeaveRequests';
@@ -152,6 +161,8 @@ export default function App() {
         <Route path="attendance" element={<HodAttendance />} />
         <Route path="marks" element={<HodMarks />} />
         <Route path="notices" element={<HodNotices />} />
+        <Route path="shared-requests" element={<HodSharedRequests />} />
+        <Route path="resource-requests" element={<HodResourceRequests />} />
         <Route path="results" element={<HodResults />} />
         <Route path="certificates" element={<Certificates />} />
         <Route path="people" element={<HodPeople />} />
@@ -164,9 +175,15 @@ export default function App() {
 
       <Route path="/dean" element={<ProtectedRoute roles={['dean']}><Layout role="dean" /></ProtectedRoute>}>
         <Route index element={<DeanDashboard />} />
-        <Route path="departments" element={<Departments />} />
+        <Route path="departments" element={<DeanDepartments />} />
+        <Route path="academics" element={<DeanAcademics />} />
+        <Route path="shared-requests" element={<DeanSharedRequests />} />
+        <Route path="requests" element={<DeanRequests />} />
+        <Route path="bookings" element={<DeanBookings />} />
+        <Route path="results" element={<DeanResults />} />
+        <Route path="notices" element={<DeanNotices />} />
+        <Route path="reports" element={<DeanReports />} />
         <Route path="leave" element={<LeaveRequests />} />
-        <Route path="reports" element={<Reports />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}

@@ -19,6 +19,8 @@ import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
 import { inDepartment } from '../middleware/hodAccess.js';
+import DeanPermission from '../models/DeanPermission.js';
+import ResultApproval from '../models/ResultApproval.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 
@@ -846,6 +848,30 @@ export async function publishInternalResults(req, res) {
       return res.status(403).json({ message: 'Semester is outside your department' });
     }
     const value = publish !== false;
+    if (value) {
+      const dept = await Course.findOne({ courseId: req.user.departmentId }).select('schoolId -_id').lean();
+      const policy = dept?.schoolId
+        ? await DeanPermission.findOne({ schoolId: dept.schoolId }).select('resultApprovalRequired -_id').lean()
+        : null;
+      if (!policy || policy.resultApprovalRequired !== false) {
+        const existing = await ResultApproval.findOne({
+          schoolId: dept?.schoolId || '',
+          departmentId: req.user.departmentId,
+          semesterId,
+          status: 'Pending'
+        });
+        if (!existing) {
+          await ResultApproval.create({
+            schoolId: dept?.schoolId || '',
+            departmentId: req.user.departmentId,
+            semesterId,
+            submittedBy: req.user.identifier,
+            reason: 'HOD verified — awaiting Dean approval'
+          });
+        }
+        return res.json({ message: 'Sent to Dean for approval', status: 'Pending' });
+      }
+    }
     const doc = await ResultScheme.findOneAndUpdate(
       { semesterId },
       {

@@ -5,6 +5,7 @@ import Semester from '../models/Semester.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import FacultySubject from '../models/FacultySubject.js';
+import ResultPublication from '../models/ResultPublication.js';
 import { defaultScheme, evaluateEntry, gpa, GRADE_SCALE } from '../utils/grades.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
@@ -274,77 +275,22 @@ export async function unlockMarkSheet(req, res) {
 
 /* ---------------- Student results ---------------- */
 
-// GET /api/results/me
+// GET /api/results/me — students only see the single published version.
 export async function myResults(req, res) {
   try {
     const rollno = req.user.identifier;
     const student = await loadStudent(rollno);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    // Only show marks if internal results are published for the student's semester — otherwise show empty
-    // Student should only see published results, not draft/submitted marks
     const semesterId = student.semesterId;
-    const schemes = await ResultScheme.find({ semesterId }).lean();
-    const isPublished = schemes.some((s) => s.published || s.internalPublished);
-    // If results not published, return empty result set (student should only see published results)
-    if (!isPublished) {
-      return res.json({
-        student: {
-          rollno: student.rollno,
-          name: student.name,
-          enroll: student.enroll,
-          courseName: student.courseName,
-          semesterName: student.semesterName
-        },
-        institutionName: settings.institutionName,
-        results: [],
-        cgpa: 0,
-        gradeScale: GRADE_SCALE
-      });
-    }
-    // Results are published — fetch marks and schemes
-    const semesters = await Semester.find({ semesterId }).lean();
-    const subjects = await Subject.find({ semesterId }).sort({ subjectId: 1 }).lean();
-    const sheets = await MarkSheet.find({ 'entries.rollno': rollno, status: 'Submitted' }).lean();
-    const schemeMap = Object.fromEntries(schemes.map((s) => [s.semesterId, s]));
-    const subMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
-    const semMap = Object.fromEntries(semesters.map((s) => [s.semesterId, s]));
+    const [publication, schemeDoc, semesterDoc, settings] = await Promise.all([
+      ResultPublication.findOne({ semesterId }).sort({ version: -1 }).lean(),
+      ResultScheme.findOne({ semesterId }).lean(),
+      Semester.findOne({ semesterId }).select('name -_id').lean(),
+      getSettings()
+    ]);
 
-    const rows = sheets.map((sheet) => {
-      const entry = sheet.entries.find((e) => e.rollno === rollno);
-      const subject = subMap[sheet.subjectId] || { name: sheet.subjectId, credits: 0 };
-      return {
-        subjectId: sheet.subjectId,
-        name: subject.name,
-        credits: subject.credits || 0,
-        type: subject.type || 'Theory',
-        ...evaluateEntry(entry, schemeMap[semesterId] || defaultScheme(semesterId).components[0] ? { components: schemeMap[semesterId]?.components || defaultScheme(semesterId).components } : {}),
-        // Simplified: just return entry data
-      };
-    });
-
-    // Build result object for the single semester
-    const subjectEntries = sheets.filter((sheet) => sheet.entries.some((e) => e.rollno === rollno));
-    const resultRows = subjectEntries.map((sheet) => {
-      const entry = sheet.entries.find((e) => e.rollno === rollno);
-      const subject = subMap[sheet.subjectId] || { name: sheet.subjectId, credits: 0 };
-      const max = (schemeMap[semesterId]?.components || []).reduce((n, c) => n + c.max, 0);
-      const total = Object.values(entry?.scores || {}).reduce((n, v) => n + (Number(v) || 0), 0);
-      const percentage = max ? Math.round((total / max) * 1000) / 10 : 0;
-      const grade = percentage >= 90 ? 'O' : percentage >= 80 ? 'A+' : percentage >= 70 ? 'A' : percentage >= 60 ? 'B+' : percentage >= 50 ? 'B' : percentage >= 40 ? 'P' : 'F';
-      return {
-        subjectId: sheet.subjectId,
-        name: subject.name,
-        marks: total,
-        max,
-        percentage,
-        grade,
-        passed: percentage >= 40 && !entry.absent,
-        absent: Boolean(entry.absent)
-      };
-    });
-
-    res.json({
+    const base = {
       student: {
         rollno: student.rollno,
         name: student.name,
@@ -353,15 +299,42 @@ export async function myResults(req, res) {
         semesterName: student.semesterName
       },
       institutionName: settings.institutionName,
+      results: [],
+      cgpa: null,
+      gradeScale: GRADE_SCALE
+    };
+    if (!publication) return res.json(base);
+
+    const rows = (publication.rows || [])
+      .filter((r) => r.rollno === rollno)
+      .map((r) => ({
+        subjectId: r.subjectId,
+        name: r.subjectName || r.subjectId,
+        credits: r.credits || 0,
+        type: r.type || 'Theory',
+        marks: r.marks,
+        max: r.max,
+        percentage: r.percentage,
+        grade: r.grade,
+        passed: Boolean(r.passed),
+        absent: Boolean(r.absent)
+      }));
+    const scheme = schemeDoc || defaultScheme(semesterId);
+    const gpaValue = gpa(rows);
+    res.json({
+      ...base,
       results: [{
         semesterId,
-        semesterName: semMap[semesterId]?.name || semesterId,
+        semesterName: semesterDoc?.name || semesterId,
         published: true,
-        publishedAt: new Date(),
-        subjects: resultRows
+        publishedAt: publication.publishedAt,
+        version: publication.version,
+        components: scheme.components,
+        subjects: rows,
+        sgpa: gpaValue,
+        passed: rows.length > 0 && rows.every((r) => r.passed)
       }],
-      cgpa: 0,
-      gradeScale: GRADE_SCALE
+      cgpa: gpaValue
     });
   } catch (error) {
     sendError(res, error, 'Could not load results');

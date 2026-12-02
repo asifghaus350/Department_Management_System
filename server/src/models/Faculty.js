@@ -9,6 +9,7 @@ const facultySchema = new mongoose.Schema(
     phone: { type: String, trim: true },
     dob: { type: Date },
     departmentId: { type: String, trim: true },
+    schoolId: { type: String, trim: true },
     qualification: { type: String, trim: true },
     address: { type: String, trim: true },
     researchInterest: { type: String, trim: true },

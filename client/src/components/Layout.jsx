@@ -73,6 +73,8 @@ const NAVIGATION = {
     { to: '/hod/attendance', label: 'Attendance & Registers', icon: '✓' },
     { to: '/hod/marks', label: 'Marks Review', icon: '★' },
     { to: '/hod/notices', label: 'Notices', icon: '✦' },
+    { to: '/hod/shared-requests', label: 'Shared Faculty Requests', icon: '⇄' },
+    { to: '/hod/resource-requests', label: 'Resource Requests', icon: '⚑' },
     { to: '/hod/results', label: 'Department Results', icon: '◫' },
     { to: '/hod/certificates', label: 'Certificates', icon: '▣' },
     { to: '/hod/people', label: 'People', icon: '◉' },
@@ -84,10 +86,16 @@ const NAVIGATION = {
   dean: [
     { to: '/dean', label: 'Dashboard', icon: '▦', end: true },
     { to: '/dean/departments', label: 'Departments', icon: '▤' },
+    { to: '/dean/academics', label: 'Academics', icon: '★' },
+    { to: '/dean/shared-requests', label: 'Shared Faculty', icon: '⇄' },
+    { to: '/dean/requests', label: 'Dept Requests', icon: '⚑' },
+    { to: '/dean/bookings', label: 'Labs & Rooms', icon: '⌂' },
+    { to: '/dean/results', label: 'Result Approvals', icon: '✓' },
+    { to: '/dean/notices', label: 'Notices', icon: '✦' },
+    { to: '/dean/reports', label: 'Reports & Audit', icon: '◫' },
     { to: '/dean/leave', label: 'Approvals', icon: '✓' },
-    { to: '/dean/reports', label: 'Reports', icon: '◫' },
     { to: '/dean/announcements', label: 'Announcements', icon: '✦' },
-    { to: '/dean/events', label: 'Events', icon: '▣' }
+    { to: '/dean/events', icon: '▣', label: 'Events' }
   ]
 };
 

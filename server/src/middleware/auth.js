@@ -10,7 +10,8 @@ export function signToken(user) {
       role: user.role,
       identifier: user.identifier,
       name: user.name,
-      departmentId: user.departmentId || ''
+      departmentId: user.departmentId || '',
+      schoolId: user.schoolId || ''
     },
     secret(),
     { expiresIn: process.env.JWT_EXPIRES || '7d' }

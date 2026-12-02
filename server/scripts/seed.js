@@ -38,6 +38,14 @@ import MarkSheetReview from '../src/models/MarkSheetReview.js';
 import HodPermission from '../src/models/HodPermission.js';
 import AttendanceSession from '../src/models/AttendanceSession.js';
 import ResultPublication from '../src/models/ResultPublication.js';
+import School from '../src/models/School.js';
+import DeanPermission from '../src/models/DeanPermission.js';
+import SharedFacultyRequest from '../src/models/SharedFacultyRequest.js';
+import ResourceRequest from '../src/models/ResourceRequest.js';
+import LabBooking from '../src/models/LabBooking.js';
+import ResultApproval from '../src/models/ResultApproval.js';
+import AuditLog from '../src/models/AuditLog.js';
+import DeanNotice from '../src/models/DeanNotice.js';
 
 dotenv.config();
 
@@ -54,7 +62,8 @@ async function seed() {
     Book, HostelRoom, Bus, BookIssue, HostelAllocation, HostelComplaint, TransportPass, PasswordResetRequest,
     FeeStructure, FeePayment,
     TeachingAllocation, AttendanceCorrection, AttendanceReminder, MarkSheetReview,
-    HodPermission, AttendanceSession, ResultPublication
+    HodPermission, AttendanceSession, ResultPublication,
+    School, DeanPermission, SharedFacultyRequest, ResourceRequest, LabBooking, ResultApproval, AuditLog, DeanNotice
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
@@ -62,29 +71,39 @@ async function seed() {
   // --- Admin ---
   await Admin.create({ username: 'admin', password: await hash('admin123'), name: 'Administrator', phone: '9990000000' });
   await Hod.create({
-    hodId: 'HD1', password: await hash('hod123'), name: 'Dr. Nadia Rahman',
-    email: 'nadia.rahman@manuu.edu.in', phone: '9990000001', departmentId: 'CS',
+    hodId: 'HD1', password: await hash('hod123'), name: 'Dr. Nadia Rahman', schoolId: 'ENG',
+    email: 'nadia.rahman@manuu.edu.in', phone: '9990000001', departmentId: 'CS', schoolId: 'ENG',
     qualification: 'Ph.D', address: 'Hyderabad'
   });
   await Hod.create({
-    hodId: 'HD2', password: await hash('hod123'), name: 'Dr. Raviendra Singh',
+    hodId: 'HD2', password: await hash('hod123'), name: 'Dr. Raviendra Singh', schoolId: 'ENG',
     email: 'raviendra.singh@manuu.edu.in', phone: '9990000003', departmentId: 'EC',
     qualification: 'Ph.D', address: 'Hyderabad'
   });
   await HodPermission.create([
-    { departmentId: 'CS', view: true, assign: true, approve: true, publish: true, export: true },
+    { departmentId: 'CS', schoolId: 'ENG', view: true, assign: true, approve: true, publish: true, export: true },
     { departmentId: 'EC', view: true, assign: true, approve: true, publish: true, export: true }
   ]);
   await Dean.create({
-    deanId: 'DN1', password: await hash('dean123'), name: 'Prof. A. H. Siddiqui',
+    deanId: 'DN1', password: await hash('dean123'), name: 'Prof. A. H. Siddiqui', schoolId: 'ENG',
     email: 'dean@manuu.edu.in', phone: '9990000002', qualification: 'Ph.D',
     address: 'Hyderabad'
   });
 
+  // --- School (Dean's assigned scope) ---
+  await School.create({
+    schoolId: 'ENG', name: 'School of Engineering', code: 'ENG', currentTerm: '2026-27', deanId: 'DN1'
+  });
+  await DeanPermission.create({
+    schoolId: 'ENG', view: true, review: true, approve: true, forward: true, publish: true,
+    export: true, resultApprovalRequired: true
+  });
+
   // --- Courses & semesters ---
   await Course.create([
-    { courseId: 'CS', name: 'Computer Science & Engineering', courseType: 'B.Tech' },
-    { courseId: 'EC', name: 'Electronics & Communication', courseType: 'B.Tech' },
+    { courseId: 'CS', name: 'Computer Science & Engineering', courseType: 'B.Tech', schoolId: 'ENG' },
+    { courseId: 'EC', name: 'Electronics & Communication', courseType: 'B.Tech', schoolId: 'ENG' },
+    { courseId: 'MECH', name: 'Mechanical Engineering', courseType: 'B.Tech', schoolId: 'ENG' },
     { courseId: 'SCH', name: 'School (Classes 5–12)', courseType: 'School' }
   ]);
   await Semester.create([
@@ -127,17 +146,17 @@ async function seed() {
   // --- Faculty ---
   await Faculty.create([
     {
-      facultyId: 'FT1', password: await hash('faculty123'), name: 'Khaleda Afroaz', departmentId: 'CS',
+      facultyId: 'FT1', password: await hash('faculty123'), name: 'Khaleda Afroaz', departmentId: 'CS', schoolId: 'ENG',
       email: 'khaledaafroaz@manuu.edu.in', qualification: 'Ph.D',
       address: 'Hyderabad', researchInterest: 'Data Mining, Machine Learning, Artificial Intelligence'
     },
     {
-      facultyId: 'FT2', password: await hash('faculty123'), name: 'Khalid Ahmed', departmentId: 'CS',
+      facultyId: 'FT2', password: await hash('faculty123'), name: 'Khalid Ahmed', departmentId: 'CS', schoolId: 'ENG',
       email: 'khalid.ahmed@manuu.edu.in', qualification: 'M.Tech',
       address: 'Hyderabad', researchInterest: 'Networks, Operating Systems'
     },
     {
-      facultyId: 'FT3', password: await hash('faculty123'), name: 'Priya Sharma', departmentId: 'CS',
+      facultyId: 'FT3', password: await hash('faculty123'), name: 'Priya Sharma', departmentId: 'CS', schoolId: 'ENG',
       email: 'priya.sharma@manuu.edu.in', qualification: 'Ph.D',
       address: 'Hyderabad', researchInterest: 'Databases, Information Retrieval'
     }
@@ -154,6 +173,7 @@ async function seed() {
       name,
       email: `student${i + 1}@manuu.edu.in`,
       courseId: 'CS',
+      schoolId: 'ENG',
       semesterId: 'BT1',
       section: 'A',
       session: '2026-27',
@@ -240,7 +260,7 @@ async function seed() {
   // --- Notifications ---
   await Notification.create([
     { title: 'Welcome to the new portal', message: 'The Department Management System is now live for all users.', audience: 'all', createdBy: 'admin' },
-    { title: 'Faculty meeting', message: 'Faculty meeting at 3:00 PM in the conference room.', audience: 'faculty', departmentId: 'CS', createdBy: 'HD1' },
+    { title: 'Faculty meeting', message: 'Faculty meeting at 3:00 PM in the conference room.', audience: 'faculty', departmentId: 'CS', schoolId: 'ENG', createdBy: 'HD1' },
     { title: 'Semester fee reminder', message: 'Please complete your fee payment before the due date.', audience: 'student', createdBy: 'DN1' }
   ]);
 
@@ -255,17 +275,17 @@ async function seed() {
   // --- Leave / OD requests ---
   await LeaveRequest.create([
     {
-      applicantId: '2023CS001', applicantName: 'Asif Khan', role: 'student', departmentId: 'CS',
+      applicantId: '2023CS001', applicantName: 'Asif Khan', role: 'student', departmentId: 'CS', schoolId: 'ENG',
       type: 'Leave', fromDate: date('2026-12-01'), toDate: date('2026-12-03'),
       reason: 'Family function', status: 'Pending'
     },
     {
-      applicantId: 'FT2', applicantName: 'Khalid Ahmed', role: 'faculty', departmentId: 'CS',
+      applicantId: 'FT2', applicantName: 'Khalid Ahmed', role: 'faculty', departmentId: 'CS', schoolId: 'ENG',
       type: 'OD', fromDate: date('2026-12-05'), toDate: date('2026-12-05'),
       reason: 'Conference presentation', status: 'Pending'
     },
     {
-      applicantId: '2023CS003', applicantName: 'Rahul Verma', role: 'student', departmentId: 'CS',
+      applicantId: '2023CS003', applicantName: 'Rahul Verma', role: 'student', departmentId: 'CS', schoolId: 'ENG',
       type: 'Permission', fromDate: date('2026-11-28'), toDate: date('2026-11-28'),
       reason: 'Medical appointment', status: 'Approved', reviewedBy: 'HD1', reviewedAt: date('2026-11-25'), remark: 'Approved'
     }

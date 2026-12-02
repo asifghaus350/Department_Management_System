@@ -1,88 +1,63 @@
+import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
 export default function DeanDashboard() {
-  const { data, loading, error, reload } = useFetch('/api/dashboard/dean');
+  const { data, loading, error, reload } = useFetch('/api/dean/dashboard');
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
-  const { dean = {}, stats = {}, departments = [], hods = [], leaves = [], events = [] } = data;
+  const { school = {}, term = '', queue = [], departments = [], stats = {}, drilldown = {} } = data;
 
   return (
     <>
-      <PageHeader title={`Welcome, ${dean.name || 'Dean'}`} subtitle="University overview" />
-      <Card className="profile-card">
-        <div className="profile-avatar">{(dean.name || 'D').charAt(0)}</div>
-        <div className="profile-info">
-          <h2>{dean.name}</h2>
-          <p>Dean · {dean.qualification}</p>
-          <div className="profile-meta">
-            <span>Email: <strong>{dean.email || '—'}</strong></span>
-            <span>Phone: <strong>{dean.phone || '—'}</strong></span>
-            <span>Dean ID: <strong>{dean.deanId}</strong></span>
-          </div>
-        </div>
-      </Card>
-
+      <PageHeader title="Dean dashboard" subtitle={`${school.name || school.schoolId} · ${term}`} />
       <div className="stat-grid">
-        <StatCard label="Departments" value={stats.departments} tone="primary" />
-        <StatCard label="Students" value={stats.students} tone="violet" />
-        <StatCard label="Faculty" value={stats.faculty} tone="teal" />
-        <StatCard label="HODs" value={stats.hods} tone="amber" />
-        <StatCard label="Subjects" value={stats.subjects} tone="blue" />
-        <StatCard label="Pending approvals" value={stats.pendingLeaves} tone="rose" />
+        <Link className="stat-link" to={drilldown.shared || '/dean/shared-requests'}><StatCard label="Departments" value={stats.departments} tone="primary" /></Link>
+        <Link className="stat-link" to="/dean/departments"><StatCard label="Students" value={stats.students} tone="violet" /></Link>
+        <Link className="stat-link" to="/dean/reports"><StatCard label="Faculty" value={stats.faculty} tone="teal" /></Link>
+        <Link className="stat-link" to={drilldown.results || '/dean/results'}><StatCard label="Pending my decision" value={stats.pendingDecisions} tone="rose" /></Link>
+        <Link className="stat-link" to="/dean/academics"><StatCard label="Pending registers" value={stats.pendingRegisters} tone="amber" /></Link>
+        <Link className="stat-link" to="/dean/reports"><StatCard label="Unassigned subjects" value={stats.unassigned} tone="blue" /></Link>
       </div>
 
       <Card>
-        <div className="card-title"><h2>Department overview</h2><span>At a glance</span></div>
+        <div className="card-title"><h2>Mere decision ka intezar</h2><span>{queue.length} requests</span></div>
         <DataTable
           columns={[
-            { key: 'courseId', label: 'Code' },
-            { key: 'name', label: 'Department' },
+            { key: 'type', label: 'Type', render: (r) => <Badge tone="primary">{r.type}</Badge> },
+            { key: 'department', label: 'Department' },
             { key: 'hod', label: 'HOD' },
-            { key: 'students', label: 'Students' },
-            { key: 'faculty', label: 'Faculty' },
-            { key: 'subjects', label: 'Subjects' }
+            { key: 'reason', label: 'Reason' },
+            { key: 'submittedAt', label: 'Submitted', render: (r) => new Date(r.submittedAt).toLocaleDateString() },
+            { key: 'expected', label: 'Expected decision' },
+            { key: 'actions', label: '', render: (r) => <Link className="btn small primary" to={r.path}>Open</Link> }
           ]}
-          rows={departments}
-          empty="No departments"
+          rows={queue}
+          empty="Nothing is waiting for your decision"
         />
       </Card>
 
-      <div className="grid-2">
-        <Card>
-          <div className="card-title"><h2>Pending approvals</h2></div>
-          <DataTable
-            columns={[
-              { key: 'applicantName', label: 'Applicant' },
-              { key: 'departmentId', label: 'Department' },
-              { key: 'type', label: 'Type' },
-              { key: 'status', label: 'Status', render: (row) => <Badge tone="primary">{row.status}</Badge> }
-            ]}
-            rows={leaves}
-            empty="No pending requests"
-          />
-        </Card>
-        <div className="stack">
-          <Card>
-            <div className="card-title"><h2>Heads of departments</h2></div>
-            {hods.length ? hods.map((item) => (
-              <div key={item.hodId} className="faculty-row">
-                <div><strong>{item.name}</strong><small>{item.departmentId} · {item.email}</small></div>
-              </div>
-            )) : <p className="muted">No HODs appointed.</p>}
-          </Card>
-          <Card>
-            <div className="card-title"><h2>Upcoming events</h2></div>
-            {events.length ? events.map((item) => (
-              <div key={item._id} className="faculty-row">
-                <div><strong>{item.title}</strong><small>{new Date(item.date).toLocaleDateString()}</small></div>
-              </div>
-            )) : <p className="muted">No upcoming events.</p>}
-          </Card>
+      <Card style={{ marginTop: 16 }}>
+        <div className="card-title">
+          <h2>Department-wise summary</h2>
+          <span>School avg workload {stats.schoolWorkload} · result progress {stats.schoolResultProgress}%</span>
         </div>
-      </div>
+        <DataTable
+          columns={[
+            { key: 'name', label: 'Department' },
+            { key: 'hod', label: 'HOD' },
+            { key: 'activeBatches', label: 'Batches' },
+            { key: 'unassigned', label: 'Unassigned' },
+            { key: 'workload', label: 'Avg workload', render: (r) => r.workload },
+            { key: 'pendingRegisters', label: 'Pending registers' },
+            { key: 'resultProgress', label: 'Result progress', render: (r) => `${r.resultProgress}%` }
+          ]}
+          rows={departments}
+          empty="No departments mapped to this school"
+        />
+      </Card>
     </>
   );
 }

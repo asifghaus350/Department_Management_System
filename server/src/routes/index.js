@@ -2,8 +2,18 @@ import { Router } from 'express';
 import { protect, requireRole } from '../middleware/auth.js';
 import { applyScope } from '../middleware/scope.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
+import { requireDeanPermission } from '../middleware/deanAccess.js';
 
 import { login, me, changePassword } from '../controllers/authController.js';
+import {
+  deanDashboard as deanSchoolDashboard, deanDepartments, deanDepartmentDetail, listSharedRequests, getSharedRequest,
+  sharedRequestContext,
+  createSharedRequest, resubmitSharedRequest, mySharedRequests, recommendSharedRequest, decideSharedRequest, listResourceRequests,
+  createResourceRequest, myResourceRequests, decideResourceRequest, listBookings, createBooking,
+  decideBooking, deanAcademics, listResultApprovals, decideResultApproval, listNotices, createNotice,
+  permissionSettings as deanPermissions, updatePermissionSettings as updateDeanPermissions,
+  auditHistory, exportReport as exportDeanReport
+} from '../controllers/deanController.js';
 import {
   courses, semesters, subjects, exams, listExams, listSubjects
 } from '../controllers/catalogController.js';
@@ -366,5 +376,45 @@ router.get('/transport/stats', requireRole('admin', 'hod', 'dean'), transportSta
 router.get('/transport/passes', listPasses);
 router.post('/transport/passes', requireRole('student', 'faculty'), applyPass);
 router.put('/transport/passes/:id', requireRole('admin', 'hod'), updatePass);
+
+// Dean of School — school-scoped governance
+const deanView = [dean, requireDeanPermission('view')];
+const deanViewReview = [dean, requireDeanPermission('view', 'review')];
+const deanApprove = [dean, requireDeanPermission('view', 'review', 'approve')];
+const deanPublish = [dean, requireDeanPermission('view', 'review', 'publish')];
+const deanExport = [dean, requireDeanPermission('view', 'export')];
+
+router.get('/dean/dashboard', ...deanView, deanSchoolDashboard);
+router.get('/dean/departments', ...deanView, deanDepartments);
+router.get('/dean/departments/:departmentId', ...deanView, deanDepartmentDetail);
+router.get('/dean/academics', ...deanView, deanAcademics);
+router.get('/dean/permissions', ...deanView, deanPermissions);
+router.put('/dean/permissions', admin, updateDeanPermissions);
+router.get('/dean/audit', ...deanView, auditHistory);
+router.get('/dean/reports/export', ...deanExport, exportDeanReport);
+
+router.get('/dean/shared-requests', requireRole('dean', 'hod'), listSharedRequests);
+router.get('/dean/shared-requests/mine', hod, mySharedRequests);
+router.get('/dean/shared-requests/:id/context', requireRole('dean', 'hod'), sharedRequestContext);
+router.get('/dean/shared-requests/:id', requireRole('dean', 'hod'), getSharedRequest);
+router.post('/dean/shared-requests', [hod, requireHodPermission('view', 'assign')], createSharedRequest);
+router.put('/dean/shared-requests/:id/resubmit', hod, resubmitSharedRequest);
+router.put('/dean/shared-requests/:id/recommend', hod, recommendSharedRequest);
+router.put('/dean/shared-requests/:id/decision', ...deanApprove, decideSharedRequest);
+
+router.get('/dean/requests', ...deanViewReview, listResourceRequests);
+router.post('/dean/requests', hod, createResourceRequest);
+router.get('/dean/requests/mine', hod, myResourceRequests);
+router.put('/dean/requests/:id/decision', ...deanApprove, decideResourceRequest);
+
+router.get('/dean/bookings', ...deanView, listBookings);
+router.post('/dean/bookings', hod, createBooking);
+router.put('/dean/bookings/:id/decision', ...deanApprove, decideBooking);
+
+router.get('/dean/results', ...deanViewReview, listResultApprovals);
+router.put('/dean/results/:id/decision', ...deanPublish, decideResultApproval);
+
+router.get('/dean/notices', ...deanView, listNotices);
+router.post('/dean/notices', hod, createNotice);
 
 export default router;

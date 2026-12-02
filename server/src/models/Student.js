@@ -9,6 +9,7 @@ const studentSchema = new mongoose.Schema(
     email: { type: String, trim: true, lowercase: true },
     phone: { type: String, trim: true },
     courseId: { type: String, trim: true },
+    schoolId: { type: String, trim: true },
     semesterId: { type: String, trim: true },
     section: { type: String, trim: true },
     labGroup: { type: String, trim: true },

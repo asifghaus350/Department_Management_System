@@ -47,6 +47,7 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 - **Forgot password (admin reset)** — no email or OTP: a user submits a verified request with ID and reason, the admin resets the password manually from the Password Resets page.
 - **Automated testing** — `npm test` runs unit tests (Node test runner) and `npm run test:api` runs an integration smoke test against a running API; GitHub Actions runs the unit tests on every push.
 - **HOD governance module** — department-scoped control answering three questions: who teaches whom, which class work is pending, and what needs approval. Includes teaching allocation with approval and start dates, timetable/lab review with clash detection, attendance register reminders and correction approvals, marksheet verification/return and internal-result publishing, and notices targeted at a department, batch or section.
+- **Dean of School module** — school-scoped layer above HODs: departments mapped to a school, configurable view/review/approve/forward/publish/export permissions, dashboard with a "Mere decision ka intezar" queue and weighted department summary, department detail view, cross-department faculty sharing, shared lab bookings with clash checks, result approvals separate from publication, targeted notices, reports and a complete audit trail. HOD requests flow into the Dean's queue and decisions/history are visible to both HODs.
 - **Faculty My Subjects** — approved allocations with batch/section and today's classes linked directly to the attendance register; faculty can raise attendance corrections with reasons.
 - **Profile settings** — editable contact details for every role.
 
@@ -108,6 +109,18 @@ For production: `npm run build`, then `npm start` (serve `client/dist` with your
 
 ---
 
+## School mapping & Dean setup
+
+Existing departments are linked to a school with a non-destructive migration (no data is deleted):
+
+```bash
+npm --prefix server run seed                 # fresh demo (recreates everything)
+# OR, on an existing database:
+node server/scripts/migrate-school-mapping.js
+```
+
+The migration creates `School of Engineering` (`ENG`), maps `CS`, `EC` and `MECH` to it, assigns `schoolId` to their HODs/faculty/students, and creates the default `DeanPermission` record. Edit the `engineeringDepartments` array in that script to map more departments. To assign a Dean, create a user with role `dean` and set `schoolId` to the target school (seed example: `DN1` / `dean123` → `ENG`). Permissions are stored per school in `DeanPermission`; `finalResult` stays denied to Deans by design.
+
 ## Project structure
 
 ```
@@ -160,6 +173,7 @@ Everything else requires `Authorization: Bearer <token>`.
 - `/feedback`, `/feedback/summary`, `/feedback/faculty-list` — feedback submission and ratings
 - `/results/department` — HOD result dashboard
 - `/certificates`, `PUT /certificates/:id/review`, `GET /certificates/:id/print` — certificate workflow
+- `/dean/dashboard`, `/dean/departments`, `/dean/academics`, `/dean/shared-requests`, `/dean/requests`, `/dean/bookings`, `/dean/results`, `/dean/notices`, `/dean/reports/export`, `/dean/audit`, `/dean/permissions` — Dean of School (school-scoped)
 - `/hod/overview`, `/hod/allocations`, `/hod/timetable`, `/hod/attendance`, `/hod/corrections`, `/hod/marks`, `/hod/notices`, `/hod/requests` — HOD governance (HOD only)
 - `/faculty/allocations`, `/faculty/corrections` — faculty subjects and correction requests
 - `/library/books`, `/library/issue`, `/library/return/:id`, `/library/issues` — library
@@ -181,6 +195,7 @@ Everything else requires `Authorization: Bearer <token>`.
 - Unit tests (`npm test`): **5/5 passed**
 - API integration smoke (`npm run test:api`): **40/40 passed**
 - HOD governance workflow tests: **19/19 passed**
+- Dean end-to-end scenario (cross-department request → ECE HOD recommendation → Dean approval → faculty class; access denial, lab clash, resubmission, Finance-forward): **20/20 passed**
 - Browser checks: all role dashboards and pages render with zero console errors; signup → login → dashboard verified for both student and faculty.
 
 ---
