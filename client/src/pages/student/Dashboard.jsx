@@ -1,8 +1,77 @@
 import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import TimetableGrid from '../../components/TimetableGrid';
-import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
+import { Badge, Card, Empty, ErrorBox, Loading } from '../../components/UI';
 import { fmtDate, rupees } from '../../utils/format';
+import '../../styles/portal.css';
+import '../../styles/student-dashboard.css';
+
+const DAY_MS = 864e5;
+
+function daysUntil(value) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const target = new Date(value);
+  target.setHours(0, 0, 0, 0);
+  return Math.round((target - start) / DAY_MS);
+}
+
+function relativeDay(value) {
+  const days = daysUntil(value);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days > 1) return `In ${days} days`;
+  return fmtDate(value);
+}
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+const capitalise = (text = '') => text.charAt(0) + text.slice(1).toLowerCase();
+
+function QuickCard({ to, label, value, hint, tone, children }) {
+  return (
+    <Link to={to} className={`sd-quick ${tone}`}>
+      <span className="sd-quick-label">{label}</span>
+      <strong className="sd-quick-value">{value}</strong>
+      {children}
+      {hint && <small className="sd-quick-hint">{hint}</small>}
+    </Link>
+  );
+}
+
+function AttendanceBars({ subjects, threshold }) {
+  const rows = subjects.filter((s) => s.total > 0);
+  if (!rows.length) return <Empty message="No attendance recorded yet" />;
+  return (
+    <ul className="sd-bars">
+      {rows.map((s) => {
+        const tone = s.short ? 'bad' : s.percentage < threshold + 5 ? 'warn' : 'ok';
+        return (
+          <li key={s.subjectId}>
+            <div className="sd-bar-top">
+              <strong title={s.subjectName}>{s.subjectName || s.subjectId}</strong>
+              <span className={`sd-bar-pct ${tone}`}>{s.percentage}%</span>
+            </div>
+            <div className="sd-bar-track" style={{ '--min': `${threshold}%` }}>
+              <div className={`sd-bar-fill ${tone}`} style={{ width: `${s.percentage}%` }} />
+            </div>
+            <small>
+              {s.present}/{s.total} classes
+              {s.short
+                ? ` · attend next ${s.needed} class${s.needed === 1 ? '' : 'es'} to reach ${threshold}%`
+                : s.canMiss > 0 ? ` · can miss ${s.canMiss}` : ''}
+            </small>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export default function StudentDashboard() {
   const { data, loading, error, reload } = useFetch('/api/dashboard/student');
@@ -11,145 +80,169 @@ export default function StudentDashboard() {
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
   const {
-    student = {}, attendance = [], attendanceThreshold, announcements = [], todayFaculty = [],
+    student = {}, attendance = [], attendanceThreshold = 75, announcements = [], todayFaculty = [],
     timetable = [], events = [], exams = [], quickStats = {}, today
   } = data;
 
-  const hasAttendance = attendance.some((subject) => subject.total > 0);
-  const shortSubjects = attendance.filter((subject) => subject.short);
+  const hasAttendance = attendance.some((s) => s.total > 0);
+  const shortCount = attendance.filter((s) => s.short).length;
   const [nextExam] = exams;
-  const pendingAssignments = quickStats.pendingAssignments ?? 0;
+  const pending = quickStats.pendingAssignments ?? 0;
   const fee = quickStats.fee;
-  const feeLabel = fee?.configured ? (fee.balance ? `${rupees(fee.balance)} due` : 'All paid') : 'Fees not published';
-  const todayLabel = fmtDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const todayClasses = timetable.filter((slot) => slot.day === today).length;
+  const firstName = (student.name || 'Student').split(' ')[0];
+  const avg = quickStats.attendance ?? 0;
+  const attTone = !hasAttendance ? 'neutral' : avg < attendanceThreshold ? 'rose' : 'teal';
 
   return (
-    <>
-      <PageHeader
-        title={`Welcome, ${student.name || 'Student'}`}
-        subtitle={[student.courseName, student.semesterName].filter(Boolean).join(' · ')}
-        action={<span className="date-chip">{todayLabel}</span>}
-      />
-
-      <div className="grid-2 student-priorities">
-        <Card className="student-deadlines">
-          <div className="card-title"><h2>Upcoming tasks</h2></div>
-          <Link to="/student/exams" className="dashboard-task">
-            <span>
-              <small>Next exam</small>
-              <strong>{nextExam ? nextExam.subjectName || nextExam.subjectId : 'No upcoming exams'}</strong>
-              {nextExam && (
-                <small>
-                  {[fmtDate(nextExam.date), nextExam.time, nextExam.room && `Room ${nextExam.room}`].filter(Boolean).join(' · ')}
-                </small>
-              )}
-            </span>
-            <span className="task-arrow" aria-hidden="true">›</span>
-          </Link>
-          <Link to="/student/assignments" className="dashboard-task">
-            <span>
-              <small>Pending assignments</small>
-              <strong>{pendingAssignments ? `${pendingAssignments} of ${quickStats.assignments ?? pendingAssignments} pending` : 'None pending'}</strong>
-            </span>
-            <span className="task-arrow" aria-hidden="true">›</span>
-          </Link>
-          <Link to="/student/fees" className="dashboard-task">
-            <span>
-              <small>Fees</small>
-              <strong>{feeLabel}</strong>
-              {fee?.balance > 0 && fee.dueDate && (
-                <small>{fee.status === 'Overdue' ? 'Overdue since' : 'Due by'} {fmtDate(fee.dueDate)}</small>
-              )}
-            </span>
-            <span className="task-arrow" aria-hidden="true">›</span>
-          </Link>
-        </Card>
-        <TimetableGrid slots={timetable} title="Class schedule" todayDay={today} />
-      </div>
-
-      <div className="grid-2">
-        <div className="stack">
-          <Card>
-            <div className="card-title">
-              <h2>Attendance</h2>
-              <Link to="/student/attendance" className="btn small ghost">View details</Link>
-            </div>
-            {hasAttendance ? (
-              <div className="attendance-summary">
-                <p><strong>{quickStats.attendance}%</strong> average across subjects</p>
-                {attendanceThreshold != null && <small>Minimum {attendanceThreshold}% per subject</small>}
-                {shortSubjects.length > 0 && (
-                  <p className="attendance-short">
-                    <Badge tone="warning">{shortSubjects.length} below minimum</Badge>
-                    <small>{shortSubjects.map((subject) => subject.subjectName || subject.subjectId).join(', ')}</small>
-                  </p>
-                )}
-              </div>
-            ) : <p className="muted">No attendance recorded yet</p>}
-          </Card>
-
-          <Card>
-            <div className="card-title"><h2>Upcoming events</h2><span>Academic calendar</span></div>
-            {events.length ? events.map((item) => (
-              <div key={item._id} className="faculty-row">
-                <div className="event-mini-date">
-                  <strong>{new Date(item.date).getDate()}</strong>
-                  <small>{new Date(item.date).toLocaleDateString('en-US', { month: 'short' })}</small>
-                </div>
-                <div>
-                  <strong>{item.title}</strong>
-                  <small>{item.time || 'All day'} · {item.location || '—'}</small>
-                </div>
-              </div>
-            )) : <Empty message="No upcoming events" />}
-          </Card>
-
+    <div className="sd">
+      {/* Welcome banner */}
+      <section className="sd-hero">
+        <div className="sd-hero-avatar" aria-hidden="true">
+          {student.photo ? <img src={student.photo} alt="" /> : (student.name || 'S').charAt(0)}
         </div>
-
-        <div className="stack">
-          <Card>
-            <div className="card-title"><h2>Announcements</h2><span>Latest notices</span></div>
-            {announcements.length ? announcements.map((notice) => (
-              <div key={notice._id} className="announcement-item">
-                <div className="announcement-top">
-                  <span className="announcement-icon">✦</span>
-                  <strong>{notice.title || 'Notice'}</strong>
-                </div>
-                <p>{notice.content}</p>
-                <small>{new Date(notice.date).toLocaleDateString()}</small>
-              </div>
-            )) : <Empty message="No announcements" />}
-          </Card>
-
-          <Card>
-            <div className="card-title"><h2>Today's faculty</h2><span>{today?.toLowerCase()}</span></div>
-            {todayFaculty.length ? todayFaculty.map((faculty) => (
-              <div key={faculty.facultyId} className="faculty-row">
-                <span className="avatar">{(faculty.name || 'F').charAt(0)}</span>
-                <div>
-                  <strong>{faculty.name}</strong>
-                  <div className="chip-row">
-                    {(faculty.subjects || []).map((s) => <span key={s} className="chip">{s}</span>)}
-                  </div>
-                </div>
-              </div>
-            )) : <Empty message="No classes today" />}
-          </Card>
-        </div>
-      </div>
-
-      <Card className="hero-card">
-        <div className="hero-avatar" aria-hidden="true">{(student.name || 'S').charAt(0)}</div>
-        <div className="hero-main">
-          <h2>Your profile</h2>
-          <div className="hero-meta">
-            <span><small>Roll number</small><strong>{student.rollno || '—'}</strong></span>
+        <div className="sd-hero-body">
+          <small>{greeting()}</small>
+          <h1>{firstName}</h1>
+          <p>{[student.courseName, student.semesterName].filter(Boolean).join(' · ')}</p>
+          <div className="sd-hero-meta">
+            <span><small>Roll no</small><strong>{student.rollno || '—'}</strong></span>
             <span><small>Enrollment</small><strong>{student.enroll || '—'}</strong></span>
-            <span><small>Email</small><strong>{student.email || '—'}</strong></span>
+            <span><small>Today</small><strong>{todayClasses ? `${todayClasses} class${todayClasses === 1 ? '' : 'es'}` : 'No classes'}</strong></span>
           </div>
         </div>
-        <Link to="/student/profile" className="btn ghost hero-action">Edit profile</Link>
+        <div className="sd-hero-side">
+          <span className="sd-hero-date">
+            {fmtDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })}
+          </span>
+          <Link to="/student/profile" className="sd-hero-btn">View profile</Link>
+        </div>
+      </section>
+
+      {/* Quick status */}
+      <div className="sd-quick-grid">
+        <QuickCard
+          to="/student/attendance"
+          label="Attendance"
+          tone={attTone}
+          value={hasAttendance ? `${avg}%` : '—'}
+          hint={!hasAttendance
+            ? 'No classes marked yet'
+            : shortCount
+              ? `${shortCount} subject${shortCount === 1 ? '' : 's'} below ${attendanceThreshold}%`
+              : `All subjects above ${attendanceThreshold}%`}
+        >
+          {hasAttendance && (
+            <div className="sd-mini-track" style={{ '--min': `${attendanceThreshold}%` }}>
+              <div className="sd-mini-fill" style={{ width: `${avg}%` }} />
+            </div>
+          )}
+        </QuickCard>
+        <QuickCard
+          to="/student/exams"
+          label="Next exam"
+          tone={nextExam && daysUntil(nextExam.date) <= 3 ? 'amber' : 'primary'}
+          value={nextExam ? relativeDay(nextExam.date) : 'None'}
+          hint={nextExam
+            ? `${nextExam.subjectName || nextExam.subjectId} · ${[fmtDate(nextExam.date, { day: 'numeric', month: 'short' }), nextExam.time].filter(Boolean).join(', ')}`
+            : 'No exams scheduled'}
+        />
+        <QuickCard
+          to="/student/assignments"
+          label="Assignments"
+          tone={pending ? 'amber' : 'teal'}
+          value={pending ? `${pending} pending` : 'All done'}
+          hint={`${quickStats.assignments ?? 0} total`}
+        />
+        <QuickCard
+          to="/student/fees"
+          label="Fees"
+          tone={!fee?.configured ? 'neutral' : fee.balance ? (fee.status === 'Overdue' ? 'rose' : 'amber') : 'teal'}
+          value={!fee?.configured ? '—' : fee.balance ? rupees(fee.balance) : 'Paid'}
+          hint={!fee?.configured
+            ? 'Fee not published yet'
+            : fee.balance
+              ? `${fee.status === 'Overdue' ? 'Overdue since' : 'Due by'} ${fmtDate(fee.dueDate)}`
+              : 'No dues'}
+        />
+      </div>
+
+      {/* Schedule + faculty */}
+      <div className="sd-row">
+        <TimetableGrid slots={timetable} title="Class schedule" todayDay={today} />
+        <Card className="sd-card">
+          <div className="card-title"><h2>Today's faculty</h2><span>{today ? capitalise(today) : ''}</span></div>
+          {todayFaculty.length ? (
+            <ul className="sd-list">
+              {todayFaculty.map((f) => (
+                <li key={f.facultyId} className="sd-person">
+                  <span className="avatar">{(f.name || 'F').charAt(0)}</span>
+                  <div>
+                    <strong>{f.name}</strong>
+                    <small>{(f.subjects || []).join(', ')}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : <Empty message="No classes today" />}
+        </Card>
+      </div>
+
+      {/* Attendance + announcements */}
+      <div className="sd-row even">
+        <Card className="sd-card">
+          <div className="card-title">
+            <div>
+              <h2>Attendance by subject</h2>
+              <span>Minimum {attendanceThreshold}% per subject</span>
+            </div>
+            <Link to="/student/attendance" className="btn small ghost">Details</Link>
+          </div>
+          <AttendanceBars subjects={attendance} threshold={attendanceThreshold} />
+        </Card>
+
+        <Card className="sd-card">
+          <div className="card-title"><h2>Announcements</h2><span>Latest notices</span></div>
+          {announcements.length ? (
+            <ul className="sd-list">
+              {announcements.map((n) => (
+                <li key={n._id} className="sd-notice">
+                  <div className="sd-notice-top">
+                    <strong>{n.title || 'Notice'}</strong>
+                    <time>{fmtDate(n.date, { day: 'numeric', month: 'short' })}</time>
+                  </div>
+                  {n.content && <p>{n.content}</p>}
+                </li>
+              ))}
+            </ul>
+          ) : <Empty message="No announcements" />}
+        </Card>
+      </div>
+
+      {/* Events */}
+      <Card className="sd-card">
+        <div className="card-title">
+          <h2>Upcoming events</h2>
+          <Link to="/student/events" className="btn small ghost">Calendar</Link>
+        </div>
+        {events.length ? (
+          <div className="sd-events">
+            {events.map((e) => (
+              <div key={e._id} className="sd-event">
+                <div className="sd-event-date">
+                  <strong>{new Date(e.date).getDate()}</strong>
+                  <small>{fmtDate(e.date, { month: 'short' })}</small>
+                </div>
+                <div>
+                  <strong>{e.title}</strong>
+                  <small>{[e.time || 'All day', e.location].filter(Boolean).join(' · ')}</small>
+                  <Badge tone="neutral">{relativeDay(e.date)}</Badge>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : <Empty message="No upcoming events" />}
       </Card>
-    </>
+    </div>
   );
 }

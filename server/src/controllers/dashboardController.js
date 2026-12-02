@@ -17,6 +17,11 @@ import Notification from '../models/Notification.js';
 import Event from '../models/Event.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Exam from '../models/Exam.js';
+import MarkSheet from '../models/MarkSheet.js';
+import MarkSheetReview from '../models/MarkSheetReview.js';
+import SharedFacultyRequest from '../models/SharedFacultyRequest.js';
+import CertificateRequest from '../models/CertificateRequest.js';
+import AttendanceCorrection from '../models/AttendanceCorrection.js';
 import { summarizeAttendance } from '../utils/attendance.js';
 import { sendError } from '../utils/crud.js';
 import { feeStatusFor } from '../utils/fees.js';
@@ -79,7 +84,8 @@ export async function studentDashboard(req, res) {
       Assignment.find({ rollno }).select('completionStatus -_id').lean(),
       Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) }, date: { $gte: todayDate } })
         .sort({ date: 1, time: 1 }).limit(3).lean(),
-      Event.find({ $or: [{ audience: 'all' }, { audience: 'student' }] }).sort({ date: 1 }).limit(4).lean()
+      Event.find({ $or: [{ audience: 'all' }, { audience: 'student' }], date: { $gte: todayDate } })
+        .sort({ date: 1 }).limit(4).lean()
     ]);
 
     const subjectNames = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
@@ -177,40 +183,72 @@ export async function hodDashboard(req, res) {
     const hod = await Hod.findOne({ hodId: req.user.identifier }).select('-password').lean();
     if (!hod) return res.status(404).json({ message: 'HOD not found' });
 
-    const semesters = await Semester.find({ courseId: departmentId }).select('semesterId -_id').lean();
+    const semesters = await Semester.find({ courseId: departmentId }).select('semesterId name -_id').lean();
     const semesterIds = semesters.map((s) => s.semesterId);
-    const [department, students, faculty, subjects, events, notifications, leaves] =
+    const todayDate = new Date();
+    todayDate.setUTCHours(0, 0, 0, 0);
+
+    const [department, students, faculty, subjects, events, notifications, leaves, deptStudents] =
       await Promise.all([
         Course.findOne({ courseId: departmentId }).lean(),
         Student.find({ courseId: departmentId }).select('rollno name semesterId -_id').sort({ createdAt: -1 }).limit(5).lean(),
         Faculty.find({ departmentId }).select('facultyId name qualification -_id').sort({ createdAt: -1 }).limit(5).lean(),
         Subject.find({ semesterId: { $in: semesterIds } }).lean(),
-        Event.find({ $or: [{ audience: 'all' }, { departmentId }] }).sort({ date: 1 }).limit(5).lean(),
-        Notification.find(notificationQuery(req.user)).sort({ createdAt: -1 }).limit(5).lean(),
-        LeaveRequest.find({ departmentId, status: 'Pending' }).sort({ createdAt: -1 }).limit(5).lean()
+        Event.find({ $or: [{ audience: 'all' }, { departmentId }], date: { $gte: todayDate } }).sort({ date: 1 }).limit(5).lean(),
+        Notification.find(notificationQuery(req.user)).sort({ createdAt: -1 }).limit(6).lean(),
+        LeaveRequest.find({ departmentId, status: 'Pending' }).sort({ createdAt: -1 }).limit(5).lean(),
+        Student.find({ courseId: departmentId }).select('rollno semesterId -_id').lean()
       ]);
 
-    const rollnos = await Student.find({ courseId: departmentId }).select('rollno -_id').lean();
-    const [studentCount, facultyCount, slots, sessions] = await Promise.all([
-      Student.countDocuments({ courseId: departmentId }),
-      Faculty.countDocuments({ departmentId }),
-      Timetable.countDocuments({ semesterId: { $in: semesterIds } }),
-      Attendance.countDocuments({ rollno: { $in: rollnos.map((r) => r.rollno) } })
-    ]);
+    const subjectIds = subjects.map((s) => s.subjectId);
+    const [facultyCount, slots, sessions, pendingLeaves, sharedPending, certificatesPending, correctionsPending, submittedSheets] =
+      await Promise.all([
+        Faculty.countDocuments({ departmentId }),
+        Timetable.countDocuments({ semesterId: { $in: semesterIds } }),
+        Attendance.countDocuments({ rollno: { $in: deptStudents.map((r) => r.rollno) } }),
+        LeaveRequest.countDocuments({ departmentId, status: 'Pending' }),
+        SharedFacultyRequest.countDocuments({ toDepartment: departmentId, status: 'Pending HOD' }),
+        CertificateRequest.countDocuments({ courseId: departmentId, status: 'Pending' }),
+        AttendanceCorrection.countDocuments({ subjectId: { $in: subjectIds }, status: 'Pending' }),
+        MarkSheet.find({ subjectId: { $in: subjectIds }, status: 'Submitted' }).select('subjectId submittedAt -_id').lean()
+      ]);
+
+    // A submitted sheet still needs review unless a review was recorded after it was submitted.
+    const reviews = await MarkSheetReview.find({ subjectId: { $in: submittedSheets.map((m) => m.subjectId) } })
+      .select('subjectId createdAt -_id').lean();
+    const marksPending = submittedSheets.filter((sheet) => !reviews.some((r) =>
+      r.subjectId === sheet.subjectId && (!sheet.submittedAt || r.createdAt >= sheet.submittedAt))).length;
+
+    const bySemester = semesters
+      .map((sem) => ({
+        semesterId: sem.semesterId,
+        name: sem.name,
+        students: deptStudents.filter((s) => s.semesterId === sem.semesterId).length,
+        subjects: subjects.filter((s) => s.semesterId === sem.semesterId).length
+      }))
+      .sort((a, b) => a.semesterId.localeCompare(b.semesterId, undefined, { numeric: true }));
 
     res.json({
       hod,
       departmentName: department?.name || departmentId,
       stats: {
-        students: studentCount, faculty: facultyCount, subjects: subjects.length,
-        slots, sessions, pendingLeaves: leaves.length
+        students: deptStudents.length, faculty: facultyCount, subjects: subjects.length,
+        slots, sessions, pendingLeaves
       },
+      pending: {
+        leaves: pendingLeaves,
+        marks: marksPending,
+        shared: sharedPending,
+        certificates: certificatesPending,
+        corrections: correctionsPending
+      },
+      bySemester,
       recentStudents: students,
       recentFaculty: faculty,
       events,
       notifications: notifications.map((n) => ({
         ...n,
-        read: n.reads.some((r) => r.user === req.user.identifier && r.role === req.user.role)
+        read: (n.reads || []).some((r) => r.user === req.user.identifier && r.role === req.user.role)
       })),
       leaves
     });
