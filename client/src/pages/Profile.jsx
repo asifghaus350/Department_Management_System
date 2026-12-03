@@ -1,3 +1,4 @@
+import { fileUrl } from '../utils/format';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import api, { apiMessage } from '../api/http';
@@ -300,7 +301,7 @@ export default function Profile() {
         {key === 'photo' ? (
           <div className="pf-photo-row">
             <div className="pf-photo-preview">
-              {value ? <img src={value} alt="" /> : initial}
+              {value ? <img src={fileUrl(value)} alt="" /> : initial}
             </div>
             <div className="pf-photo-actions">
               <label className="btn small ghost pf-upload-btn">
@@ -328,7 +329,7 @@ export default function Profile() {
 
       <section className="profile-hero">
         <div className="profile-hero-avatar">
-          {current.photo ? <img src={current.photo} alt="" /> : initial}
+          {current.photo ? <img src={fileUrl(current.photo)} alt="" /> : initial}
         </div>
         <div className="profile-hero-body">
           <div className="profile-hero-top">

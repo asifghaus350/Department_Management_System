@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading } from '../../components/UI';
-import { fmtDate } from '../../utils/format';
+import { fmtDate, fileUrl } from '../../utils/format';
 import '../../styles/portal.css';
 import '../../styles/student-dashboard.css';
 
@@ -71,7 +71,7 @@ export default function HodDashboard() {
       {/* Welcome banner */}
       <section className="sd-hero">
         <div className="sd-hero-avatar" aria-hidden="true">
-          {hod.photo ? <img src={hod.photo} alt="" /> : (hod.name || 'H').charAt(0)}
+          {hod.photo ? <img src={fileUrl(hod.photo)} alt="" /> : (hod.name || 'H').charAt(0)}
         </div>
         <div className="sd-hero-body">
           <small>{greeting()}</small>

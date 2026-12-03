@@ -3,28 +3,75 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
+import Course from '../models/Course.js';
+import Semester from '../models/Semester.js';
+import School from '../models/School.js';
+import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import VerificationCode from '../models/VerificationCode.js';
 import { sendError } from '../utils/crud.js';
 import { uploadImage } from '../config/upload.js';
+import {
+  CODE_TTL_MINUTES, MAX_ATTEMPTS, makeCode, hashCode, deliveryMode, deliverCode
+} from '../utils/verification.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 
 // Fields a user may change directly. Institutional email, name, DOB,
 // roll/faculty IDs, course, semester, department and salary are excluded.
+// Students: mobile number and alternate email change only after a one-time
+// code check (VERIFIED_EDIT); official name, DOB and ID photo need approval.
 const DIRECT_EDIT = {
-  student: ['phone', 'address', 'alternateEmail', 'emergencyContactName', 'emergencyContactPhone', 'photo'],
+  student: ['address', 'emergencyContactName', 'emergencyContactPhone'],
   faculty: ['phone', 'address', 'alternateEmail', 'emergencyContactName', 'emergencyContactPhone', 'photo', 'researchInterest', 'officeHours', 'cabin'],
   hod: ['phone', 'address', 'photo'],
   dean: ['phone', 'address', 'photo'],
   admin: ['phone', 'photo']
 };
 
+const VERIFIED_EDIT = { student: ['phone', 'alternateEmail'] };
+const REQUESTABLE_STUDENT = ['name', 'dob', 'photo', 'academicRecord'];
+const NOTIFICATION_PREFS = ['announcements', 'academics', 'exams', 'fees', 'requests', 'email', 'sms'];
+const PREF_DEFAULTS = {
+  announcements: true, academics: true, exams: true, fees: true, requests: true, email: false, sms: false
+};
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^\+?[0-9]{10,13}$/;
+
+async function studentProfile(doc) {
+  const [course, semester, pending] = await Promise.all([
+    doc.courseId ? Course.findOne({ courseId: doc.courseId }).select('name courseType schoolId -_id').lean() : null,
+    doc.semesterId ? Semester.findOne({ semesterId: doc.semesterId }).select('name session -_id').lean() : null,
+    ProfileChangeRequest.find({ userId: doc._id, role: 'student', status: 'pending' }).select('field -_id').lean()
+  ]);
+  const schoolId = doc.schoolId || course?.schoolId || '';
+  const school = schoolId ? await School.findOne({ schoolId }).select('name -_id').lean() : null;
+
+  return {
+    ...doc,
+    enrolmentStatus: doc.enrolmentStatus || 'Active',
+    notificationPrefs: { ...PREF_DEFAULTS, ...(doc.notificationPrefs || {}) },
+    academic: {
+      programme: course?.courseType || '',
+      department: course?.name || doc.courseId || '',
+      school: school?.name || '',
+      semester: semester?.name || doc.semesterId || '',
+      academicYear: doc.academicYear || semester?.session || doc.session || ''
+    },
+    editableFields: DIRECT_EDIT.student,
+    verifiedFields: VERIFIED_EDIT.student,
+    requestableFields: REQUESTABLE_STUDENT,
+    pendingFields: pending.map((p) => p.field),
+    verificationMode: deliveryMode()
+  };
+}
 
 export async function getProfile(req, res) {
   try {
     const Model = MODELS[req.user.role];
     const doc = await Model.findById(req.user.id).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Profile not found' });
+    if (req.user.role === 'student') return res.json(await studentProfile(doc));
     res.json({ ...doc, editableFields: DIRECT_EDIT[req.user.role] || [] });
   } catch (error) {
     sendError(res, error, 'Could not fetch profile');
@@ -49,6 +96,9 @@ export async function updateProfile(req, res) {
     if (!Object.keys(data).length) {
       return res.status(400).json({ message: 'No editable fields were provided' });
     }
+    if (data.emergencyContactPhone && !PHONE_RE.test(String(data.emergencyContactPhone).replace(/[\s-]/g, ''))) {
+      return res.status(400).json({ message: 'Enter a valid emergency contact number' });
+    }
 
     const Model = MODELS[req.user.role];
     const doc = await Model.findByIdAndUpdate(req.user.id, data, {
@@ -56,6 +106,7 @@ export async function updateProfile(req, res) {
       runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Profile not found' });
+    if (req.user.role === 'student') return res.json(await studentProfile(doc));
     res.json({ ...doc, role: req.user.role, identifier: req.user.identifier, editableFields: allowed });
   } catch (error) {
     sendError(res, error, 'Could not update profile');
@@ -67,6 +118,12 @@ export const uploadPhoto = [
   async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ message: 'Please choose an image file' });
+      if (req.user.role === 'student') {
+        // The student photo is printed on ID and admit cards, so it changes only by approval.
+        return res.status(403).json({
+          message: 'Your photo is an official record. Submit a photo correction request instead.'
+        });
+      }
       const Model = MODELS[req.user.role];
       const photo = `/uploads/${req.file.filename}`;
       const doc = await Model.findByIdAndUpdate(req.user.id, { photo }, {
@@ -80,3 +137,114 @@ export const uploadPhoto = [
     }
   }
 ];
+
+export async function updatePreferences(req, res) {
+  try {
+    const prefs = {};
+    for (const key of NOTIFICATION_PREFS) {
+      if (typeof req.body?.[key] === 'boolean') prefs[`notificationPrefs.${key}`] = req.body[key];
+    }
+    if (!Object.keys(prefs).length) return res.status(400).json({ message: 'No preferences were provided' });
+    const doc = await Student.findByIdAndUpdate(req.user.id, { $set: prefs }, { new: true })
+      .select('-password').lean();
+    if (!doc) return res.status(404).json({ message: 'Profile not found' });
+    res.json(await studentProfile(doc));
+  } catch (error) {
+    sendError(res, error, 'Could not save preferences');
+  }
+}
+
+function normaliseContact(field, raw) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (field === 'phone') {
+    const phone = value.replace(/[\s-]/g, '');
+    return PHONE_RE.test(phone) ? phone : null;
+  }
+  const email = value.toLowerCase();
+  return EMAIL_RE.test(email) ? email : null;
+}
+
+// Step 1: send a one-time code to the new mobile number / alternate email.
+export async function startVerification(req, res) {
+  try {
+    const { field } = req.body || {};
+    if (!VERIFIED_EDIT.student.includes(field)) {
+      return res.status(400).json({ message: 'This field cannot be verified' });
+    }
+    const target = normaliseContact(field, req.body.value);
+    if (!target) {
+      return res.status(400).json({
+        message: field === 'phone' ? 'Enter a valid mobile number' : 'Enter a valid email address'
+      });
+    }
+    const mode = deliveryMode();
+    if (mode === 'unavailable') {
+      return res.status(503).json({
+        message: 'Verification service is not configured. Please contact the department office.'
+      });
+    }
+
+    const recent = await VerificationCode.findOne({ userId: req.user.id, role: 'student', field })
+      .sort({ createdAt: -1 }).lean();
+    if (recent && Date.now() - new Date(recent.createdAt).getTime() < 30 * 1000) {
+      return res.status(429).json({ message: 'Please wait 30 seconds before requesting another code' });
+    }
+
+    const code = makeCode();
+    await VerificationCode.deleteMany({ userId: req.user.id, role: 'student', field });
+    await VerificationCode.create({
+      userId: req.user.id,
+      role: 'student',
+      field,
+      target,
+      codeHash: hashCode(code),
+      expiresAt: new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000)
+    });
+    const { channel } = await deliverCode(field, target, code);
+    res.json({
+      message: `A ${CODE_TTL_MINUTES}-minute verification code was sent by ${channel} to ${target}`,
+      target,
+      ...(mode === 'development' ? { devCode: code } : {})
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not send verification code');
+  }
+}
+
+// Step 2: the new value is saved only after the code matches.
+export async function confirmVerification(req, res) {
+  try {
+    const { field, code } = req.body || {};
+    if (!VERIFIED_EDIT.student.includes(field)) {
+      return res.status(400).json({ message: 'This field cannot be verified' });
+    }
+    const pending = await VerificationCode.findOne({ userId: req.user.id, role: 'student', field });
+    if (!pending || pending.expiresAt < new Date()) {
+      return res.status(400).json({ message: 'Code expired. Please request a new one.' });
+    }
+    if (pending.attempts >= MAX_ATTEMPTS) {
+      await pending.deleteOne();
+      return res.status(429).json({ message: 'Too many wrong attempts. Please request a new code.' });
+    }
+    if (hashCode(String(code || '').trim()) !== pending.codeHash) {
+      pending.attempts += 1;
+      await pending.save();
+      return res.status(400).json({ message: 'Incorrect verification code' });
+    }
+
+    const stamp = field === 'phone' ? 'phoneVerifiedAt' : 'alternateEmailVerifiedAt';
+    const doc = await Student.findByIdAndUpdate(
+      req.user.id,
+      { $set: { [field]: pending.target, [stamp]: new Date() } },
+      { new: true, runValidators: true }
+    ).select('-password').lean();
+    await pending.deleteOne();
+    if (!doc) return res.status(404).json({ message: 'Profile not found' });
+    res.json({
+      ...(await studentProfile(doc)),
+      message: field === 'phone' ? 'Mobile number verified and saved' : 'Alternate email verified and saved'
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not verify code');
+  }
+}

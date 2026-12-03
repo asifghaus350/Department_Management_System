@@ -212,7 +212,9 @@ export async function bulkMarks(req, res) {
 export async function listMarks(req, res) {
   try {
     const query = {};
-    if (req.query.rollno) query.rollno = req.query.rollno;
+    if (req.query.rollno) query.rollno = String(req.query.rollno);
+    // A student only ever sees their own marks, whatever rollno is asked for.
+    if (req.user.role === 'student') query.rollno = req.user.identifier;
     if (req.query.subjectId) query.subjectId = req.query.subjectId;
     if (req.query.session) query.session = req.query.session;
     const rows = await Marks.find(query).sort({ createdAt: -1 }).limit(2000).lean();

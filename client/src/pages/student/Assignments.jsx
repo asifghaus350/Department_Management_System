@@ -1,3 +1,4 @@
+import { fileUrl } from '../../utils/format';
 import { useState } from 'react';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
@@ -110,7 +111,7 @@ export default function Assignments() {
                 {submitting === item._id ? 'Uploading…' : 'Submit file'}
               </button>
               {item.submissionFile && (
-                <a className="assignment-file-link" href={item.submissionFile} target="_blank" rel="noreferrer">
+                <a className="assignment-file-link" href={fileUrl(item.submissionFile)} target="_blank" rel="noreferrer">
                   📎 {item.submissionName || 'View submitted file'}
                 </a>
               )}

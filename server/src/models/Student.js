@@ -20,7 +20,27 @@ const studentSchema = new mongoose.Schema(
     alternateEmail: { type: String, trim: true, lowercase: true },
     emergencyContactName: { type: String, trim: true },
     emergencyContactPhone: { type: String, trim: true },
-    photo: { type: String, trim: true }
+    photo: { type: String, trim: true },
+    // Enrolment record — managed by authorized staff only.
+    admissionBatch: { type: String, trim: true }, // e.g. 2023-27
+    academicYear: { type: String, trim: true }, // e.g. 2025-26
+    enrolmentStatus: {
+      type: String,
+      enum: ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'],
+      default: 'Active'
+    },
+    // Self-service settings.
+    phoneVerifiedAt: { type: Date, default: null },
+    alternateEmailVerifiedAt: { type: Date, default: null },
+    notificationPrefs: {
+      announcements: { type: Boolean, default: true },
+      academics: { type: Boolean, default: true },
+      exams: { type: Boolean, default: true },
+      fees: { type: Boolean, default: true },
+      requests: { type: Boolean, default: true },
+      email: { type: Boolean, default: false },
+      sms: { type: Boolean, default: false }
+    }
   },
   { timestamps: true }
 );

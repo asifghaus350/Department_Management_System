@@ -1,58 +1,166 @@
+import fs from 'fs';
+import path from 'path';
 import Admin from '../models/Admin.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
+import Course from '../models/Course.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import { sendError } from '../utils/crud.js';
+import { uploadDir, uploadDocuments } from '../config/upload.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 
 // Sensitive fields are never edited directly - they go through an approval workflow.
 const REQUESTABLE = {
-  student: ['name'],
+  student: ['name', 'dob', 'photo', 'academicRecord'],
   faculty: ['name', 'qualification'],
   hod: ['name', 'qualification'],
   dean: ['name', 'qualification'],
   admin: ['name']
 };
 
-export async function createRequest(req, res) {
-  try {
-    const { field, value, reason } = req.body;
-    const allowed = REQUESTABLE[req.user.role] || [];
-    if (!allowed.includes(field)) {
-      return res.status(400).json({ message: 'This field cannot be requested' });
-    }
-    const requestedValue = typeof value === 'string' ? value.trim() : '';
-    if (!requestedValue) return res.status(400).json({ message: 'New value is required' });
-    const note = typeof reason === 'string' ? reason.trim() : '';
-    if (note.length < 3) return res.status(400).json({ message: 'Please provide a reason for this change' });
+// Fields that need supporting evidence (ID proof, certificate, mark sheet...).
+const NEEDS_DOCUMENT = ['name', 'dob', 'academicRecord'];
 
-    const existing = await ProfileChangeRequest.findOne({
-      userId: req.user.id, field, status: 'pending'
-    });
-    if (existing) return res.status(409).json({ message: 'A pending request already exists for this field' });
+// academicRecord is a free-text report of a wrong academic entry (marks,
+// subject, semester...). Approving it records the decision; the actual
+// correction is made by staff in the owning module.
+const NOT_AUTO_APPLIED = ['academicRecord'];
 
-    const Model = MODELS[req.user.role];
-    const user = await Model.findById(req.user.id).select(field).lean();
-    if (!user) return res.status(404).json({ message: 'Account not found' });
+const asText = (value) => (typeof value === 'string' ? value.trim() : '');
+const fileUrl = (file) => `/uploads/${file.filename}`;
 
-    const doc = await ProfileChangeRequest.create({
-      userId: req.user.id,
-      role: req.user.role,
-      identifier: req.user.identifier,
-      name: req.user.name || '',
-      field,
-      currentValue: user[field] || '',
-      requestedValue,
-      reason: note
-    });
-    res.status(201).json(doc);
-  } catch (error) {
-    sendError(res, error, 'Could not submit change request');
-  }
+function removeUploads(req) {
+  const files = Object.values(req.files || {}).flat();
+  for (const file of files) fs.unlink(path.join(uploadDir, file.filename), () => {});
 }
+
+async function routingFor(user) {
+  if (user.role === 'student') {
+    const student = await Student.findById(user.id).select('courseId schoolId').lean();
+    const course = student?.courseId
+      ? await Course.findOne({ courseId: student.courseId }).select('schoolId').lean()
+      : null;
+    return { departmentId: student?.courseId || '', schoolId: student?.schoolId || course?.schoolId || '' };
+  }
+  return { departmentId: user.departmentId || '', schoolId: user.schoolId || '' };
+}
+
+// Which pending requests a reviewer may see and decide.
+function reviewerScope(user) {
+  const notSelf = { $nor: [{ userId: user.id, role: user.role }] };
+  if (user.role === 'admin') return notSelf;
+  if (user.role === 'hod') {
+    return { ...notSelf, departmentId: user.departmentId || '__none__', role: { $in: ['student', 'faculty'] } };
+  }
+  if (user.role === 'dean') return { ...notSelf, schoolId: user.schoolId || '__none__' };
+  return { _id: null };
+}
+
+function displayValue(field, value) {
+  if (!value) return '';
+  if (field === 'dob') {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toISOString().slice(0, 10);
+  }
+  return String(value);
+}
+
+export const createRequest = [
+  uploadDocuments.fields([{ name: 'documents', maxCount: 3 }, { name: 'photo', maxCount: 1 }]),
+  async (req, res) => {
+    try {
+      const field = asText(req.body.field);
+      const allowed = REQUESTABLE[req.user.role] || [];
+      if (!allowed.includes(field)) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'This field cannot be requested' });
+      }
+
+      const documents = (req.files?.documents || []).map((file) => ({
+        name: file.originalname,
+        file: fileUrl(file),
+        size: file.size,
+        mimeType: file.mimetype
+      }));
+      const photo = req.files?.photo?.[0];
+
+      let requestedValue = asText(req.body.value);
+      if (field === 'photo') {
+        if (!photo) {
+          removeUploads(req);
+          return res.status(400).json({ message: 'Please attach the new photo' });
+        }
+        requestedValue = fileUrl(photo);
+      }
+      if (field === 'dob') {
+        const date = new Date(requestedValue);
+        if (!requestedValue || Number.isNaN(date.getTime()) || date > new Date()) {
+          removeUploads(req);
+          return res.status(400).json({ message: 'Enter a valid date of birth' });
+        }
+        requestedValue = date.toISOString().slice(0, 10);
+      }
+      if (!requestedValue) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Proposed correction is required' });
+      }
+
+      const reason = asText(req.body.reason);
+      if (reason.length < 3) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Please provide a reason for this change' });
+      }
+      if (req.user.role === 'student' && NEEDS_DOCUMENT.includes(field) && !documents.length) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Attach a supporting document (PDF, JPG or PNG)' });
+      }
+
+      const existing = await ProfileChangeRequest.findOne({ userId: req.user.id, field, status: 'pending' });
+      if (existing) {
+        removeUploads(req);
+        return res.status(409).json({ message: 'A pending request already exists for this field' });
+      }
+
+      const Model = MODELS[req.user.role];
+      const user = await Model.findById(req.user.id).lean();
+      if (!user) {
+        removeUploads(req);
+        return res.status(404).json({ message: 'Account not found' });
+      }
+
+      // For an academic-record error the student states what the record shows now.
+      const currentValue = field === 'academicRecord'
+        ? asText(req.body.currentValue)
+        : displayValue(field, user[field]);
+      if (field === 'academicRecord' && !currentValue) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Describe what the record currently shows' });
+      }
+
+      const routing = await routingFor(req.user);
+      const doc = await ProfileChangeRequest.create({
+        reference: `PCR-${Date.now().toString(36).toUpperCase()}`,
+        userId: req.user.id,
+        role: req.user.role,
+        identifier: req.user.identifier,
+        name: user.name || req.user.name || '',
+        ...routing,
+        field,
+        currentValue,
+        requestedValue,
+        reason,
+        documents
+      });
+      res.status(201).json(doc);
+    } catch (error) {
+      removeUploads(req);
+      sendError(res, error, 'Could not submit change request');
+    }
+  }
+];
 
 export async function listMyRequests(req, res) {
   try {
@@ -66,7 +174,7 @@ export async function listMyRequests(req, res) {
 
 export async function listAllRequests(req, res) {
   try {
-    const requests = await ProfileChangeRequest.find({ status: 'pending' })
+    const requests = await ProfileChangeRequest.find({ ...reviewerScope(req.user), status: 'pending' })
       .sort({ createdAt: 1 }).lean();
     res.json(requests);
   } catch (error) {
@@ -76,15 +184,22 @@ export async function listAllRequests(req, res) {
 
 export async function reviewRequest(req, res) {
   try {
-    const { status, reviewNote } = req.body;
+    const { status } = req.body;
+    const reviewNote = asText(req.body.reviewNote);
     if (!['approved', 'rejected'].includes(status)) {
       return res.status(400).json({ message: 'Status must be approved or rejected' });
     }
-    const request = await ProfileChangeRequest.findById(req.params.id);
+    const request = await ProfileChangeRequest.findOne({ _id: req.params.id, ...reviewerScope(req.user) });
     if (!request) return res.status(404).json({ message: 'Request not found' });
     if (request.status !== 'pending') return res.status(409).json({ message: 'This request was already reviewed' });
+    if (status === 'rejected' && reviewNote.length < 3) {
+      return res.status(400).json({ message: 'Please give a reason for rejecting the request' });
+    }
+    if (status === 'approved' && NOT_AUTO_APPLIED.includes(request.field) && reviewNote.length < 3) {
+      return res.status(400).json({ message: 'Describe the correction made to the academic record' });
+    }
 
-    if (status === 'approved') {
+    if (status === 'approved' && !NOT_AUTO_APPLIED.includes(request.field)) {
       const allowed = REQUESTABLE[request.role] || [];
       if (!allowed.includes(request.field)) {
         return res.status(400).json({ message: 'This field cannot be changed' });
@@ -92,13 +207,13 @@ export async function reviewRequest(req, res) {
       const Model = MODELS[request.role];
       const user = await Model.findById(request.userId);
       if (!user) return res.status(404).json({ message: 'Account not found' });
-      user[request.field] = request.requestedValue;
+      user[request.field] = request.field === 'dob' ? new Date(request.requestedValue) : request.requestedValue;
       await user.save();
     }
 
     request.status = status;
     request.reviewedBy = req.user.identifier;
-    request.reviewNote = typeof reviewNote === 'string' ? reviewNote.trim() : '';
+    request.reviewNote = reviewNote;
     request.reviewedAt = new Date();
     await request.save();
 

@@ -46,7 +46,7 @@ import {
 import { listEvents, createEvent, updateEvent, removeEvent } from '../controllers/eventController.js';
 import { createLeave, listLeaves, reviewLeave } from '../controllers/leaveController.js';
 import { attendanceReport, shortageReport } from '../controllers/reportController.js';
-import { mySubjects, myAttendance, myTimetable } from '../controllers/studentPortalController.js';
+import { mySubjects, myAttendance, myTimetable, myRequests } from '../controllers/studentPortalController.js';
 import {
   listStructures, saveStructure, removeStructure, feeStatusList, studentFeeAccount, recordPayment,
   removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment
@@ -58,7 +58,9 @@ import {
 import {
   getAdmitSettings, saveAdmitSettings, eligibilityList, addOverride, removeOverride, myAdmitCard
 } from '../controllers/admitController.js';
-import { getProfile, updateProfile, uploadPhoto } from '../controllers/profileController.js';
+import {
+  getProfile, updateProfile, uploadPhoto, updatePreferences, startVerification, confirmVerification
+} from '../controllers/profileController.js';
 import { listMaterials, createMaterial, removeMaterial } from '../controllers/materialController.js';
 import { saveFeedback, listFeedback, feedbackSummary, facultyForFeedback } from '../controllers/feedbackController.js';
 import {
@@ -115,6 +117,10 @@ router.post('/auth/change-password', changePassword);
 router.get('/profile', getProfile);
 router.put('/profile', updateProfile);
 router.post('/profile/photo', uploadPhoto);
+router.put('/profile/preferences', student, updatePreferences);
+// New mobile number / alternate email are saved only after a one-time code check.
+router.post('/profile/verify/start', student, startVerification);
+router.post('/profile/verify/confirm', student, confirmVerification);
 
 // Profile change requests (approval workflow for sensitive fields)
 router.post('/profile-requests', createRequest);
@@ -250,6 +256,7 @@ router.get('/reports/shortage', requireRole('admin', 'hod', 'dean'), shortageRep
 router.get('/student/subjects', student, mySubjects);
 router.get('/student/attendance', student, myAttendance);
 router.get('/student/timetable', student, myTimetable);
+router.get('/student/requests', student, myRequests);
 
 // Fees
 router.get('/fees/structures', requireRole('admin', 'hod'), listStructures);

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Card, DataTable, ErrorBox, Loading, Modal, PageHeader } from '../../components/UI';
-import { fmtDate } from '../../utils/format';
+import { fmtDate, fileUrl } from '../../utils/format';
 import '../../styles/portal.css';
 
 export default function Exams() {
@@ -82,7 +82,7 @@ export default function Exams() {
                   <p>{a.student.courseName} · {a.student.semesterName}</p>
                 </div>
                 <div className="doc-photo">
-                  {a.student.photo ? <img src={a.student.photo} alt="" /> : 'Affix photo'}
+                  {a.student.photo ? <img src={fileUrl(a.student.photo)} alt="" /> : 'Affix photo'}
                 </div>
               </div>
               <div className="doc-title">Admit card · {a.examTitle}</div>
