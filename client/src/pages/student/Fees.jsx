@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Alert, Card, DataTable, Empty, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
@@ -16,7 +17,11 @@ const loadRazorpay = () => new Promise((resolve) => {
 });
 
 export default function Fees() {
-  const { data, loading, error, reload } = useFetch('/api/fees/me');
+  const [params, setParams] = useSearchParams();
+  const semesterParam = params.get('semester') || '';
+  const { data, loading, error, reload } = useFetch(
+    `/api/fees/me${semesterParam ? `?semesterId=${encodeURIComponent(semesterParam)}` : ''}`
+  );
   const [receiptId, setReceiptId] = useState('');
   const [payOpen, setPayOpen] = useState(false);
   const [amount, setAmount] = useState('');
@@ -24,10 +29,13 @@ export default function Fees() {
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
-  if (loading) return <Loading />;
+  if (loading && !data) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
-  const { student, structure, summary, payments, online } = data;
+  const { student, structure, summary, payments, online, semesters = [], selectedSemesterId } = data;
+  const viewing = selectedSemesterId || student.semesterId;
+  const isCurrent = viewing === student.semesterId;
+  const viewingName = semesters.find((s) => s.semesterId === viewing)?.name || viewing;
 
   const startPayment = async (event) => {
     event.preventDefault();
@@ -68,17 +76,25 @@ export default function Fees() {
     }
   };
 
-  const current = payments.filter((p) => p.semesterId === student.semesterId);
-  const older = payments.filter((p) => p.semesterId !== student.semesterId);
+  const current = payments.filter((p) => p.semesterId === viewing);
+  const older = payments.filter((p) => p.semesterId !== viewing);
 
   return (
     <>
-      <PageHeader title="Fees" subtitle={`${student.courseName || ''} · ${student.semesterName || student.semesterId || ''}`} />
+      <PageHeader
+        title="Fees"
+        subtitle={`${student.courseName || ''} · ${viewingName || ''}`}
+        action={semesters.length > 1 && (
+          <select value={viewing} aria-label="Semester" onChange={(e) => setParams({ semester: e.target.value })}>
+            {semesters.map((s) => <option key={s.semesterId} value={s.semesterId}>{s.name}{s.current ? ' (current)' : ''}</option>)}
+          </select>
+        )}
+      />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
 
       {!summary.configured ? (
-        <Card><Empty message="Fee structure for your semester has not been published yet." /></Card>
+        <Card><Empty message={`Fee structure for ${viewingName || 'your semester'} has not been published yet.`} /></Card>
       ) : (
         <>
           <div className={`pt-banner ${summary.balance === 0 ? 'ok' : summary.status === 'Overdue' ? 'bad' : 'warn'}`}>
@@ -90,7 +106,7 @@ export default function Fees() {
               </h2>
               <p>
                 {summary.balance === 0
-                  ? 'Nothing pending for this semester.'
+                  ? `Nothing pending for ${viewingName}.`
                   : summary.fine
                     ? `Includes late fine of ${rupees(summary.fine)} (${summary.daysLate} days late).`
                     : online
@@ -98,7 +114,7 @@ export default function Fees() {
                       : 'Pay at the accounts office. Online payment is not enabled yet.'}
               </p>
             </div>
-            {summary.balance > 0 && (
+            {summary.balance > 0 && isCurrent && (
               <button
                 className="btn primary"
                 disabled={!online}

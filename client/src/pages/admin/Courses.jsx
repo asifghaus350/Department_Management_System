@@ -271,6 +271,11 @@ export default function Courses() {
               <Field label="Credits">
                 <input type="number" min="0" max="30" value={data.credits ?? 0} onChange={(e) => setData('credits', e.target.value)} />
               </Field>
+              {data.type === 'Elective' && (
+                <Field label="Elective group" hint="Students pick one subject per group, e.g. “Open Elective I”">
+                  <input value={data.electiveGroup || ''} onChange={(e) => setData('electiveGroup', e.target.value)} />
+                </Field>
+              )}
               <div className="field full">
                 <span>Syllabus link (PDF / Drive)</span>
                 <input type="url" placeholder="https://…" value={data.syllabusUrl || ''} onChange={(e) => setData('syllabusUrl', e.target.value)} />

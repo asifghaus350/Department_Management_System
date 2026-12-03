@@ -6,7 +6,7 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import FacultySubject from '../models/FacultySubject.js';
 import ResultPublication from '../models/ResultPublication.js';
-import { defaultScheme, evaluateEntry, gpa, GRADE_SCALE } from '../utils/grades.js';
+import { defaultScheme, evaluateEntry, gpa, gradeFor, GRADE_SCALE } from '../utils/grades.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
@@ -275,22 +275,68 @@ export async function unlockMarkSheet(req, res) {
 
 /* ---------------- Student results ---------------- */
 
-// GET /api/results/me — students only see the single published version.
+// GET /api/results/me — every semester in which this student appears in a
+// published result. Students only ever see the published snapshot.
 export async function myResults(req, res) {
   try {
     const rollno = req.user.identifier;
     const student = await loadStudent(rollno);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    const semesterId = student.semesterId;
-    const [publication, schemeDoc, semesterDoc, settings] = await Promise.all([
-      ResultPublication.findOne({ semesterId }).sort({ version: -1 }).lean(),
-      ResultScheme.findOne({ semesterId }).lean(),
-      Semester.findOne({ semesterId }).select('name -_id').lean(),
+    const [publications, settings] = await Promise.all([
+      ResultPublication.find({ 'rows.rollno': rollno }).sort({ semesterId: 1 }).lean(),
       getSettings()
     ]);
+    const semesterIds = publications.map((p) => p.semesterId);
+    const mine = publications.flatMap((p) => p.rows.filter((r) => r.rollno === rollno));
+    const [semesters, subjects, schemes] = await Promise.all([
+      Semester.find({ semesterId: { $in: semesterIds } }).select('semesterId name -_id').lean(),
+      Subject.find({ subjectId: { $in: mine.map((r) => r.subjectId) } }).select('subjectId credits type -_id').lean(),
+      ResultScheme.find({ semesterId: { $in: semesterIds } }).select('semesterId passPercent -_id').lean()
+    ]);
+    const semName = Object.fromEntries(semesters.map((s) => [s.semesterId, s.name]));
+    const subMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
+    const passMap = Object.fromEntries(schemes.map((s) => [s.semesterId, s.passPercent]));
 
-    const base = {
+    const results = publications.map((publication) => {
+      const rows = publication.rows
+        .filter((r) => r.rollno === rollno)
+        .map((r) => {
+          const graded = r.absent ? { grade: 'AB', points: 0, pass: false } : gradeFor(r.percentage || 0, passMap[publication.semesterId] ?? 40);
+          return {
+            subjectId: r.subjectId,
+            name: r.subjectName || r.subjectId,
+            credits: subMap[r.subjectId]?.credits || 0,
+            type: subMap[r.subjectId]?.type || 'Theory',
+            parts: [],
+            total: r.marks,
+            max: r.max,
+            percentage: r.percentage,
+            grade: r.grade || graded.grade,
+            points: graded.points,
+            pass: Boolean(r.passed) && !r.absent,
+            absent: Boolean(r.absent)
+          };
+        });
+      const credits = rows.reduce((n, r) => n + r.credits, 0);
+      return {
+        semesterId: publication.semesterId,
+        semesterName: semName[publication.semesterId] || publication.semesterId,
+        current: publication.semesterId === student.semesterId,
+        published: true,
+        scope: publication.scope,
+        publishedAt: publication.publishedAt,
+        version: publication.version,
+        components: [],
+        subjects: rows,
+        credits,
+        earnedCredits: rows.filter((r) => r.pass).reduce((n, r) => n + r.credits, 0),
+        sgpa: gpa(rows),
+        passed: rows.length > 0 && rows.every((r) => r.pass)
+      };
+    });
+
+    res.json({
       student: {
         rollno: student.rollno,
         name: student.name,
@@ -299,42 +345,9 @@ export async function myResults(req, res) {
         semesterName: student.semesterName
       },
       institutionName: settings.institutionName,
-      results: [],
-      cgpa: null,
+      results,
+      cgpa: gpa(results.flatMap((r) => r.subjects)),
       gradeScale: GRADE_SCALE
-    };
-    if (!publication) return res.json(base);
-
-    const rows = (publication.rows || [])
-      .filter((r) => r.rollno === rollno)
-      .map((r) => ({
-        subjectId: r.subjectId,
-        name: r.subjectName || r.subjectId,
-        credits: r.credits || 0,
-        type: r.type || 'Theory',
-        marks: r.marks,
-        max: r.max,
-        percentage: r.percentage,
-        grade: r.grade,
-        passed: Boolean(r.passed),
-        absent: Boolean(r.absent)
-      }));
-    const scheme = schemeDoc || defaultScheme(semesterId);
-    const gpaValue = gpa(rows);
-    res.json({
-      ...base,
-      results: [{
-        semesterId,
-        semesterName: semesterDoc?.name || semesterId,
-        published: true,
-        publishedAt: publication.publishedAt,
-        version: publication.version,
-        components: scheme.components,
-        subjects: rows,
-        sgpa: gpaValue,
-        passed: rows.length > 0 && rows.every((r) => r.passed)
-      }],
-      cgpa: gpaValue
     });
   } catch (error) {
     sendError(res, error, 'Could not load results');

@@ -1,0 +1,55 @@
+/* ---------- Student academics: timetable, subjects, electives ---------- */
+.sa-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.sa-toolbar .tabs { margin-bottom: 0; }
+.sa-range { margin: 0 0 14px; }
+
+.sa-day-list { display: grid; gap: 10px; margin-top: 14px; }
+.sa-session {
+  display: grid; gap: 3px; padding: 12px 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary);
+}
+.sa-session.is-lab { border-left-color: var(--teal); }
+.sa-session.is-cancelled { opacity: .7; border-left-color: var(--danger); }
+.sa-session.is-cancelled strong { text-decoration: line-through; }
+.sa-session strong { font-size: 14px; }
+.sa-session small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.sa-session-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.sa-time { font-size: 12px; font-weight: 600; color: var(--primary); }
+
+.sa-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.sa-week-col {
+  display: grid; align-content: start; gap: 8px; padding: 10px; min-height: 140px;
+  background: var(--surface-2); border-radius: 12px; border: 1px solid transparent;
+}
+.sa-week-col.is-today { border-color: var(--primary); }
+.sa-week-head { display: flex; justify-content: space-between; align-items: baseline; }
+.sa-week-head small { color: var(--muted); font-size: 11px; }
+.sa-week .sa-session { padding: 8px 10px; }
+.sa-week .sa-session strong { font-size: 12px; }
+.sa-week .sa-session small { font-size: 11px; }
+.sa-none { padding: 6px 0; }
+
+.sa-slots { display: flex; flex-wrap: wrap; gap: 6px; }
+.sa-slot { font-size: 11px; padding: 4px 8px; border-radius: 8px; background: var(--surface-2); color: var(--text); }
+
+.sa-elective-group { margin-top: 14px; }
+.sa-elective-group h3 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
+.sa-elective-list { display: grid; gap: 8px; }
+.sa-elective {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+}
+.sa-elective > div:first-child { min-width: 0; }
+.sa-elective strong { display: block; font-size: 14px; }
+.sa-elective small { display: block; font-size: 12px; color: var(--muted); }
+.sa-elective.is-approved { border-color: var(--success); }
+.sa-elective.is-pending { border-color: var(--warning); }
+.sa-elective.is-rejected { opacity: .75; }
+
+@media (max-width: 1100px) {
+  .sa-week { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .sa-week { grid-template-columns: minmax(0, 1fr); }
+  .sa-week-col { min-height: 0; }
+}

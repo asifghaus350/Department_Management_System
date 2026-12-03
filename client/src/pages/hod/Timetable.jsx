@@ -1,12 +1,32 @@
 import { useState } from 'react';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
-import { Alert, Badge, Card, DataTable, ErrorBox, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
+import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
+import { fmtDate } from '../../utils/format';
+
+const pad = (n) => String(n).padStart(2, '0');
+const todayYmd = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const DAY_INDEX = { SUNDAY: 0, MONDAY: 1, TUESDAY: 2, WEDNESDAY: 3, THURSDAY: 4, FRIDAY: 5, SATURDAY: 6 };
+
+// Next date (from today) on which a weekly slot runs.
+function nextDateFor(day) {
+  const d = new Date();
+  const diff = ((DAY_INDEX[day] ?? d.getDay()) - d.getDay() + 7) % 7;
+  d.setDate(d.getDate() + diff);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const EMPTY_CHANGE = { date: '', type: 'Cancelled', roomno: '', substituteFacultyId: '', newDate: '', newStartTime: '', newEndTime: '', reason: '' };
+const CHANGE_TONE = { Cancelled: 'warning', Changed: 'primary', Rescheduled: 'primary' };
 
 export default function HodTimetable() {
   const { data, loading, error, reload } = useFetch('/api/hod/timetable');
+  const changes = useFetch(`/api/hod/timetable-changes?from=${todayYmd()}`);
+  const options = useFetch('/api/hod/allocation-options');
   const [reviewing, setReviewing] = useState(null);
   const [form, setForm] = useState({ status: 'Approved', remark: '' });
+  const [changing, setChanging] = useState(null);
+  const [change, setChange] = useState(EMPTY_CHANGE);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,6 +58,36 @@ export default function HodTimetable() {
     finally { setBusy(false); }
   };
 
+  const openChange = (row) => {
+    setChanging(row);
+    setChange({ ...EMPTY_CHANGE, date: nextDateFor(row.day) });
+    setErrorMessage('');
+  };
+
+  const saveChange = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      await api.post(`/api/hod/timetable/${changing._id}/changes`, change);
+      setChanging(null);
+      setMessage('Change saved. Affected students have been notified.');
+      changes.reload();
+    } catch (err) { setErrorMessage(apiMessage(err, 'Could not save change')); }
+    finally { setBusy(false); }
+  };
+
+  const removeChange = async (row) => {
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      await api.delete(`/api/hod/timetable-changes/${row._id}`);
+      setMessage('Change removed. The regular class applies again.');
+      changes.reload();
+    } catch (err) { setErrorMessage(apiMessage(err, 'Could not remove change')); }
+    finally { setBusy(false); }
+  };
+
   const columns = [
     { key: 'day', label: 'Day' },
     { key: 'time', label: 'Time' },
@@ -52,10 +102,28 @@ export default function HodTimetable() {
       <div className="row-actions">
         <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: r.status === 'Pending' ? 'Approved' : 'Pending', remark: r.remark || '' }); }}>Review</button>
         {!r.publishedAt && <button className="btn small primary" disabled={busy} onClick={() => publish(r)}>Publish</button>}
+        {r.publishedAt && r.status === 'Approved' && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
         {r.publishedAt && <Badge tone="success">Published</Badge>}
       </div>
     ) }
   ];
+
+  const changeColumns = [
+    { key: 'date', label: 'Date', render: (r) => fmtDate(r.date) },
+    { key: 'subjectName', label: 'Class', render: (r) => <span>{r.subjectName}<br /><small className="muted">{r.day} {r.time}{r.section ? ` · Sec ${r.section}` : ''}{r.labGroup ? ` · ${r.labGroup}` : ''}</small></span> },
+    { key: 'type', label: 'Change', render: (r) => <Badge tone={CHANGE_TONE[r.type]}>{r.type}</Badge> },
+    {
+      key: 'detail', label: 'Details', render: (r) => [
+        r.roomno && `Room ${r.originalRoom || '—'} → ${r.roomno}`,
+        r.substituteFacultyName && `Substitute: ${r.substituteFacultyName}`,
+        r.newDate && `Moved to ${fmtDate(r.newDate)} ${r.newStartTime}${r.newEndTime ? `–${r.newEndTime}` : ''}`
+      ].filter(Boolean).join(' · ') || '—'
+    },
+    { key: 'reason', label: 'Reason' },
+    { key: 'actions', label: '', render: (r) => <button className="btn small danger-ghost" disabled={busy} onClick={() => removeChange(r)}>Undo</button> }
+  ];
+
+  const faculty = options.data?.faculty || [];
 
   return (
     <>
@@ -81,8 +149,15 @@ export default function HodTimetable() {
       )}
 
       <Card>
-        <div className="card-title"><h2>Department timetable</h2><span>Approved classes appear on faculty dashboards</span></div>
+        <div className="card-title"><h2>Department timetable</h2><span>Published classes appear for faculty and students</span></div>
         <DataTable columns={columns} rows={data?.slots} empty="No timetable slots yet" />
+      </Card>
+
+      <Card>
+        <div className="card-title"><h2>Upcoming class changes</h2><span>Cancellations, room changes, substitutes and rescheduled classes</span></div>
+        {changes.error
+          ? <ErrorBox message={changes.error} onRetry={changes.reload} />
+          : <DataTable columns={changeColumns} rows={changes.data || []} empty="No changes planned" />}
       </Card>
 
       {reviewing && (
@@ -99,6 +174,51 @@ export default function HodTimetable() {
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save decision'}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {changing && (
+        <Modal title={`Change · ${changing.subjectName} (${changing.day} ${changing.time})`} onClose={() => setChanging(null)} width={560}>
+          <form onSubmit={saveChange} className="form-grid">
+            <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+            <Field label="Class date" hint={`Must be a ${changing.day.toLowerCase()}`}>
+              <input type="date" required min={todayYmd()} value={change.date} onChange={(e) => setChange({ ...change, date: e.target.value })} />
+            </Field>
+            <Field label="What changes?">
+              <select value={change.type} onChange={(e) => setChange({ ...change, type: e.target.value })}>
+                <option value="Cancelled">Cancel this class</option>
+                <option value="Changed">Room change / substitute faculty</option>
+                <option value="Rescheduled">Move to another date or time</option>
+              </select>
+            </Field>
+            {change.type === 'Rescheduled' && (
+              <>
+                <Field label="New date"><input type="date" required min={todayYmd()} value={change.newDate} onChange={(e) => setChange({ ...change, newDate: e.target.value })} /></Field>
+                <Field label="Start time"><input type="time" required value={change.newStartTime} onChange={(e) => setChange({ ...change, newStartTime: e.target.value })} /></Field>
+                <Field label="End time"><input type="time" value={change.newEndTime} onChange={(e) => setChange({ ...change, newEndTime: e.target.value })} /></Field>
+              </>
+            )}
+            {change.type !== 'Cancelled' && (
+              <>
+                <Field label={change.type === 'Changed' ? 'New room' : 'Room (if different)'}>
+                  <input value={change.roomno} placeholder={changing.roomno || ''} onChange={(e) => setChange({ ...change, roomno: e.target.value })} />
+                </Field>
+                <Field label="Substitute faculty (optional)">
+                  <select value={change.substituteFacultyId} onChange={(e) => setChange({ ...change, substituteFacultyId: e.target.value })}>
+                    <option value="">Regular faculty</option>
+                    {faculty.map((f) => <option key={f.facultyId} value={f.facultyId}>{f.name || f.facultyId}</option>)}
+                  </select>
+                </Field>
+              </>
+            )}
+            <Field label="Reason (shown to students)">
+              <textarea rows="2" required minLength={3} value={change.reason} onChange={(e) => setChange({ ...change, reason: e.target.value })} />
+            </Field>
+            <div className="form-actions">
+              <button type="button" className="btn ghost" onClick={() => setChanging(null)}>Cancel</button>
+              <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save and notify'}</button>
             </div>
           </form>
         </Modal>

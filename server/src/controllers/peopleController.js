@@ -44,6 +44,19 @@ export async function updateStudent(req, res) {
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
     if (data.dob === '') delete data.dob;
+    delete data.semesterHistory;
+    const before = await Student.findById(req.params.id).select('semesterId section labGroup academicYear').lean();
+    if (!before) return res.status(404).json({ message: 'Student not found' });
+    const moved = ['semesterId', 'section', 'labGroup']
+      .some((k) => data[k] !== undefined && String(data[k] || '') !== String(before[k] || ''));
+    if (moved && before.semesterId) {
+      data.$push = {
+        semesterHistory: {
+          semesterId: before.semesterId, section: before.section || '', labGroup: before.labGroup || '',
+          academicYear: before.academicYear || '', until: new Date()
+        }
+      };
+    }
     const doc = await Student.findByIdAndUpdate(req.params.id, data, {
       new: true,
       runValidators: true

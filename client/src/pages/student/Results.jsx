@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
@@ -6,7 +7,8 @@ import '../../styles/portal.css';
 
 export default function Results() {
   const { data, loading, error, reload } = useFetch('/api/results/me');
-  const [selected, setSelected] = useState('');
+  const [params] = useSearchParams();
+  const [selected, setSelected] = useState(params.get('semester') || '');
   const [printing, setPrinting] = useState(false);
 
   if (loading) return <Loading />;
@@ -17,14 +19,14 @@ export default function Results() {
     return (
       <>
         <PageHeader title="Results" subtitle="Marks, grades and SGPA / CGPA" />
-        <Card><Empty message="No marks have been submitted by your faculty yet." /></Card>
+        <Card><Empty message="No results have been published for you yet." /></Card>
       </>
     );
   }
 
   const active = results.find((r) => r.semesterId === selected) || results[results.length - 1];
-  const totalCredits = results.reduce((n, r) => n + r.credits, 0);
-  const earned = results.reduce((n, r) => n + r.earnedCredits, 0);
+  const totalCredits = results.reduce((n, r) => n + (r.credits || 0), 0);
+  const earned = results.reduce((n, r) => n + (r.earnedCredits || 0), 0);
   const backlogs = results.flatMap((r) => r.subjects).filter((s) => !s.pass).length;
 
   return (
@@ -111,7 +113,7 @@ function ResultTable({ result }) {
             <th>Code</th>
             <th>Subject</th>
             <th>Credits</th>
-            {result.components.map((c) => <th key={c.key} style={{ textAlign: 'center' }}>{c.name} ({c.max})</th>)}
+            {(result.components || []).map((c) => <th key={c.key} style={{ textAlign: 'center' }}>{c.name} ({c.max})</th>)}
             <th style={{ textAlign: 'center' }}>Total</th>
             <th style={{ textAlign: 'center' }}>Grade</th>
             <th style={{ textAlign: 'center' }}>Points</th>
@@ -123,7 +125,7 @@ function ResultTable({ result }) {
               <td className="mono">{s.subjectId}</td>
               <td>{s.name}</td>
               <td>{s.credits || '—'}</td>
-              {s.parts.map((p) => <td key={p.key} style={{ textAlign: 'center' }}>{s.absent ? 'AB' : p.score ?? '—'}</td>)}
+              {(s.parts || []).map((p) => <td key={p.key} style={{ textAlign: 'center' }}>{s.absent ? 'AB' : p.score ?? '—'}</td>)}
               <td style={{ textAlign: 'center' }}><strong>{s.absent ? 'AB' : `${s.total}/${s.max}`}</strong></td>
               <td style={{ textAlign: 'center' }}>
                 <span className={`badge ${s.pass ? 'success' : 'danger'}`}>{s.grade}</span>

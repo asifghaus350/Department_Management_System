@@ -1,0 +1,188 @@
+import Subject from '../models/Subject.js';
+import Attendance from '../models/Attendance.js';
+import Assignment from '../models/Assignment.js';
+import Exam from '../models/Exam.js';
+import Event from '../models/Event.js';
+import Announcement from '../models/Announcement.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import ResultPublication from '../models/ResultPublication.js';
+import Semester from '../models/Semester.js';
+import { summarizeAttendance } from '../utils/attendance.js';
+import { feeStatusFor } from '../utils/fees.js';
+import { getSettings } from '../utils/settings.js';
+import { buildSchedule, nextSession, ymd, DAY_KEYS } from '../utils/schedule.js';
+import { sendError } from '../utils/crud.js';
+import { loadStudent, placementFor, collectRequests } from './studentPortalController.js';
+import { eligibilityFor } from './admitController.js';
+import { audienceFilter } from './announcementController.js';
+
+// Each widget loads on its own: a failure in one shows "could not load" in that
+// card instead of breaking the whole dashboard.
+async function widget(name, fn) {
+  try {
+    return { ok: true, ...(await fn()) };
+  } catch (error) {
+    console.error(`Student dashboard widget "${name}" failed:`, error.message);
+    return { ok: false, error: 'Could not load this section. Please try again.' };
+  }
+}
+
+const startOfToday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+// Core subjects + approved electives for the current semester.
+async function enrolledSubjects(student) {
+  const [subjects, approved] = await Promise.all([
+    Subject.find({ semesterId: student.semesterId }).lean(),
+    ElectiveRegistration.distinct('subjectId', { rollno: student.rollno, semesterId: student.semesterId, status: 'Approved' })
+  ]);
+  return subjects.filter((s) => s.type !== 'Elective' || approved.includes(s.subjectId));
+}
+
+// GET /api/dashboard/student
+export async function studentDashboard(req, res) {
+  try {
+    const student = await loadStudent(req.user.identifier);
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+
+    const [subjects, settings] = await Promise.all([enrolledSubjects(student), getSettings()]);
+    const subjectIds = subjects.map((s) => s.subjectId);
+    const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
+    const now = new Date();
+    const today = startOfToday();
+
+    const [schedule, attendance, assignments, exams, fees, admit, result, requests, announcements, events] = await Promise.all([
+      widget('schedule', async () => {
+        const data = await buildSchedule(placementFor(student, student.semesterId), { from: today, days: 8 });
+        const todayKey = ymd(now);
+        return {
+          published: data.published,
+          pending: data.pending,
+          today: data.sessions.filter((s) => s.date === todayKey),
+          next: nextSession(data.sessions, now)
+        };
+      }),
+
+      widget('attendance', async () => {
+        const records = await Attendance.find({ rollno: student.rollno, subjectId: { $in: subjectIds } }).lean();
+        const summary = summarizeAttendance(records, subjects, settings.minAttendance);
+        const withData = summary.subjects.filter((s) => s.total > 0);
+        return {
+          threshold: summary.threshold,
+          hasData: withData.length > 0,
+          average: withData.length
+            ? Math.round(withData.reduce((n, s) => n + s.percentage, 0) / withData.length) : null,
+          subjects: summary.subjects,
+          short: summary.subjects.filter((s) => s.short)
+        };
+      }),
+
+      widget('assignments', async () => {
+        const rows = await Assignment.find({ rollno: student.rollno, completionStatus: 'Incomplete' })
+          .select('assignmentName subjectId dueDate').sort({ dueDate: 1 }).lean();
+        return {
+          pending: rows.length,
+          items: rows.slice(0, 4).map((a) => ({
+            _id: a._id,
+            title: a.assignmentName,
+            subjectName: names[a.subjectId] || a.subjectId,
+            dueDate: a.dueDate,
+            overdue: a.dueDate ? new Date(a.dueDate).setHours(23, 59, 59, 999) < now.getTime() : false
+          }))
+        };
+      }),
+
+      widget('exams', async () => {
+        const rows = await Exam.find({ subjectId: { $in: subjectIds }, date: { $gte: today } })
+          .sort({ date: 1, time: 1 }).limit(3).lean();
+        return { items: rows.map((e) => ({ ...e, subjectName: names[e.subjectId] || e.subjectName || e.subjectId })) };
+      }),
+
+      widget('fees', async () => {
+        const fee = (await feeStatusFor([student]))[student.rollno];
+        return { ...fee, semesterId: student.semesterId, semesterName: student.semesterName };
+      }),
+
+      widget('admit', async () => {
+        const [status] = await eligibilityFor([student], settings);
+        const released = !settings.admitReleaseDate || new Date(settings.admitReleaseDate) <= now;
+        const papers = await Exam.countDocuments({ subjectId: { $in: subjectIds } });
+        return {
+          released,
+          releaseDate: settings.admitReleaseDate || null,
+          eligible: status.eligible,
+          reasons: status.reasons,
+          examTitle: settings.examTitle || 'Examination',
+          papers
+        };
+      }),
+
+      widget('result', async () => {
+        const latest = await ResultPublication.findOne({ 'rows.rollno': student.rollno })
+          .sort({ publishedAt: -1 }).lean();
+        if (!latest) return { latest: null };
+        const mine = latest.rows.filter((r) => r.rollno === student.rollno);
+        const semester = await Semester.findOne({ semesterId: latest.semesterId }).select('name -_id').lean();
+        const pct = mine.length ? Math.round(mine.reduce((n, r) => n + (r.percentage || 0), 0) / mine.length * 10) / 10 : null;
+        return {
+          latest: {
+            semesterId: latest.semesterId,
+            semesterName: semester?.name || latest.semesterId,
+            publishedAt: latest.publishedAt,
+            scope: latest.scope,
+            subjects: mine.length,
+            percentage: pct,
+            passed: mine.length > 0 && mine.every((r) => r.passed)
+          }
+        };
+      }),
+
+      widget('requests', async () => {
+        const rows = await collectRequests(req.user);
+        const pending = rows.filter((r) => r.status === 'pending');
+        return { pending: pending.length, items: pending.slice(0, 3) };
+      }),
+
+      widget('announcements', async () => ({
+        items: await Announcement.find(await audienceFilter(req.user)).sort({ date: -1, createdAt: -1 }).limit(4).lean()
+      })),
+
+      widget('events', async () => ({
+        items: await Event.find({ $or: [{ audience: 'all' }, { audience: 'student' }], date: { $gte: today } })
+          .sort({ date: 1 }).limit(4).lean()
+      }))
+    ]);
+
+    res.json({
+      student: {
+        name: student.name,
+        rollno: student.rollno,
+        enroll: student.enroll,
+        photo: student.photo,
+        courseName: student.courseName,
+        semesterId: student.semesterId,
+        semesterName: student.semesterName,
+        section: student.section || '',
+        labGroup: student.labGroup || '',
+        enrolmentStatus: student.enrolmentStatus || 'Active'
+      },
+      today: DAY_KEYS[now.getDay()],
+      todayDate: ymd(now),
+      schedule,
+      attendance,
+      assignments,
+      exams,
+      fees,
+      admit,
+      result,
+      requests,
+      announcements,
+      events
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load dashboard');
+  }
+}

@@ -2,6 +2,7 @@ import Timetable from '../models/Timetable.js';
 import FacultySubject from '../models/FacultySubject.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
+import Student from '../models/Student.js';
 import { sendError } from '../utils/crud.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
@@ -9,6 +10,13 @@ const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATU
 export async function listTimetable(req, res) {
   try {
     const query = req.query.semesterId ? { semesterId: req.query.semesterId } : {};
+    if (req.user.role === 'student') {
+      // Students only ever see the published timetable of their own semester.
+      const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId -_id').lean();
+      query.semesterId = student?.semesterId || '__none__';
+      query.status = 'Approved';
+      query.publishedAt = { $ne: null };
+    }
     if (req.user.role === 'hod') {
       const semesters = await Semester.find({ courseId: req.user.departmentId })
         .select('semesterId -_id')
@@ -73,7 +81,11 @@ export async function createSlot(req, res) {
       section,
       labGroup,
       classType,
-      status: status || 'Approved'
+      status: status || 'Approved',
+      // The admin is the final authority: an approved slot goes live straight away.
+      ...((status || 'Approved') === 'Approved'
+        ? { publishedAt: new Date(), publishedBy: req.user.identifier, approvedBy: req.user.identifier, approvedAt: new Date() }
+        : {})
     });
     res.status(201).json(doc);
   } catch (error) {

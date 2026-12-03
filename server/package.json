@@ -11,6 +11,7 @@
     "test": "node --test tests/*.test.js",
     "test:api": "node scripts/api-smoke.mjs",
     "migrate:schools": "node scripts/migrate-school-mapping.js",
+    "migrate:timetable": "node scripts/publish-legacy-timetable.js",
     "test:integration": "node --test tests/integration/*.int.mjs"
   },
   "dependencies": {

@@ -304,6 +304,7 @@ export async function reviewAllocation(req, res) {
     if (['Replaced', 'Returned', 'Rejected'].includes(status) && !allocation.endDate) {
       allocation.endDate = new Date();
     }
+    const wasApproved = allocation.status === 'Approved';
     allocation.status = status;
     allocation.remark = remark || '';
     allocation.approvedBy = req.user.identifier;
@@ -311,6 +312,13 @@ export async function reviewAllocation(req, res) {
     if (startDate) allocation.startDate = new Date(startDate);
     if (endDate) allocation.endDate = new Date(endDate);
     await allocation.save();
+    // A withdrawn allocation must disappear from the faculty and student views.
+    if (wasApproved && status !== 'Approved') {
+      const stillTeaching = await TeachingAllocation.exists({
+        facultyId: allocation.facultyId, subjectId: allocation.subjectId, status: 'Approved'
+      });
+      if (!stillTeaching) await FacultySubject.deleteOne({ facultyId: allocation.facultyId, subjectId: allocation.subjectId });
+    }
     res.json(allocation);
   } catch (error) {
     sendError(res, error, 'Could not review allocation');
@@ -338,7 +346,8 @@ export async function facultyAllocations(req, res) {
     }).lean();
     const slots = await Timetable.find({
       subjectId: { $in: allocations.map((a) => a.subjectId) },
-      status: 'Approved'
+      status: 'Approved',
+      publishedAt: { $ne: null }
     }).lean();
     res.json({ allocations, slots });
   } catch (error) {

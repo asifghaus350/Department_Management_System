@@ -1,0 +1,259 @@
+import mongoose from 'mongoose';
+import Timetable from '../models/Timetable.js';
+import TimetableChange from '../models/TimetableChange.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import Semester from '../models/Semester.js';
+import Subject from '../models/Subject.js';
+import Student from '../models/Student.js';
+import Faculty from '../models/Faculty.js';
+import Notification from '../models/Notification.js';
+import { DAY_KEYS, isPublished, isYmd, parseYmd } from '../utils/schedule.js';
+import { sendError } from '../utils/crud.js';
+
+// HOD works inside their own department; admin sees everything.
+const deptScope = (user) => (user.role === 'hod' ? user.departmentId || '__none__' : null);
+const notFound = (res, what) => res.status(404).json({ message: `${what} not found` });
+
+const exact = (v) => new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+
+async function notifyStudents(semesterId, filter, title, message, createdBy) {
+  const query = { semesterId };
+  if (filter.section) query.section = exact(filter.section);
+  if (filter.labGroup) query.labGroup = exact(filter.labGroup);
+  const students = await Student.find(query).select('rollno -_id').lean();
+  if (!students.length) return;
+  await Notification.insertMany(students.map((s) => ({
+    title, message, audience: 'student', recipient: s.rollno, createdBy
+  })));
+}
+
+/* ---------------- One-day timetable changes ---------------- */
+
+// GET /api/hod/timetable-changes?from=&to=
+export async function listTimetableChanges(req, res) {
+  try {
+    const query = {};
+    const dept = deptScope(req.user);
+    if (dept) query.courseId = dept;
+    if (isYmd(req.query.from) || isYmd(req.query.to)) {
+      query.date = {};
+      if (isYmd(req.query.from)) query.date.$gte = req.query.from;
+      if (isYmd(req.query.to)) query.date.$lte = req.query.to;
+    }
+    const rows = await TimetableChange.find(query).sort({ date: -1 }).limit(300).lean();
+    const slots = await Timetable.find({ _id: { $in: rows.map((r) => r.slotId) } }).lean();
+    const subjects = await Subject.find({ subjectId: { $in: slots.map((s) => s.subjectId) } }).select('subjectId name -_id').lean();
+    const sMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
+    const slotMap = Object.fromEntries(slots.map((s) => [String(s._id), s]));
+    res.json(rows.map((r) => {
+      const slot = slotMap[String(r.slotId)] || {};
+      return {
+        ...r,
+        subjectName: sMap[slot.subjectId] || slot.subjectId || '—',
+        day: slot.day,
+        time: slot.time,
+        section: slot.section || '',
+        labGroup: slot.labGroup || '',
+        originalRoom: slot.roomno || ''
+      };
+    }));
+  } catch (error) {
+    sendError(res, error, 'Could not load timetable changes');
+  }
+}
+
+// POST /api/hod/timetable/:id/changes
+// { date, type: Cancelled|Changed|Rescheduled, roomno, substituteFacultyId, newDate, newStartTime, newEndTime, reason }
+export async function saveTimetableChange(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Timetable slot');
+    const slot = await Timetable.findById(req.params.id).lean();
+    if (!slot) return notFound(res, 'Timetable slot');
+    const dept = deptScope(req.user);
+    if (dept && slot.courseId !== dept) return notFound(res, 'Timetable slot');
+    if (!isPublished(slot)) return res.status(400).json({ message: 'Only published classes can be changed for a date' });
+
+    const body = req.body || {};
+    const date = parseYmd(body.date);
+    if (!date) return res.status(400).json({ message: 'Choose the date of the class' });
+    if (DAY_KEYS[date.getDay()] !== slot.day) {
+      return res.status(400).json({ message: `This class runs on ${slot.day}. Pick a ${slot.day.toLowerCase()} date.` });
+    }
+    const type = String(body.type || '');
+    if (!['Cancelled', 'Changed', 'Rescheduled'].includes(type)) return res.status(400).json({ message: 'Invalid change type' });
+    const reason = String(body.reason || '').trim();
+    if (reason.length < 3) return res.status(400).json({ message: 'Please give a reason for the change' });
+
+    const update = {
+      slotId: slot._id,
+      courseId: slot.courseId,
+      semesterId: slot.semesterId,
+      date: body.date,
+      type,
+      reason,
+      roomno: '',
+      substituteFacultyId: '',
+      substituteFacultyName: '',
+      newDate: '',
+      newStartTime: '',
+      newEndTime: '',
+      createdBy: req.user.identifier
+    };
+    if (type !== 'Cancelled') {
+      update.roomno = String(body.roomno || '').trim();
+      if (body.substituteFacultyId) {
+        const sub = await Faculty.findOne({ facultyId: String(body.substituteFacultyId) }).select('facultyId name -_id').lean();
+        if (!sub) return res.status(400).json({ message: 'Substitute faculty not found' });
+        update.substituteFacultyId = sub.facultyId;
+        update.substituteFacultyName = sub.name;
+      }
+    }
+    if (type === 'Changed' && !update.roomno && !update.substituteFacultyId) {
+      return res.status(400).json({ message: 'Give a new room or a substitute faculty' });
+    }
+    if (type === 'Rescheduled') {
+      if (!parseYmd(body.newDate) || !String(body.newStartTime || '').trim()) {
+        return res.status(400).json({ message: 'New date and start time are required' });
+      }
+      update.newDate = body.newDate;
+      update.newStartTime = String(body.newStartTime).trim();
+      update.newEndTime = String(body.newEndTime || '').trim();
+    }
+
+    const doc = await TimetableChange.findOneAndUpdate(
+      { slotId: slot._id, date: body.date },
+      { $set: update },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    const subject = await Subject.findOne({ subjectId: slot.subjectId }).select('name -_id').lean();
+    const label = `${subject?.name || slot.subjectId || 'Class'} on ${new Date(date).toLocaleDateString('en-IN')} (${slot.time})`;
+    const what = type === 'Cancelled'
+      ? 'is cancelled'
+      : type === 'Rescheduled'
+        ? `is moved to ${new Date(parseYmd(update.newDate)).toLocaleDateString('en-IN')} ${update.newStartTime}`
+        : [update.roomno && `will be held in room ${update.roomno}`, update.substituteFacultyName && `will be taken by ${update.substituteFacultyName}`]
+          .filter(Boolean).join(' and ');
+    await notifyStudents(slot.semesterId, { section: slot.section, labGroup: slot.labGroup },
+      `Timetable change: ${subject?.name || slot.subjectId || 'class'}`, `${label} ${what}. ${reason}`, req.user.identifier);
+
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save timetable change');
+  }
+}
+
+// DELETE /api/hod/timetable-changes/:id
+export async function removeTimetableChange(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Change');
+    const query = { _id: req.params.id };
+    const dept = deptScope(req.user);
+    if (dept) query.courseId = dept;
+    const doc = await TimetableChange.findOneAndDelete(query).lean();
+    if (!doc) return notFound(res, 'Change');
+    res.json({ message: 'Change removed. The regular class applies again.' });
+  } catch (error) {
+    sendError(res, error, 'Could not remove change');
+  }
+}
+
+/* ---------------- Elective registrations ---------------- */
+
+async function scopedSemesters(user) {
+  const dept = deptScope(user);
+  return Semester.find(dept ? { courseId: dept } : {}).sort({ semesterId: 1 }).lean();
+}
+
+// GET /api/hod/electives?semesterId=&status=
+export async function listElectiveRegistrations(req, res) {
+  try {
+    const semesters = await scopedSemesters(req.user);
+    const ids = semesters.map((s) => s.semesterId);
+    const query = { semesterId: { $in: ids } };
+    if (req.query.semesterId) query.semesterId = ids.includes(req.query.semesterId) ? req.query.semesterId : '__none__';
+    if (req.query.status) query.status = req.query.status;
+    const rows = await ElectiveRegistration.find(query).sort({ status: 1, createdAt: -1 }).limit(500).lean();
+    const [students, subjects, electiveCounts] = await Promise.all([
+      Student.find({ rollno: { $in: rows.map((r) => r.rollno) } }).select('rollno name section -_id').lean(),
+      Subject.find({ subjectId: { $in: rows.map((r) => r.subjectId) } }).select('subjectId name electiveGroup -_id').lean(),
+      Subject.aggregate([{ $match: { semesterId: { $in: ids }, type: 'Elective' } }, { $group: { _id: '$semesterId', n: { $sum: 1 } } }])
+    ]);
+    const st = Object.fromEntries(students.map((s) => [s.rollno, s]));
+    const sub = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
+    const counts = Object.fromEntries(electiveCounts.map((c) => [c._id, c.n]));
+    res.json({
+      semesters: semesters.map((s) => ({
+        semesterId: s.semesterId,
+        name: s.name,
+        electiveSelectionOpen: Boolean(s.electiveSelectionOpen),
+        electiveDeadline: s.electiveDeadline,
+        electives: counts[s.semesterId] || 0
+      })),
+      rows: rows.map((r) => ({
+        ...r,
+        studentName: st[r.rollno]?.name || r.rollno,
+        section: st[r.rollno]?.section || '',
+        subjectName: sub[r.subjectId]?.name || r.subjectId
+      }))
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load elective registrations');
+  }
+}
+
+// PUT /api/hod/electives/:id/review { status, remark }
+export async function reviewElectiveRegistration(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Registration');
+    const { status } = req.body;
+    const remark = String(req.body.remark || '').trim();
+    if (!['Approved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
+    if (status === 'Rejected' && remark.length < 3) return res.status(400).json({ message: 'Give a reason for rejecting' });
+    const doc = await ElectiveRegistration.findById(req.params.id);
+    if (!doc) return notFound(res, 'Registration');
+    const ids = (await scopedSemesters(req.user)).map((s) => s.semesterId);
+    if (!ids.includes(doc.semesterId)) return notFound(res, 'Registration');
+
+    if (status === 'Approved') {
+      const clash = await ElectiveRegistration.findOne({
+        _id: { $ne: doc._id }, rollno: doc.rollno, semesterId: doc.semesterId, electiveGroup: doc.electiveGroup, status: 'Approved'
+      }).lean();
+      if (clash) return res.status(409).json({ message: `Student already has ${clash.subjectId} approved in this group` });
+    }
+    doc.status = status;
+    doc.remark = remark;
+    doc.reviewedBy = req.user.identifier;
+    doc.reviewedAt = new Date();
+    await doc.save();
+    await Notification.create({
+      title: `Elective ${status.toLowerCase()}`,
+      message: `Your elective choice ${doc.subjectId} was ${status.toLowerCase()}.${remark ? ` ${remark}` : ''}`,
+      audience: 'student',
+      recipient: doc.rollno,
+      createdBy: req.user.identifier
+    });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not review registration');
+  }
+}
+
+// PUT /api/hod/electives/window { semesterId, open, deadline }
+export async function saveElectiveWindow(req, res) {
+  try {
+    const { semesterId, open, deadline } = req.body;
+    const semester = (await scopedSemesters(req.user)).find((s) => s.semesterId === semesterId);
+    if (!semester) return notFound(res, 'Semester');
+    const deadlineDate = deadline ? new Date(deadline) : null;
+    if (deadline && Number.isNaN(deadlineDate.getTime())) return res.status(400).json({ message: 'Invalid deadline' });
+    const doc = await Semester.findOneAndUpdate(
+      { semesterId },
+      { $set: { electiveSelectionOpen: Boolean(open), electiveDeadline: deadlineDate } },
+      { new: true }
+    ).lean();
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save elective window');
+  }
+}

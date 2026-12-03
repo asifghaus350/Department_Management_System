@@ -198,11 +198,11 @@ async function seed() {
   ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].forEach((day, d) => {
     slots.push({
       semesterId: 'BT1', day, time: times[0], roomno: `F${20 + d}`,
-      courseId: 'CS', subjectId: weekSubjects[d % weekSubjects.length]
+      courseId: 'CS', subjectId: weekSubjects[d % weekSubjects.length], publishedAt: new Date(), publishedBy: 'seed'
     });
     slots.push({
       semesterId: 'BT1', day, time: times[1], roomno: `F${25 + d}`,
-      courseId: 'CS', subjectId: weekSubjects[(d + 1) % weekSubjects.length]
+      courseId: 'CS', subjectId: weekSubjects[(d + 1) % weekSubjects.length], publishedAt: new Date(), publishedBy: 'seed'
     });
   });
   await Timetable.create(slots);

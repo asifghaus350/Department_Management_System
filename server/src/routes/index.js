@@ -35,7 +35,7 @@ import {
   submitAssignmentFile
 } from '../controllers/assignmentController.js';
 import {
-  adminDashboard, studentDashboard, facultyDashboard, hodDashboard, deanDashboard
+  adminDashboard, facultyDashboard, hodDashboard, deanDashboard
 } from '../controllers/dashboardController.js';
 import {
   hods, deans, createHod, updateHod, createDean, updateDean, listDepartments
@@ -46,7 +46,14 @@ import {
 import { listEvents, createEvent, updateEvent, removeEvent } from '../controllers/eventController.js';
 import { createLeave, listLeaves, reviewLeave } from '../controllers/leaveController.js';
 import { attendanceReport, shortageReport } from '../controllers/reportController.js';
-import { mySubjects, myAttendance, myTimetable, myRequests } from '../controllers/studentPortalController.js';
+import {
+  mySubjects, myAttendance, myTimetable, myRequests, myElectives, chooseElective, withdrawElective
+} from '../controllers/studentPortalController.js';
+import { studentDashboard } from '../controllers/studentDashboardController.js';
+import {
+  listTimetableChanges, saveTimetableChange, removeTimetableChange,
+  listElectiveRegistrations, reviewElectiveRegistration, saveElectiveWindow
+} from '../controllers/academicsAdminController.js';
 import {
   listStructures, saveStructure, removeStructure, feeStatusList, studentFeeAccount, recordPayment,
   removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment
@@ -257,6 +264,9 @@ router.get('/student/subjects', student, mySubjects);
 router.get('/student/attendance', student, myAttendance);
 router.get('/student/timetable', student, myTimetable);
 router.get('/student/requests', student, myRequests);
+router.get('/student/electives', student, myElectives);
+router.post('/student/electives', student, chooseElective);
+router.delete('/student/electives/:id', student, withdrawElective);
 
 // Fees
 router.get('/fees/structures', requireRole('admin', 'hod'), listStructures);
@@ -323,6 +333,18 @@ router.delete('/hod/allocations/:id', ...hodAssign, removeAllocation);
 router.get('/hod/timetable', ...hodView, hodTimetable);
 router.put('/hod/timetable/:id/review', ...hodApprove, reviewTimetableSlot);
 router.post('/hod/timetable/:id/publish', ...hodPublish, publishTimetableSlot);
+router.get('/hod/timetable-changes', ...hodView, listTimetableChanges);
+router.post('/hod/timetable/:id/changes', ...hodPublish, saveTimetableChange);
+router.delete('/hod/timetable-changes/:id', ...hodPublish, removeTimetableChange);
+router.get('/hod/electives', ...hodView, listElectiveRegistrations);
+router.put('/hod/electives/window', ...hodApprove, saveElectiveWindow);
+router.put('/hod/electives/:id/review', ...hodApprove, reviewElectiveRegistration);
+router.get('/admin/timetable-changes', admin, listTimetableChanges);
+router.post('/admin/timetable/:id/changes', admin, saveTimetableChange);
+router.delete('/admin/timetable-changes/:id', admin, removeTimetableChange);
+router.get('/admin/electives', admin, listElectiveRegistrations);
+router.put('/admin/electives/window', admin, saveElectiveWindow);
+router.put('/admin/electives/:id/review', admin, reviewElectiveRegistration);
 router.get('/hod/attendance', ...hodView, attendanceRegisters);
 router.get('/hod/attendance/sessions', ...hodView, listAttendanceSessions);
 router.post('/hod/attendance/sessions', ...hodAssign, scheduleAttendance);

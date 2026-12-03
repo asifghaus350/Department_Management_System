@@ -10,7 +10,7 @@ import { loadStudent } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 
 // Works out admit-card eligibility for a list of students (all from any semesters).
-async function eligibilityFor(students, settings) {
+export async function eligibilityFor(students, settings) {
   const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
   const rollnos = students.map((s) => s.rollno);
   const [subjects, records, fees, overrides] = await Promise.all([
