@@ -15,7 +15,7 @@ const storage = multer.diskStorage({
 
 const imageFilter = (req, file, cb) => {
   if (file.mimetype.startsWith('image/')) cb(null, true);
-  else cb(new Error('Only image files are allowed for a profile photo'));
+  else cb(Object.assign(new Error('Only image files are allowed for a profile photo'), { status: 400 }));
 };
 
 const assignmentFilter = (req, file, cb) => {
@@ -38,3 +38,23 @@ export const uploadAssignment = multer({
 
 // Notes / study material accepts the same document formats as assignments.
 export const uploadMaterial = uploadAssignment;
+
+// Supporting documents for correction requests (ID proof, certificates).
+const DOCUMENT_TYPES = {
+  '.pdf': 'application/pdf',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png'
+};
+
+const documentFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (DOCUMENT_TYPES[ext] && (file.fieldname !== 'photo' || file.mimetype.startsWith('image/'))) cb(null, true);
+  else cb(Object.assign(new Error('Only PDF, JPG or PNG files are allowed'), { status: 400 }));
+};
+
+export const uploadDocuments = multer({
+  storage,
+  fileFilter: documentFilter,
+  limits: { fileSize: 5 * 1024 * 1024, files: 4 }
+});

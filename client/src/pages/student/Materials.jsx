@@ -1,3 +1,4 @@
+import { fileUrl } from '../../utils/format';
 import { useState } from 'react';
 import useFetch from '../../api/useFetch';
 import { Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
@@ -37,7 +38,7 @@ export default function StudentMaterials() {
               </div>
               {item.description && <p>{item.description}</p>}
               <div className="assignment-actions">
-                <a className="btn small primary" href={item.fileUrl} target="_blank" rel="noreferrer">Open / Download</a>
+                <a className="btn small primary" href={fileUrl(item.fileUrl)} target="_blank" rel="noreferrer">Open / Download</a>
               </div>
             </Card>
           ))}

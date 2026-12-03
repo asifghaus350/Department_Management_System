@@ -34,23 +34,40 @@ const NAVIGATION = {
       { to: '/admin/transport', label: 'Transport', icon: '▣' }
     ] }
   ],
+  // Student portal: one login, grouped by what the student wants to do.
+  // Only modules that exist are listed, so there are no dead links.
   student: [
-    { to: '/student', label: 'Dashboard', icon: '▦', end: true },
-    { to: '/student/subjects', label: 'My Subjects', icon: '▤' },
-    { to: '/student/timetable', label: 'Time Table', icon: '▦' },
-    { to: '/student/attendance', label: 'Attendance', icon: '✓' },
-    { to: '/student/assignments', label: 'Assignments', icon: '▤' },
-    { to: '/student/exams', label: 'Exams & Admit Card', icon: '◷' },
-    { to: '/student/results', label: 'Results', icon: '★' },
-    { to: '/student/fees', label: 'Fees', icon: '₹' },
-    { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
-    { to: '/student/events', label: 'Events', icon: '▣' },
-    { to: '/student/materials', label: 'Study Material', icon: '▤' },
-    { to: '/student/feedback', label: 'Feedback', icon: '★' },
-    { to: '/student/certificates', label: 'Certificates', icon: '▣' },
-    { to: '/student/library', label: 'Library', icon: '▤' },
-    { to: '/student/hostel', label: 'Hostel', icon: '⌂' },
-    { to: '/student/transport', label: 'Transport', icon: '▣' }
+    { links: [{ to: '/student', label: 'Dashboard', icon: '▦', end: true }] },
+    { label: 'My Academics', links: [
+      { to: '/student/subjects', label: 'Subjects & Faculty', icon: '▤' },
+      { to: '/student/timetable', label: 'Timetable', icon: '▦' },
+      { to: '/student/attendance', label: 'Attendance', icon: '✓' },
+      { to: '/student/materials', label: 'Study Material', icon: '▤' },
+      { to: '/student/assignments', label: 'Assignments', icon: '✎' }
+    ] },
+    { label: 'Exams & Results', links: [
+      { to: '/student/exams', label: 'Exams & Admit Card', icon: '◷' },
+      { to: '/student/results', label: 'Marks & Results', icon: '★' }
+    ] },
+    { label: 'My Fees', links: [
+      { to: '/student/fees', label: 'Fees & Receipts', icon: '₹' }
+    ] },
+    { label: 'Notices & Requests', links: [
+      { to: '/student/notifications', label: 'Notifications', icon: '✦' },
+      { to: '/student/requests', label: 'My Requests', icon: '⇄' },
+      { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
+      { to: '/student/events', label: 'Events', icon: '▣' },
+      { to: '/student/feedback', label: 'Feedback', icon: '☆' }
+    ] },
+    { label: 'My Profile', links: [
+      { to: '/student/profile', label: 'Profile & Settings', icon: '☺' }
+    ] },
+    { label: 'Student Services', links: [
+      { to: '/student/library', label: 'Library', icon: '▤' },
+      { to: '/student/certificates', label: 'Certificates', icon: '▣' },
+      { to: '/student/hostel', label: 'Hostel', icon: '⌂' },
+      { to: '/student/transport', label: 'Transport', icon: '▣' }
+    ] }
   ],
   faculty: [
     { to: '/faculty', label: 'Dashboard', icon: '▦', end: true },
@@ -79,6 +96,7 @@ const NAVIGATION = {
     { to: '/hod/certificates', label: 'Certificates', icon: '▣' },
     { to: '/hod/people', label: 'People', icon: '◉' },
     { to: '/hod/leave', label: 'Approvals', icon: '✓' },
+    { to: '/hod/profile-requests', label: 'Profile Corrections', icon: 'P' },
     { to: '/hod/reports', label: 'Reports', icon: '◫' },
     { to: '/hod/announcements', label: 'Announcements', icon: '✦' },
     { to: '/hod/events', label: 'Events', icon: '▣' }
@@ -94,6 +112,7 @@ const NAVIGATION = {
     { to: '/dean/notices', label: 'Notices', icon: '✦' },
     { to: '/dean/reports', label: 'Reports & Audit', icon: '◫' },
     { to: '/dean/leave', label: 'Approvals', icon: '✓' },
+    { to: '/dean/profile-requests', label: 'Profile Corrections', icon: 'P' },
     { to: '/dean/announcements', label: 'Announcements', icon: '✦' },
     { to: '/dean/events', icon: '▣', label: 'Events' }
   ]
@@ -112,7 +131,8 @@ export default function Layout({ role }) {
   const [dark, setDark] = useState(() => localStorage.getItem('dms_theme') === 'dark');
   const menuButton = useRef(null);
   const closeButton = useRef(null);
-  const groups = role === 'admin' ? NAVIGATION.admin : [{ links: NAVIGATION[role] }];
+  const nav = NAVIGATION[role] || [];
+  const groups = nav[0]?.links ? nav : [{ links: nav }];
 
   useEffect(() => {
     document.body.classList.toggle('dark-theme', dark);
@@ -186,9 +206,11 @@ export default function Layout({ role }) {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <NavLink to={`/${role}/profile`} className="nav-link" onClick={() => setOpen(false)}>
-            <span className="nav-icon">☺</span>My Profile
-          </NavLink>
+          {role !== 'student' && (
+            <NavLink to={`/${role}/profile`} className="nav-link" onClick={() => setOpen(false)}>
+              <span className="nav-icon">☺</span>My Profile
+            </NavLink>
+          )}
           <NavLink to="/change-password" className="nav-link" onClick={() => setOpen(false)}>
             <span className="nav-icon">⚿</span>Change Password
           </NavLink>

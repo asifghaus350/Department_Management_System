@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import TimetableGrid from '../../components/TimetableGrid';
 import { Badge, Card, Empty, ErrorBox, Loading } from '../../components/UI';
-import { fmtDate, rupees } from '../../utils/format';
+import { fmtDate, rupees, fileUrl } from '../../utils/format';
 import '../../styles/portal.css';
 import '../../styles/student-dashboard.css';
 
@@ -99,7 +99,7 @@ export default function StudentDashboard() {
       {/* Welcome banner */}
       <section className="sd-hero">
         <div className="sd-hero-avatar" aria-hidden="true">
-          {student.photo ? <img src={student.photo} alt="" /> : (student.name || 'S').charAt(0)}
+          {student.photo ? <img src={fileUrl(student.photo)} alt="" /> : (student.name || 'S').charAt(0)}
         </div>
         <div className="sd-hero-body">
           <small>{greeting()}</small>

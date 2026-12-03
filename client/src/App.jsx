@@ -58,6 +58,8 @@ import StudentSubjects from './pages/student/Subjects';
 import StudentAttendance from './pages/student/Attendance';
 import StudentFees from './pages/student/Fees';
 import StudentResults from './pages/student/Results';
+import StudentProfile from './pages/student/Profile';
+import StudentRequests from './pages/student/Requests';
 
 import FacultyDashboard from './pages/faculty/Dashboard';
 import FacultyAttendance from './pages/faculty/Attendance';
@@ -135,7 +137,9 @@ export default function App() {
         <Route path="library" element={<StudentLibrary />} />
         <Route path="hostel" element={<StudentHostel />} />
         <Route path="transport" element={<Transport />} />
-        {commonRoutes}
+        <Route path="profile" element={<StudentProfile />} />
+        <Route path="requests" element={<StudentRequests />} />
+        <Route path="notifications" element={<Notifications />} />
       </Route>
 
       <Route path="/faculty" element={<ProtectedRoute roles={['faculty']}><Layout role="faculty" /></ProtectedRoute>}>
@@ -167,6 +171,7 @@ export default function App() {
         <Route path="certificates" element={<Certificates />} />
         <Route path="people" element={<HodPeople />} />
         <Route path="leave" element={<LeaveRequests />} />
+        <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="reports" element={<HodReports />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="events" element={<Events />} />
@@ -184,6 +189,7 @@ export default function App() {
         <Route path="notices" element={<DeanNotices />} />
         <Route path="reports" element={<DeanReports />} />
         <Route path="leave" element={<LeaveRequests />} />
+        <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}

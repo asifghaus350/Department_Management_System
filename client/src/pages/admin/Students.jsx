@@ -8,8 +8,11 @@ import {
 import '../../styles/courses.css';
 
 const EMPTY = {
-  rollno: '', enroll: '', password: '', name: '', email: '', courseId: '', semesterId: '', dob: '', address: ''
+  rollno: '', enroll: '', password: '', name: '', email: '', courseId: '', semesterId: '', dob: '', address: '',
+  section: '', labGroup: '', admissionBatch: '', academicYear: '', enrolmentStatus: 'Active'
 };
+
+const ENROLMENT_STATUSES = ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'];
 
 const ALL = '__all__';
 const UNASSIGNED = '__unassigned__';
@@ -293,6 +296,15 @@ export default function Students() {
               <select value={editing.semesterId || ''} disabled={!editing.courseId} onChange={(e) => setEditing({ ...editing, semesterId: e.target.value })}>
                 <option value="">{editing.courseId ? 'Select semester' : 'Pick a course first'}</option>
                 {modalSems.map((s) => <option key={s._id} value={s.semesterId}>{s.name} ({s.semesterId})</option>)}
+              </select>
+            </Field>
+            <Field label="Section"><input value={editing.section || ''} placeholder="e.g. A" onChange={(e) => setEditing({ ...editing, section: e.target.value })} /></Field>
+            <Field label="Lab group"><input value={editing.labGroup || ''} placeholder="e.g. A2" onChange={(e) => setEditing({ ...editing, labGroup: e.target.value })} /></Field>
+            <Field label="Admission batch"><input value={editing.admissionBatch || ''} placeholder="e.g. 2023-27" onChange={(e) => setEditing({ ...editing, admissionBatch: e.target.value })} /></Field>
+            <Field label="Academic year"><input value={editing.academicYear || ''} placeholder="e.g. 2025-26" onChange={(e) => setEditing({ ...editing, academicYear: e.target.value })} /></Field>
+            <Field label="Enrolment status">
+              <select value={editing.enrolmentStatus || 'Active'} onChange={(e) => setEditing({ ...editing, enrolmentStatus: e.target.value })}>
+                {ENROLMENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </Field>
             <Field label="Address"><input value={editing.address || ''} onChange={(e) => setEditing({ ...editing, address: e.target.value })} /></Field>

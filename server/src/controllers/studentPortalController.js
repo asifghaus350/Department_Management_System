@@ -6,6 +6,9 @@ import Faculty from '../models/Faculty.js';
 import FacultySubject from '../models/FacultySubject.js';
 import Attendance from '../models/Attendance.js';
 import Timetable from '../models/Timetable.js';
+import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import LeaveRequest from '../models/LeaveRequest.js';
+import CertificateRequest from '../models/CertificateRequest.js';
 import { summarizeAttendance } from '../utils/attendance.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
@@ -115,5 +118,81 @@ export async function myAttendance(req, res) {
     });
   } catch (error) {
     sendError(res, error, 'Could not load attendance');
+  }
+}
+
+// "My Requests": every request the logged-in student has raised, in one list.
+// Each source is filtered by the student's own identity from the token.
+const PROFILE_FIELD_LABEL = {
+  name: 'Official name correction',
+  dob: 'Date of birth correction',
+  photo: 'ID / admit-card photo change',
+  academicRecord: 'Academic record correction'
+};
+
+const NEXT_ROLE = {
+  profile: 'Department office',
+  leave: 'HOD / Admin',
+  certificate: 'Department office'
+};
+
+export async function myRequests(req, res) {
+  try {
+    const [profile, leave, certificates] = await Promise.all([
+      ProfileChangeRequest.find({ userId: req.user.id, role: 'student' }).sort({ createdAt: -1 }).lean(),
+      LeaveRequest.find({ applicantId: req.user.identifier, role: 'student' }).sort({ createdAt: -1 }).lean(),
+      CertificateRequest.find({ rollno: req.user.identifier }).sort({ createdAt: -1 }).lean()
+    ]);
+    const norm = (status) => String(status || '').toLowerCase();
+    const open = (status) => norm(status) === 'pending';
+
+    const rows = [
+      ...profile.map((r) => ({
+        id: r._id,
+        kind: 'profile',
+        reference: r.reference || `PCR-${String(r._id).slice(-6).toUpperCase()}`,
+        title: PROFILE_FIELD_LABEL[r.field] || `Profile change: ${r.field}`,
+        detail: r.field === 'photo' ? 'New photo submitted' : `${r.currentValue || '—'} → ${r.requestedValue}`,
+        status: norm(r.status),
+        submittedAt: r.createdAt,
+        nextRole: open(r.status) ? NEXT_ROLE.profile : '',
+        reviewer: r.reviewedBy || '',
+        comment: r.reviewNote || '',
+        decidedAt: r.reviewedAt || null,
+        link: '/student/profile#corrections'
+      })),
+      ...leave.map((r) => ({
+        id: r._id,
+        kind: 'leave',
+        reference: `LV-${String(r._id).slice(-6).toUpperCase()}`,
+        title: `${r.type} request`,
+        detail: `${new Date(r.fromDate).toLocaleDateString('en-IN')} – ${new Date(r.toDate).toLocaleDateString('en-IN')}`,
+        status: norm(r.status),
+        submittedAt: r.createdAt,
+        nextRole: open(r.status) ? NEXT_ROLE.leave : '',
+        reviewer: r.reviewedBy || '',
+        comment: r.remark || '',
+        decidedAt: r.reviewedAt || null,
+        link: '/student/leave'
+      })),
+      ...certificates.map((r) => ({
+        id: r._id,
+        kind: 'certificate',
+        reference: `CR-${String(r._id).slice(-6).toUpperCase()}`,
+        title: r.type,
+        detail: r.purpose || '',
+        status: norm(r.status),
+        submittedAt: r.createdAt,
+        nextRole: open(r.status) ? NEXT_ROLE.certificate : '',
+        reviewer: r.reviewedBy || '',
+        comment: r.remark || '',
+        decidedAt: r.reviewedAt || r.issuedAt || null,
+        link: '/student/certificates'
+      }))
+    ].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not fetch your requests');
   }
 }

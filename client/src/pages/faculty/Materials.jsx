@@ -1,3 +1,4 @@
+import { fileUrl } from '../../utils/format';
 import { useState } from 'react';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
@@ -60,7 +61,7 @@ export default function FacultyMaterials() {
     { key: 'createdAt', label: 'Uploaded', render: (r) => new Date(r.createdAt).toLocaleDateString() },
     { key: 'actions', label: 'Actions', render: (r) => (
       <div className="row-actions">
-        <a className="btn small ghost" href={r.fileUrl} target="_blank" rel="noreferrer">Open</a>
+        <a className="btn small ghost" href={fileUrl(r.fileUrl)} target="_blank" rel="noreferrer">Open</a>
         <button className="btn small danger-ghost" onClick={() => setDeleting(r)}>Delete</button>
       </div>
     ) }

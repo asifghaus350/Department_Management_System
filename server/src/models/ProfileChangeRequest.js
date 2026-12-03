@@ -1,15 +1,30 @@
 import mongoose from 'mongoose';
 
+const documentSchema = new mongoose.Schema(
+  {
+    name: { type: String, trim: true },
+    file: { type: String, trim: true },
+    size: { type: Number, default: 0 },
+    mimeType: { type: String, trim: true }
+  },
+  { _id: false }
+);
+
 const profileChangeRequestSchema = new mongoose.Schema(
   {
+    reference: { type: String, trim: true, index: true },
     userId: { type: mongoose.Schema.Types.ObjectId, required: true },
     role: { type: String, required: true },
     identifier: { type: String, required: true },
     name: { type: String, default: '' },
+    // Routing: the reviewing office is scoped by department / school.
+    departmentId: { type: String, default: '' },
+    schoolId: { type: String, default: '' },
     field: { type: String, required: true },
     currentValue: { type: String, default: '' },
     requestedValue: { type: String, required: true },
     reason: { type: String, default: '' },
+    documents: { type: [documentSchema], default: [] },
     status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
     reviewedBy: { type: String, default: '' },
     reviewNote: { type: String, default: '' },
