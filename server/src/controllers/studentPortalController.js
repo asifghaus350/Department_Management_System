@@ -16,6 +16,7 @@ import { buildSchedule, facultyResolver, DAY_KEYS, parseYmd, ymd } from '../util
 import { attendanceFor } from '../utils/attendancePolicy.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
 import AttendanceCorrection from '../models/AttendanceCorrection.js';
+import FeeComplaint from '../models/FeeComplaint.js';
 
 export async function loadStudent(rollno) {
   const student = await Student.findOne({ rollno }).select('-password').lean();
@@ -336,7 +337,8 @@ const NEXT_ROLE = {
   profile: 'Department office',
   leave: 'HOD / Admin',
   certificate: 'Department office',
-  elective: 'Head of Department'
+  elective: 'Head of Department',
+  fee: 'Accounts Office'
 };
 
 export async function collectRequests(user) {
@@ -348,6 +350,8 @@ export async function collectRequests(user) {
   ]);
   const attendanceRequests = await AttendanceCorrection.find({ rollno: user.identifier, raisedBy: 'student' })
     .sort({ createdAt: -1 }).lean();
+  const feeComplaints = await FeeComplaint.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean();
+  const FEE_STATUS = { Open: 'pending', 'In review': 'pending', Resolved: 'resolved', Rejected: 'rejected' };
   const electiveNames = Object.fromEntries(
     (await Subject.find({ subjectId: { $in: electives.map((e) => e.subjectId) } }).select('subjectId name -_id').lean())
       .map((s) => [s.subjectId, s.name])
@@ -425,6 +429,20 @@ export async function collectRequests(user) {
       comment: r.remark || '',
       decidedAt: r.reviewedAt || null,
       link: '/student/subjects#electives'
+    })),
+    ...feeComplaints.map((r) => ({
+      id: r._id,
+      kind: 'fee',
+      reference: r.reference,
+      title: `Fee complaint: ${r.type}`,
+      detail: `${r.transactionRef ? `Ref ${r.transactionRef} · ` : ''}${r.description}`,
+      status: FEE_STATUS[r.status] || norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: ['Open', 'In review'].includes(r.status) ? `${NEXT_ROLE.fee}${r.status === 'In review' ? ' (in review)' : ''}` : '',
+      reviewer: r.handledBy || '',
+      comment: r.response || '',
+      decidedAt: ['Resolved', 'Rejected'].includes(r.status) ? r.handledAt : null,
+      link: '/student/fees#complaints'
     }))
   ].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
 }

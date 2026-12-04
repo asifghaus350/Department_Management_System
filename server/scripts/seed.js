@@ -323,10 +323,10 @@ async function seed() {
       semesterId: `BT${i + 1}`,
       session: '2026-27',
       heads: [
-        { name: 'Tuition fee', amount: 25000 },
-        { name: 'Development fee', amount: 3000 },
-        { name: 'Library & lab', amount: 2000 },
-        { name: 'Examination fee', amount: 1500 }
+        { name: 'Tuition fee', category: 'Tuition', amount: 25000 },
+        { name: 'Development fee', category: 'Development', amount: 3000 },
+        { name: 'Library & lab', category: 'Lab', amount: 2000 },
+        { name: 'Examination fee', category: 'Exam', amount: 1500 }
       ],
       dueDate: date('2026-12-31'),
       lateFinePerDay: 50,

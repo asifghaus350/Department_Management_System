@@ -28,10 +28,11 @@ export default function FeeReceipt({ paymentId, onClose }) {
                 <div><span>Student name</span><strong>{data.student?.name}</strong></div>
                 <div><span>Roll number</span><strong>{data.payment.rollno}</strong></div>
                 <div><span>Course</span>{data.student?.courseName || data.payment.courseId}</div>
-                <div><span>Semester</span>{data.payment.semesterId}</div>
+                <div><span>Semester</span>{data.payment.semesterName || data.payment.semesterId}</div>
                 <div><span>Payment date</span>{fmtDate(data.payment.paidAt)}</div>
                 <div><span>Payment mode</span>{data.payment.mode}</div>
-                {data.payment.reference && <div><span>Reference</span><span className="mono" style={{ color: 'inherit' }}>{data.payment.reference}</span></div>}
+                {data.payment.reference && <div><span>Transaction reference</span><span className="mono" style={{ color: 'inherit' }}>{data.payment.reference}</span></div>}
+                {data.payment.attemptRef && <div><span>Payment ID</span><span className="mono" style={{ color: 'inherit' }}>{data.payment.attemptRef}</span></div>}
                 {data.structure?.session && <div><span>Session</span>{data.structure.session}</div>}
               </div>
 

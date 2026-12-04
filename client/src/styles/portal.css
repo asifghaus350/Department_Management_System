@@ -64,6 +64,7 @@
 
 .pt-heads { display: grid; gap: 8px; }
 .pt-head-row { display: grid; grid-template-columns: minmax(0, 1fr) 140px 32px; gap: 8px; align-items: center; }
+.pt-head-row.with-cat { grid-template-columns: minmax(0, 1fr) 140px 120px 32px; }
 
 .pt-table-input { width: 76px; padding: 6px 8px; text-align: center; }
 .pt-table-input.bad { border-color: var(--danger); }
@@ -119,4 +120,5 @@ tr.pt-absent td { opacity: .55; }
   .doc { padding: 18px; }
   .doc-grid { grid-template-columns: 1fr; }
   .pt-head-row { grid-template-columns: minmax(0, 1fr) 100px 32px; }
+  .pt-head-row.with-cat { grid-template-columns: minmax(0, 1fr) 1fr; }
 }

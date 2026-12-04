@@ -13,7 +13,9 @@ const settingSchema = new mongoose.Schema(
     admitRequireAttendance: { type: Boolean, default: true },
     admitReleaseDate: { type: Date, default: null },
     examTitle: { type: String, trim: true, default: 'End Semester Examination' },
-    institutionName: { type: String, trim: true, default: 'Department Management System' }
+    institutionName: { type: String, trim: true, default: 'Department Management System' },
+    // Shown to students when online payment is not available (bank details, UPI ID, counter hours).
+    feePaymentInfo: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

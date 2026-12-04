@@ -2,18 +2,25 @@ import { useState } from 'react';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
-  Alert, Card, ConfirmDialog, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard
+  Alert, Badge, Card, ConfirmDialog, DataTable, Empty, ErrorBox, Field, Loading, Modal, PageHeader, StatCard
 } from '../../components/UI';
 import FeeReceipt from '../../components/FeeReceipt';
 import { FEE_TONE, fmtDate, naturalSort, rupees, toInputDate } from '../../utils/format';
 import '../../styles/portal.css';
 
 const MODES = ['Cash', 'UPI', 'Card', 'DD', 'Bank transfer', 'Cheque'];
+const CATEGORIES = ['Tuition', 'Exam', 'Lab', 'Library', 'Hostel', 'Transport', 'Development', 'Other'];
+const ADJUSTMENT_TYPES = ['Scholarship', 'Concession', 'Waiver', 'Adjustment', 'Refund'];
 const DEFAULT_HEADS = [
-  { name: 'Tuition fee', amount: '' },
-  { name: 'Examination fee', amount: '' },
-  { name: 'Library fee', amount: '' }
+  { name: 'Tuition fee', category: 'Tuition', amount: '' },
+  { name: 'Examination fee', category: 'Exam', amount: '' },
+  { name: 'Lab fee', category: 'Lab', amount: '' }
 ];
+const STATE_TONE = {
+  Paid: 'success', 'Verification pending': 'warning', 'In progress': 'primary', 'Not completed': 'neutral',
+  Failed: 'danger', Approved: 'success', 'Refund approved': 'primary', Cancelled: 'neutral'
+};
+const COMPLAINT_TONE = { Open: 'warning', 'In review': 'primary', Resolved: 'success', Rejected: 'danger' };
 
 export default function Fees() {
   const [tab, setTab] = useState('status');
@@ -32,11 +39,12 @@ export default function Fees() {
       <Alert message={flash} onClose={() => setFlash('')} />
       <div className="tabs">
         <button className={tab === 'status' ? 'active' : ''} onClick={() => setTab('status')}>Fee status & collection</button>
+        <button className={tab === 'verify' ? 'active' : ''} onClick={() => setTab('verify')}>Verification & complaints</button>
         <button className={tab === 'structures' ? 'active' : ''} onClick={() => setTab('structures')}>Fee structures</button>
       </div>
-      {tab === 'status'
-        ? <FeeStatus courseList={courseList} semesterList={semesterList} onFlash={setFlash} />
-        : <Structures courseList={courseList} semesterList={semesterList} onFlash={setFlash} />}
+      {tab === 'status' && <FeeStatus courseList={courseList} semesterList={semesterList} onFlash={setFlash} />}
+      {tab === 'verify' && <Verification onFlash={setFlash} />}
+      {tab === 'structures' && <Structures courseList={courseList} semesterList={semesterList} onFlash={setFlash} />}
     </>
   );
 }
@@ -236,6 +244,29 @@ function AccountModal({ rollno, onClose }) {
   const [receiptId, setReceiptId] = useState('');
   const [deleting, setDeleting] = useState(null);
   const [msg, setMsg] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
+  const [adj, setAdj] = useState({ type: 'Scholarship', amount: '', reason: '', reference: '' });
+
+  const saveAdjustment = async (event) => {
+    event.preventDefault();
+    try {
+      await api.post('/api/fees/adjustments', { ...adj, rollno, semesterId: data.selectedSemesterId, amount: Number(adj.amount) });
+      setAdjusting(false);
+      setAdj({ type: 'Scholarship', amount: '', reason: '', reference: '' });
+      reload();
+    } catch (err) {
+      setMsg(apiMessage(err, 'Could not save adjustment'));
+    }
+  };
+
+  const cancelAdjustment = async (t) => {
+    try {
+      await api.put(`/api/fees/adjustments/${t._id}/cancel`);
+      reload();
+    } catch (err) {
+      setMsg(apiMessage(err, 'Could not cancel adjustment'));
+    }
+  };
 
   const remove = async () => {
     try {
@@ -257,25 +288,50 @@ function AccountModal({ rollno, onClose }) {
             <strong>{data.student.name}</strong> · {data.student.courseName} · {data.student.semesterName || data.student.semesterId}
           </p>
           <div className="stat-grid four">
-            <StatCard label="Fee" value={rupees(data.summary.total)} tone="primary" />
+            <StatCard label="Fee" value={rupees(data.summary.total)} hint={data.summary.credits ? `Less ${rupees(data.summary.credits)} concession` : ''} tone="primary" />
             <StatCard label="Fine" value={rupees(data.summary.fine)} tone="amber" />
-            <StatCard label="Paid" value={rupees(data.summary.paid)} tone="teal" />
+            <StatCard label="Verified paid" value={rupees(data.summary.paid)} hint={data.summary.refunds ? `Refunded ${rupees(data.summary.refunds)}` : ''} tone="teal" />
             <StatCard label="Balance" value={rupees(data.summary.balance)} tone="rose" />
           </div>
+          <div className="pt-toolbar" style={{ margin: '10px 0' }}>
+            {data.semesters?.length > 1 && <span className="muted-sm">Semester: {data.selectedSemesterId}</span>}
+            <span className="spacer" />
+            <button className="btn small ghost" onClick={() => setAdjusting(!adjusting)}>{adjusting ? 'Close' : '+ Scholarship / concession / refund'}</button>
+          </div>
+          {adjusting && (
+            <form onSubmit={saveAdjustment} className="form-grid" style={{ marginBottom: 12 }}>
+              <Field label="Type">
+                <select value={adj.type} onChange={(e) => setAdj({ ...adj, type: e.target.value })}>
+                  {ADJUSTMENT_TYPES.map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </Field>
+              <Field label="Amount (₹)"><input type="number" min="1" required value={adj.amount} onChange={(e) => setAdj({ ...adj, amount: e.target.value })} /></Field>
+              <Field label="Reason / sanction"><input required minLength={3} value={adj.reason} onChange={(e) => setAdj({ ...adj, reason: e.target.value })} /></Field>
+              <Field label="Reference (order / UTR)"><input value={adj.reference} onChange={(e) => setAdj({ ...adj, reference: e.target.value })} /></Field>
+              <div className="form-actions"><button className="btn primary">Approve & save</button></div>
+            </form>
+          )}
           <DataTable
-            rows={data.payments}
-            empty="No payments recorded"
+            rows={data.transactions || []}
+            empty="No transactions for this semester"
             columns={[
-              { key: 'paidAt', label: 'Date', render: (p) => fmtDate(p.paidAt) },
-              { key: 'receiptNo', label: 'Receipt', render: (p) => <span className="mono">{p.receiptNo}</span> },
-              { key: 'semesterId', label: 'Sem' },
-              { key: 'mode', label: 'Mode' },
-              { key: 'amount', label: 'Amount', render: (p) => rupees(p.amount) },
+              { key: 'date', label: 'Date', render: (t) => fmtDate(t.date) },
+              { key: 'kind', label: 'Type' },
+              { key: 'ref', label: 'Reference', render: (t) => (
+                <span className="mono">{t.attemptRef || t.reference || '—'}{t.receiptNo && <div className="muted-sm">{t.receiptNo}</div>}</span>
+              ) },
+              { key: 'amount', label: 'Amount', render: (t) => rupees(t.amount) },
+              { key: 'state', label: 'Status', render: (t) => <><Badge tone={STATE_TONE[t.state] || 'neutral'}>{t.state}</Badge>{t.note && <div className="muted-sm">{t.note}</div>}</> },
               {
-                key: 'a', label: '', render: (p) => (
+                key: 'a', label: '', render: (t) => (
                   <div className="row-actions">
-                    <button className="btn small ghost" onClick={() => setReceiptId(p._id)}>Receipt</button>
-                    {p.mode !== 'Online' && <button className="btn small danger-ghost" onClick={() => setDeleting(p)}>Delete</button>}
+                    {t.receiptNo && <button className="btn small ghost" onClick={() => setReceiptId(t._id)}>Receipt</button>}
+                    {t.entry === 'payment' && t.source === 'offline' && t.state === 'Paid' && (
+                      <button className="btn small danger-ghost" onClick={() => setDeleting(t)}>Delete</button>
+                    )}
+                    {t.entry === 'adjustment' && t.state !== 'Cancelled' && (
+                      <button className="btn small danger-ghost" onClick={() => cancelAdjustment(t)}>Cancel</button>
+                    )}
                   </div>
                 )
               }
@@ -312,10 +368,14 @@ function Structures({ courseList, semesterList, onFlash }) {
   const taken = new Set((data || []).map((s) => s.semesterId));
   const sems = semesterList.filter((s) => !editing?.courseId || s.courseId === editing.courseId);
   const total = (editing?.heads || []).reduce((n, h) => n + (Number(h.amount) || 0), 0);
+  const planned = (editing?.installments || []).reduce((n, i) => n + (Number(i.amount) || 0), 0);
+  const setInst = (i, key, value) => setEditing({
+    ...editing, installments: editing.installments.map((x, idx) => (idx === i ? { ...x, [key]: value } : x))
+  });
 
   const openNew = () => {
     setFormError('');
-    setEditing({ courseId: courseList[0]?.courseId || '', semesterId: '', session: '', heads: DEFAULT_HEADS.map((h) => ({ ...h })), dueDate: '', lateFinePerDay: 0, maxLateFine: 0, notes: '' });
+    setEditing({ courseId: courseList[0]?.courseId || '', semesterId: '', session: '', heads: DEFAULT_HEADS.map((h) => ({ ...h })), installments: [], allowPartial: true, dueDate: '', lateFinePerDay: 0, maxLateFine: 0, notes: '' });
   };
 
   const setHead = (i, key, value) => {
@@ -328,7 +388,11 @@ function Structures({ courseList, semesterList, onFlash }) {
     setBusy(true);
     setFormError('');
     try {
-      const payload = { ...editing, heads: editing.heads.filter((h) => h.name.trim()).map((h) => ({ name: h.name, amount: Number(h.amount) || 0 })) };
+      const payload = {
+        ...editing,
+        heads: editing.heads.filter((h) => h.name.trim()).map((h) => ({ name: h.name, category: h.category || 'Other', amount: Number(h.amount) || 0 })),
+        installments: (editing.installments || []).map((i) => ({ label: i.label, amount: Number(i.amount) || 0, dueDate: i.dueDate }))
+      };
       if (editing._id) await api.put(`/api/fees/structures/${editing._id}`, payload);
       else await api.post('/api/fees/structures', payload);
       setEditing(null);
@@ -356,6 +420,7 @@ function Structures({ courseList, semesterList, onFlash }) {
 
   return (
     <>
+      <PaymentInfo onFlash={onFlash} />
       <div className="pt-toolbar">
         <span className="muted-sm">One fee structure per semester. Every student of that semester is charged this amount.</span>
         <span className="spacer" />
@@ -374,14 +439,15 @@ function Structures({ courseList, semesterList, onFlash }) {
             { key: 'courseId', label: 'Course', render: (s) => <><span className="pt-code">{s.courseId}</span> <span className="muted-sm">{courseName[s.courseId]}</span></> },
             { key: 'semesterId', label: 'Semester', render: (s) => semName[s.semesterId] || s.semesterId },
             { key: 'session', label: 'Session', render: (s) => s.session || '—' },
-            { key: 'heads', label: 'Heads', render: (s) => s.heads.map((h) => h.name).join(', ') },
+            { key: 'heads', label: 'Heads', render: (s) => s.heads.map((h) => `${h.name}${h.category ? ` (${h.category})` : ''}`).join(', ') },
+            { key: 'inst', label: 'Instalments', render: (s) => (s.installments?.length ? `${s.installments.length}${s.allowPartial === false ? ' · fixed' : ''}` : '—') },
             { key: 'total', label: 'Total', render: (s) => <strong>{rupees(s.heads.reduce((n, h) => n + h.amount, 0))}</strong> },
             { key: 'dueDate', label: 'Due', render: (s) => fmtDate(s.dueDate) },
             { key: 'fine', label: 'Fine / day', render: (s) => (s.lateFinePerDay ? rupees(s.lateFinePerDay) : '—') },
             {
               key: 'a', label: '', render: (s) => (
                 <div className="row-actions">
-                  <button className="btn small ghost" onClick={() => { setFormError(''); setEditing({ ...s, dueDate: toInputDate(s.dueDate), heads: s.heads.map((h) => ({ ...h })) }); }}>Edit</button>
+                  <button className="btn small ghost" onClick={() => { setFormError(''); setEditing({ ...s, dueDate: toInputDate(s.dueDate), heads: s.heads.map((h) => ({ ...h, category: h.category || 'Other' })), installments: (s.installments || []).map((i) => ({ ...i, dueDate: toInputDate(i.dueDate) })), allowPartial: s.allowPartial !== false }); }}>Edit</button>
                   <button className="btn small danger-ghost" onClick={() => setDeleting(s)}>Delete</button>
                 </div>
               )
@@ -416,19 +482,43 @@ function Structures({ courseList, semesterList, onFlash }) {
               <span>Fee heads</span>
               <div className="pt-heads">
                 {editing.heads.map((h, i) => (
-                  <div className="pt-head-row" key={i}>
+                  <div className="pt-head-row with-cat" key={i}>
                     <input placeholder="Head name, e.g. Hostel fee" value={h.name} onChange={(e) => setHead(i, 'name', e.target.value)} />
+                    <select aria-label="Category" value={h.category || 'Other'} onChange={(e) => setHead(i, 'category', e.target.value)}>
+                      {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                    </select>
                     <input type="number" min="0" placeholder="Amount" value={h.amount} onChange={(e) => setHead(i, 'amount', e.target.value)} />
                     <button type="button" className="icon-btn small" aria-label="Remove head" onClick={() => setEditing({ ...editing, heads: editing.heads.filter((_, idx) => idx !== i) })}>×</button>
                   </div>
                 ))}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <button type="button" className="btn small ghost" onClick={() => setEditing({ ...editing, heads: [...editing.heads, { name: '', amount: '' }] })}>+ Add head</button>
+                  <button type="button" className="btn small ghost" onClick={() => setEditing({ ...editing, heads: [...editing.heads, { name: '', category: 'Other', amount: '' }] })}>+ Add head</button>
                   <strong>Total {rupees(total)}</strong>
                 </div>
               </div>
             </div>
 
+            <div className="field full">
+              <span>Instalments (optional — must add up to the total)</span>
+              <div className="pt-heads">
+                {(editing.installments || []).map((inst, i) => (
+                  <div className="pt-head-row with-cat" key={i}>
+                    <input placeholder={`Instalment ${i + 1}`} value={inst.label} onChange={(e) => setInst(i, 'label', e.target.value)} />
+                    <input type="date" required value={inst.dueDate} onChange={(e) => setInst(i, 'dueDate', e.target.value)} />
+                    <input type="number" min="1" required placeholder="Amount" value={inst.amount} onChange={(e) => setInst(i, 'amount', e.target.value)} />
+                    <button type="button" className="icon-btn small" aria-label="Remove instalment" onClick={() => setEditing({ ...editing, installments: editing.installments.filter((_, idx) => idx !== i) })}>×</button>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <button type="button" className="btn small ghost" onClick={() => setEditing({ ...editing, installments: [...(editing.installments || []), { label: `Instalment ${(editing.installments || []).length + 1}`, dueDate: '', amount: '' }] })}>+ Add instalment</button>
+                  {editing.installments?.length > 0 && <strong className={planned === total ? '' : 'text-danger'}>Planned {rupees(planned)} / {rupees(total)}</strong>}
+                </div>
+              </div>
+            </div>
+            <label className="field full" style={{ flexDirection: 'row', gap: 8, alignItems: 'center', display: 'flex' }}>
+              <input type="checkbox" checked={editing.allowPartial !== false} onChange={(e) => setEditing({ ...editing, allowPartial: e.target.checked })} style={{ width: 'auto' }} />
+              <span>Allow students to pay any part amount online (otherwise current instalment or full balance only)</span>
+            </label>
             <Field label="Late fine per day (₹)"><input type="number" min="0" value={editing.lateFinePerDay} onChange={(e) => setEditing({ ...editing, lateFinePerDay: e.target.value })} /></Field>
             <Field label="Maximum fine (₹, 0 = no limit)"><input type="number" min="0" value={editing.maxLateFine} onChange={(e) => setEditing({ ...editing, maxLateFine: e.target.value })} /></Field>
             <div className="field full">
@@ -444,6 +534,168 @@ function Structures({ courseList, semesterList, onFlash }) {
       )}
       {deleting && (
         <ConfirmDialog message={`Delete fee structure of ${semName[deleting.semesterId] || deleting.semesterId}? Recorded payments stay.`} onConfirm={remove} onCancel={() => setDeleting(null)} />
+      )}
+    </>
+  );
+}
+
+/* ---------------- How students can pay (shown when online payment is off) ---------------- */
+
+function PaymentInfo({ onFlash }) {
+  const { data, loading } = useFetch('/api/admit/settings');
+  const [text, setText] = useState(null);
+  if (loading || !data) return null;
+  const value = text ?? data.feePaymentInfo ?? '';
+  const save = async () => {
+    try {
+      await api.put('/api/admit/settings', { feePaymentInfo: value });
+      onFlash('Payment instructions saved');
+    } catch (err) {
+      onFlash(apiMessage(err, 'Could not save'));
+    }
+  };
+  return (
+    <Card style={{ marginBottom: 16 }}>
+      <div className="card-title"><h2>Payment instructions for students</h2></div>
+      <p className="muted-sm">Shown on every student's fee page — bank account / UPI ID / counter timings. Online payment appears only when the gateway keys are configured on the server.</p>
+      <textarea rows="3" style={{ width: '100%', marginTop: 8 }} value={value} onChange={(e) => setText(e.target.value)}
+        placeholder="Accounts Office, Block A, 10am–3pm. Bank: … A/c no: … IFSC: …" />
+      <div className="form-actions"><button className="btn primary small" onClick={save}>Save</button></div>
+    </Card>
+  );
+}
+
+/* ---------------- Accounts Office: verification queue & complaints ---------------- */
+
+function Verification({ onFlash }) {
+  const queue = useFetch('/api/fees/verification');
+  const [complaintStatus, setComplaintStatus] = useState('Open');
+  const complaints = useFetch(`/api/fees/complaints${complaintStatus ? `?status=${encodeURIComponent(complaintStatus)}` : ''}`);
+  const [deciding, setDeciding] = useState(null);
+  const [replying, setReplying] = useState(null);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+
+  const refresh = async (p) => {
+    try {
+      const { data } = await api.post(`/api/fees/payments/${p._id}/refresh`);
+      onFlash(`${data.attemptRef}: ${data.state}`);
+      queue.reload();
+    } catch (err) {
+      setError(apiMessage(err, 'Could not check with the gateway'));
+    }
+  };
+
+  const decide = async (decision) => {
+    try {
+      await api.put(`/api/fees/payments/${deciding._id}/verify`, { decision, note });
+      onFlash(decision === 'Approve' ? 'Payment verified and receipt issued' : 'Payment rejected');
+      setDeciding(null);
+      setNote('');
+      queue.reload();
+      complaints.reload();
+    } catch (err) {
+      setError(apiMessage(err, 'Could not save decision'));
+    }
+  };
+
+  const reply = async (status) => {
+    try {
+      await api.put(`/api/fees/complaints/${replying._id}`, { status, response: note });
+      onFlash(`Complaint ${replying.reference} updated`);
+      setReplying(null);
+      setNote('');
+      complaints.reload();
+    } catch (err) {
+      setError(apiMessage(err, 'Could not update complaint'));
+    }
+  };
+
+  return (
+    <>
+      <Alert type="error" message={error} onClose={() => setError('')} />
+      <Card style={{ marginBottom: 16 }}>
+        <div className="card-title"><h2>Payments awaiting verification</h2><span>{queue.data?.length || 0}</span></div>
+        {queue.loading ? <Loading /> : queue.error ? <ErrorBox message={queue.error} onRetry={queue.reload} /> : (
+          <DataTable
+            rows={queue.data}
+            empty="Nothing waiting for verification"
+            columns={[
+              { key: 'createdAt', label: 'Reported', render: (p) => fmtDate(p.createdAt) },
+              { key: 'student', label: 'Student', render: (p) => <><strong>{p.name}</strong><div className="muted-sm">{p.rollno} · {p.semesterId}</div></> },
+              { key: 'mode', label: 'Mode', render: (p) => `${p.source === 'online' ? 'Online' : p.mode}` },
+              { key: 'ref', label: 'Reference', render: (p) => <span className="mono">{p.attemptRef}<div className="muted-sm">{p.reference || p.razorpayOrderId}</div></span> },
+              { key: 'amount', label: 'Amount', render: (p) => <strong>{rupees(p.amount)}</strong> },
+              { key: 'note', label: 'Note', render: (p) => p.failureReason || p.note || '—' },
+              {
+                key: 'a', label: '', render: (p) => (
+                  <div className="row-actions">
+                    {p.razorpayOrderId && <button className="btn small ghost" onClick={() => refresh(p)}>Check gateway</button>}
+                    <button className="btn small primary" onClick={() => { setNote(''); setDeciding(p); }}>Verify</button>
+                  </div>
+                )
+              }
+            ]}
+          />
+        )}
+      </Card>
+
+      <Card>
+        <div className="card-title">
+          <h2>Fee complaints</h2>
+          <select value={complaintStatus} onChange={(e) => setComplaintStatus(e.target.value)} aria-label="Complaint status">
+            <option value="">All</option>
+            {Object.keys(COMPLAINT_TONE).map((s) => <option key={s}>{s}</option>)}
+          </select>
+        </div>
+        {complaints.loading ? <Loading /> : complaints.error ? <ErrorBox message={complaints.error} onRetry={complaints.reload} /> : (
+          complaints.data?.length ? (
+            <DataTable
+              rows={complaints.data}
+              columns={[
+                { key: 'reference', label: 'Ref', render: (c) => <span className="mono">{c.reference}<div className="muted-sm">{fmtDate(c.createdAt)}</div></span> },
+                { key: 'student', label: 'Student', render: (c) => <><strong>{c.name}</strong><div className="muted-sm">{c.rollno}</div></> },
+                { key: 'type', label: 'Issue', render: (c) => <><div>{c.type}</div><div className="muted-sm">{c.description}</div></> },
+                { key: 'txn', label: 'Transaction', render: (c) => (c.payment
+                  ? <span className="mono">{c.payment.attemptRef} · {rupees(c.payment.amount)}<div><Badge tone={STATE_TONE[c.payment.state] || 'neutral'}>{c.payment.state}</Badge></div></span>
+                  : <span className="mono">{c.transactionRef || '—'}</span>) },
+                { key: 'status', label: 'Status', render: (c) => <><Badge tone={COMPLAINT_TONE[c.status]}>{c.status}</Badge>{c.response && <div className="muted-sm">{c.response}</div>}</> },
+                {
+                  key: 'a', label: '', render: (c) => ['Open', 'In review'].includes(c.status) && (
+                    <button className="btn small primary" onClick={() => { setNote(c.response || ''); setReplying(c); }}>Respond</button>
+                  )
+                }
+              ]}
+            />
+          ) : <Empty message="No complaints" />
+        )}
+      </Card>
+
+      {deciding && (
+        <Modal title={`Verify ${deciding.attemptRef}`} onClose={() => setDeciding(null)}>
+          <p>
+            {deciding.name} ({deciding.rollno}) · {rupees(deciding.amount)} · {deciding.source === 'online' ? 'Online' : deciding.mode}
+            {deciding.reference && <> · Ref <span className="mono">{deciding.reference}</span></>}
+          </p>
+          <p className="muted-sm">Approve only after the amount is seen in the bank statement / gateway dashboard. Approval issues a receipt.</p>
+          <Field label="Note (required to reject)"><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+          <div className="form-actions">
+            <button className="btn danger-ghost" onClick={() => decide('Reject')}>Reject</button>
+            <button className="btn primary" onClick={() => decide('Approve')}>Approve & issue receipt</button>
+          </div>
+        </Modal>
+      )}
+      {replying && (
+        <Modal title={`Complaint ${replying.reference}`} onClose={() => setReplying(null)}>
+          <p><strong>{replying.type}</strong></p>
+          <p className="muted-sm">{replying.description}</p>
+          <Field label="Reply to student"><textarea rows="3" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+          <div className="form-actions">
+            {replying.status === 'Open' && <button className="btn ghost" onClick={() => reply('In review')}>Mark in review</button>}
+            <button className="btn danger-ghost" onClick={() => reply('Rejected')}>Reject</button>
+            <button className="btn primary" onClick={() => reply('Resolved')}>Resolve</button>
+          </div>
+        </Modal>
       )}
     </>
   );
