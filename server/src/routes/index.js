@@ -32,8 +32,10 @@ import {
 } from '../controllers/attendanceController.js';
 import {
   listAssignments, listMasterAssignments, createAssignment, updateAssignment, removeAssignment,
-  submitAssignmentFile
+  submitAssignmentFile, uploadDraftAttachment, removeDraftAttachment, assignmentReceipt,
+  masterSubmissions, gradeSubmission, publishAssignmentMarks
 } from '../controllers/assignmentController.js';
+import { studentRequestCorrection, facultyVerifyCorrection } from '../controllers/attendanceCorrectionController.js';
 import {
   adminDashboard, facultyDashboard, hodDashboard, deanDashboard
 } from '../controllers/dashboardController.js';
@@ -68,7 +70,7 @@ import {
 import {
   getProfile, updateProfile, uploadPhoto, updatePreferences, startVerification, confirmVerification
 } from '../controllers/profileController.js';
-import { listMaterials, createMaterial, removeMaterial } from '../controllers/materialController.js';
+import { listMaterials, createMaterial, removeMaterial, publishMaterial } from '../controllers/materialController.js';
 import { saveFeedback, listFeedback, feedbackSummary, facultyForFeedback } from '../controllers/feedbackController.js';
 import {
   createCertificateRequest, listCertificateRequests, reviewCertificateRequest, printCertificate
@@ -139,6 +141,7 @@ router.put('/profile-requests/:id/review', leadership, reviewRequest);
 router.get('/faculty/allocations', faculty, facultyAllocations);
 router.get('/faculty/corrections', faculty, myCorrections);
 router.post('/faculty/corrections', faculty, requestCorrection);
+router.put('/faculty/corrections/:id/verify', faculty, facultyVerifyCorrection);
 
 // Dashboards
 router.get('/dashboard/admin', admin, adminDashboard);
@@ -233,11 +236,17 @@ router.delete('/attendance/:id', requireRole('admin', 'hod'), deleteAttendanceRe
 
 // Assignments
 router.get('/assignments/master', listMasterAssignments);
+router.get('/assignments/master/:id/submissions', requireRole('faculty', 'admin'), masterSubmissions);
+router.put('/assignments/master/:id/publish', requireRole('faculty', 'admin'), publishAssignmentMarks);
 router.get('/assignments', listAssignments);
 router.post('/assignments', faculty, createAssignment);
 router.put('/assignments/:id', updateAssignment);
 router.post('/assignments/:id/submit', student, submitAssignmentFile);
-router.delete('/assignments/:id', faculty, removeAssignment);
+router.post('/assignments/:id/attachment', student, uploadDraftAttachment);
+router.delete('/assignments/:id/attachment', student, removeDraftAttachment);
+router.get('/assignments/:id/receipt', student, assignmentReceipt);
+router.put('/assignments/:id/grade', requireRole('faculty', 'admin'), gradeSubmission);
+router.delete('/assignments/:id', requireRole('faculty', 'admin'), removeAssignment);
 
 // Notifications & events
 router.get('/notifications', listNotifications);
@@ -262,6 +271,7 @@ router.get('/reports/shortage', requireRole('admin', 'hod', 'dean'), shortageRep
 // Student portal
 router.get('/student/subjects', student, mySubjects);
 router.get('/student/attendance', student, myAttendance);
+router.post('/student/attendance/:id/correction', student, studentRequestCorrection);
 router.get('/student/timetable', student, myTimetable);
 router.get('/student/requests', student, myRequests);
 router.get('/student/electives', student, myElectives);
@@ -298,6 +308,7 @@ router.post('/marks/:subjectId/unlock', admin, unlockMarkSheet);
 router.get('/materials', listMaterials);
 router.post('/materials', requireRole('faculty', 'admin', 'hod'), createMaterial);
 router.delete('/materials/:id', requireRole('faculty', 'admin', 'hod'), removeMaterial);
+router.put('/materials/:id/publish', requireRole('faculty', 'admin', 'hod'), publishMaterial);
 
 // Student feedback about faculty
 router.post('/feedback', student, saveFeedback);

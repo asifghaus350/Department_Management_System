@@ -183,7 +183,7 @@ function Admit({ semesterId, courseId }) {
     setBusy(true);
     setError('');
     try {
-      await api.put('/api/admit/settings', { ...form, minAttendance: Number(form.minAttendance) });
+      await api.put('/api/admit/settings', { ...form, minAttendance: Number(form.minAttendance), attendanceLockDays: Number(form.attendanceLockDays ?? 3) });
       setMessage('Admit card rules saved');
       settings.reload();
       list.reload();
@@ -273,6 +273,17 @@ function Admit({ semesterId, courseId }) {
             <Field label="Minimum attendance %" hint="Also used on the student attendance page">
               <input type="number" min="0" max="100" value={form.minAttendance} onChange={(e) => setForm({ ...form, minAttendance: e.target.value })} />
             </Field>
+            <Field label="Register locks after (days)" hint="After this, attendance changes need a correction approved by the HOD">
+              <input type="number" min="0" max="60" value={form.attendanceLockDays ?? 3} onChange={(e) => setForm({ ...form, attendanceLockDays: e.target.value })} />
+            </Field>
+            <label className="field" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <input type="checkbox" checked={form.odCountsAsPresent !== false} onChange={(e) => setForm({ ...form, odCountsAsPresent: e.target.checked })} />
+              <span>Approved OD counts as present</span>
+            </label>
+            <label className="field" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <input type="checkbox" checked={Boolean(form.leaveExcludedFromAttendance)} onChange={(e) => setForm({ ...form, leaveExcludedFromAttendance: e.target.checked })} />
+              <span>Approved leave days are not counted (neither present nor absent)</span>
+            </label>
             <label className="field" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <input type="checkbox" checked={form.admitRequireAttendance} onChange={(e) => setForm({ ...form, admitRequireAttendance: e.target.checked })} />
               <span>Block if attendance is short in any subject</span>

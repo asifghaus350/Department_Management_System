@@ -1,13 +1,11 @@
-import Subject from '../models/Subject.js';
-import Attendance from '../models/Attendance.js';
 import Assignment from '../models/Assignment.js';
 import Exam from '../models/Exam.js';
 import Event from '../models/Event.js';
 import Announcement from '../models/Announcement.js';
-import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import ResultPublication from '../models/ResultPublication.js';
 import Semester from '../models/Semester.js';
-import { summarizeAttendance } from '../utils/attendance.js';
+import { attendanceFor } from '../utils/attendancePolicy.js';
+import { enrolledSubjects } from '../utils/enrolment.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
 import { buildSchedule, nextSession, ymd, DAY_KEYS } from '../utils/schedule.js';
@@ -32,15 +30,6 @@ const startOfToday = () => {
   d.setHours(0, 0, 0, 0);
   return d;
 };
-
-// Core subjects + approved electives for the current semester.
-async function enrolledSubjects(student) {
-  const [subjects, approved] = await Promise.all([
-    Subject.find({ semesterId: student.semesterId }).lean(),
-    ElectiveRegistration.distinct('subjectId', { rollno: student.rollno, semesterId: student.semesterId, status: 'Approved' })
-  ]);
-  return subjects.filter((s) => s.type !== 'Elective' || approved.includes(s.subjectId));
-}
 
 // GET /api/dashboard/student
 export async function studentDashboard(req, res) {
@@ -67,8 +56,7 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('attendance', async () => {
-        const records = await Attendance.find({ rollno: student.rollno, subjectId: { $in: subjectIds } }).lean();
-        const summary = summarizeAttendance(records, subjects, settings.minAttendance);
+        const { summary } = (await attendanceFor([student], () => subjects, settings))[student.rollno];
         const withData = summary.subjects.filter((s) => s.total > 0);
         return {
           threshold: summary.threshold,

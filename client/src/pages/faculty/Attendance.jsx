@@ -2,7 +2,90 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
-import { Alert, Card, ErrorBox, Field, Loading, PageHeader } from '../../components/UI';
+import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader } from '../../components/UI';
+import { fmtDate } from '../../utils/format';
+import '../../styles/portal.css';
+
+const REQ_TONE = { Pending: 'warning', Approved: 'success', Rejected: 'danger' };
+
+// Student-raised requests waiting for this faculty member, plus recent decisions.
+function CorrectionRequests({ onChanged }) {
+  const list = useFetch('/api/faculty/corrections');
+  const [acting, setActing] = useState(null);
+  const [remark, setRemark] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  if (list.loading && !list.data) return null;
+  if (list.error) return <ErrorBox message={list.error} onRetry={list.reload} />;
+  const rows = (list.data || []).filter((c) => c.raisedBy === 'student');
+  if (!rows.length) return null;
+  const waiting = rows.filter((c) => c.status === 'Pending' && c.stage === 'Faculty').length;
+
+  const decide = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setErr('');
+    try {
+      const { data } = await api.put(`/api/faculty/corrections/${acting.row._id}/verify`, { decision: acting.decision, remark });
+      setMsg(data.status === 'Approved' ? 'Register corrected' : data.stage === 'HOD' ? 'Verified and sent to the HOD (register is locked)' : 'Request rejected');
+      setActing(null);
+      list.reload();
+      onChanged();
+    } catch (e) {
+      setErr(apiMessage(e, 'Could not save decision'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="card-title"><h2>Student correction requests</h2><span>{waiting} waiting for you</span></div>
+      <Alert message={msg} onClose={() => setMsg('')} />
+      <DataTable
+        rows={rows}
+        columns={[
+          { key: 'rollno', label: 'Student' },
+          { key: 'class', label: 'Class', render: (c) => <span>{c.subjectId}<br /><small className="muted">{fmtDate(c.attendanceDate)}</small></span> },
+          { key: 'change', label: 'Change', render: (c) => `${c.oldStatus} → ${c.newStatus}` },
+          { key: 'reason', label: 'Reason' },
+          { key: 'status', label: 'Status', render: (c) => <Badge tone={REQ_TONE[c.status]}>{c.status === 'Pending' ? (c.stage === 'Faculty' ? 'Needs your check' : 'With HOD') : c.status}</Badge> },
+          {
+            key: 'actions', label: '', render: (c) => c.status === 'Pending' && c.stage === 'Faculty' && (
+              <div className="row-actions">
+                <button className="btn small primary" onClick={() => { setActing({ row: c, decision: 'Verified' }); setRemark(''); setErr(''); }}>Verify</button>
+                <button className="btn small danger-ghost" onClick={() => { setActing({ row: c, decision: 'Rejected' }); setRemark(''); setErr(''); }}>Reject</button>
+              </div>
+            )
+          }
+        ]}
+      />
+      {acting && (
+        <Modal title={acting.decision === 'Verified' ? 'Verify correction' : 'Reject correction'} onClose={() => setActing(null)}>
+          <form className="form-grid" onSubmit={decide}>
+            <Alert type="error" message={err} onClose={() => setErr('')} />
+            <p>{acting.row.rollno} · {acting.row.subjectId} · {fmtDate(acting.row.attendanceDate)}: {acting.row.oldStatus} → {acting.row.newStatus}</p>
+            {acting.decision === 'Verified' && (
+              <p className="muted-sm">{acting.row.locked
+                ? 'This register is locked. After your verification the HOD approves the change.'
+                : 'The register is still open, so the entry is corrected right away.'}</p>
+            )}
+            <Field label={acting.decision === 'Rejected' ? 'Reason (required, shown to the student)' : 'Note (optional)'}>
+              <textarea rows="3" required={acting.decision === 'Rejected'} minLength={acting.decision === 'Rejected' ? 3 : undefined}
+                value={remark} onChange={(e) => setRemark(e.target.value)} />
+            </Field>
+            <div className="form-actions">
+              <button type="button" className="btn ghost" onClick={() => setActing(null)}>Cancel</button>
+              <button className={`btn ${acting.decision === 'Verified' ? 'primary' : 'danger'}`} disabled={busy}>{busy ? 'Saving…' : acting.decision === 'Verified' ? 'Verify' : 'Reject'}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </Card>
+  );
+}
 
 export default function FacultyAttendance() {
   const dashboard = useFetch('/api/faculty/allocations');
@@ -11,6 +94,7 @@ export default function FacultyAttendance() {
   const [section, setSection] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [students, setStudents] = useState([]);
+  const [lock, setLock] = useState({ locked: false, lockDays: 3 });
   const [present, setPresent] = useState([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [message, setMessage] = useState('');
@@ -25,6 +109,7 @@ export default function FacultyAttendance() {
       .then(({ data }) => {
         if (!active) return;
         setStudents(data.students);
+        setLock({ locked: Boolean(data.locked), lockDays: data.lockDays ?? 3 });
         setPresent(data.students.filter((s) => s.status === 'Present').map((s) => s.rollno));
       })
       .catch((err) => active && setErrorMessage(apiMessage(err, 'Could not load students')))
@@ -83,6 +168,14 @@ export default function FacultyAttendance() {
         </div>
       </Card>
 
+      <CorrectionRequests onChanged={() => setDate((d) => d)} />
+
+      {subjectId && lock.locked && (
+        <p className="pt-hint bad">
+          This register was submitted more than {lock.lockDays} day(s) ago and is locked. Changes now go through a correction request approved by the HOD.
+        </p>
+      )}
+
       {subjectId && (
         <form onSubmit={submit}>
           <Card>
@@ -111,7 +204,7 @@ export default function FacultyAttendance() {
             ) : <p className="muted">No students in this subject's semester.</p>}
           </Card>
           <div className="form-actions">
-            <button className="btn primary" disabled={!students.length || busy}>
+            <button className="btn primary" disabled={!students.length || busy || lock.locked}>
               {busy ? 'Saving…' : 'Submit attendance'}
             </button>
           </div>

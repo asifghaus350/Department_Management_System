@@ -11,7 +11,11 @@ const studyMaterialSchema = new mongoose.Schema(
     semesterId: { type: String, trim: true },
     courseId: { type: String, trim: true },
     fileName: { type: String, trim: true },
-    fileUrl: { type: String, required: true, trim: true },
+    kind: { type: String, enum: ['Notes', 'Syllabus', 'Link', 'Reference', 'File'], default: 'Notes' },
+    linkUrl: { type: String, trim: true, default: '' },
+    section: { type: String, trim: true, default: '' },
+    published: { type: Boolean, default: true },
+    fileUrl: { type: String, trim: true, default: '' },
     fileSize: { type: Number, default: 0 }
   },
   { timestamps: true }

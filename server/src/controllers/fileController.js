@@ -6,6 +6,7 @@ import Student from '../models/Student.js';
 import Assignment from '../models/Assignment.js';
 import StudyMaterial from '../models/StudyMaterial.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import { studentMaterialQuery } from './materialController.js';
 
 const STAFF = ['admin', 'hod', 'dean', 'faculty'];
 const REVIEWERS = ['admin', 'hod', 'dean'];
@@ -45,11 +46,12 @@ export async function canAccessFile(user, url) {
     const student = await Student.findById(user.id).select('rollno photo semesterId courseId').lean();
     if (!student) return false;
     if (student.photo === url) return true;
-    if (await Assignment.exists({ submissionFile: url, rollno: student.rollno })) return true;
-    const material = await StudyMaterial.exists({
-      fileUrl: url,
-      $or: [{ semesterId: student.semesterId || '' }, { courseId: student.courseId || '' }]
-    });
+    if (await Assignment.exists({
+      rollno: student.rollno,
+      $or: [{ submissionFile: url }, { draftFile: url }, { 'submissionHistory.file': url }]
+    })) return true;
+    // Same rule as the material list: enrolled subjects, published, own section.
+    const material = await StudyMaterial.exists({ fileUrl: url, ...(await studentMaterialQuery(student.rollno)) });
     return !!material;
   }
 

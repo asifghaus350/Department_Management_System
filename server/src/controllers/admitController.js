@@ -3,7 +3,8 @@ import Subject from '../models/Subject.js';
 import Attendance from '../models/Attendance.js';
 import Exam from '../models/Exam.js';
 import AdmitOverride from '../models/AdmitOverride.js';
-import { summarizeAttendance } from '../utils/attendance.js';
+import { attendanceFor } from '../utils/attendancePolicy.js';
+import { enrolledSubjectsFor } from '../utils/enrolment.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings, updateSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
@@ -11,24 +12,22 @@ import { sendError } from '../utils/crud.js';
 
 // Works out admit-card eligibility for a list of students (all from any semesters).
 export async function eligibilityFor(students, settings) {
-  const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
   const rollnos = students.map((s) => s.rollno);
-  const [subjects, records, fees, overrides] = await Promise.all([
-    Subject.find({ semesterId: { $in: semesterIds } }).lean(),
-    settings.admitRequireAttendance ? Attendance.find({ rollno: { $in: rollnos } }).lean() : [],
+  const full = settings.admitRequireAttendance
+    ? await Student.find({ rollno: { $in: rollnos } }).select('rollno semesterId section labGroup enrolledOn -_id').lean()
+    : [];
+  const [subjectsOf, fees, overrides] = await Promise.all([
+    enrolledSubjectsFor(students),
     settings.admitRequireFees ? feeStatusFor(students) : {},
     AdmitOverride.find({ rollno: { $in: rollnos } }).lean()
   ]);
+  const attendanceMap = settings.admitRequireAttendance ? await attendanceFor(full, subjectsOf, settings) : {};
 
   return students.map((st) => {
     const reasons = [];
     let attendance = null;
     if (settings.admitRequireAttendance) {
-      const summary = summarizeAttendance(
-        records.filter((r) => r.rollno === st.rollno),
-        subjects.filter((s) => s.semesterId === st.semesterId),
-        settings.minAttendance
-      );
+      const summary = attendanceMap[st.rollno]?.summary || { overall: { percentage: null }, subjects: [] };
       attendance = summary.overall.percentage;
       const short = summary.subjects.filter((s) => s.short);
       if (short.length) {

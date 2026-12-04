@@ -1,5 +1,6 @@
 import TeachingAllocation from '../models/TeachingAllocation.js';
 import AttendanceCorrection from '../models/AttendanceCorrection.js';
+import Notification from '../models/Notification.js';
 import AttendanceReminder from '../models/AttendanceReminder.js';
 import MarkSheetReview from '../models/MarkSheetReview.js';
 import FacultySubject from '../models/FacultySubject.js';
@@ -649,6 +650,8 @@ export async function listCorrections(req, res) {
     const query = {};
     if (req.query.status) query.status = req.query.status;
     const facultyIds = new Set(ctx.faculty.map((f) => f.facultyId));
+    // Student requests reach the HOD only after the faculty has verified them.
+    query.stage = { $ne: 'Faculty' };
     const rows = (await AttendanceCorrection.find(query).sort({ createdAt: -1 }).lean())
       .filter((c) => facultyIds.has(c.facultyId) || ctx.subjectIds.includes(c.subjectId));
     res.json(rows);
@@ -672,6 +675,12 @@ export async function reviewCorrection(req, res) {
     if (doc.status !== 'Pending') {
       return res.status(400).json({ message: 'This request is already reviewed' });
     }
+    if (doc.stage === 'Faculty') {
+      return res.status(409).json({ message: 'The faculty has not verified this request yet' });
+    }
+    if (status === 'Rejected' && String(remark || '').trim().length < 3) {
+      return res.status(400).json({ message: 'Give a reason for rejecting' });
+    }
     doc.history = doc.history || [];
     doc.history.push({
       action: 'Submitted',
@@ -682,15 +691,14 @@ export async function reviewCorrection(req, res) {
     });
     if (status === 'Approved') {
       await Attendance.findOneAndUpdate(
-        {
-          rollno: doc.rollno,
-          subjectId: doc.subjectId,
-          attendanceDate: doc.attendanceDate
-        },
+        doc.attendanceId
+          ? { _id: doc.attendanceId, rollno: doc.rollno }
+          : { rollno: doc.rollno, subjectId: doc.subjectId, attendanceDate: doc.attendanceDate },
         { $set: { status: doc.newStatus } },
         { sort: { createdAt: -1 } }
       );
     }
+    doc.stage = 'Closed';
     doc.status = status;
     doc.remark = remark || '';
     doc.reviewedBy = req.user.identifier;
@@ -703,6 +711,15 @@ export async function reviewCorrection(req, res) {
       at: new Date()
     });
     await doc.save();
+    if (doc.raisedBy === 'student') {
+      await Notification.create({
+        title: 'Attendance correction update',
+        message: `Your correction for ${doc.subjectId} on ${new Date(doc.attendanceDate).toISOString().slice(0, 10)} was ${status.toLowerCase()} by the HOD.${remark ? ` ${remark}` : ''}`,
+        audience: 'student',
+        recipient: doc.rollno,
+        createdBy: req.user.identifier
+      });
+    }
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review correction');

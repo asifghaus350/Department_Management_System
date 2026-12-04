@@ -24,6 +24,7 @@ const studentSchema = new mongoose.Schema(
     // Enrolment record — managed by authorized staff only.
     admissionBatch: { type: String, trim: true }, // e.g. 2023-27
     academicYear: { type: String, trim: true }, // e.g. 2025-26
+    enrolledOn: { type: Date, default: null }, // joined the current semester; earlier classes are not counted
     enrolmentStatus: {
       type: String,
       enum: ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'],
