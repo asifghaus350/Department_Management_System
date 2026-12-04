@@ -1,49 +1,87 @@
-import { fileUrl } from '../../utils/format';
 import { useState } from 'react';
 import useFetch from '../../api/useFetch';
-import { Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
+import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
+import { fileUrl, fmtDate } from '../../utils/format';
+import '../../styles/portal.css';
+
+const KIND_TONE = { Notes: 'primary', Syllabus: 'success', Link: 'warning', Reference: 'neutral', File: 'neutral' };
+const KINDS = ['All', 'Notes', 'Syllabus', 'Link', 'Reference', 'File'];
+const sizeText = (bytes) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 export default function StudentMaterials() {
   const materials = useFetch('/api/materials');
   const [subjectId, setSubjectId] = useState('');
+  const [kind, setKind] = useState('All');
 
-  if (materials.loading) return <Loading />;
+  if (materials.loading && !materials.data) return <Loading />;
   if (materials.error) return <ErrorBox message={materials.error} onRetry={materials.reload} />;
 
-  const rows = (materials.data || []).filter((m) => !subjectId || m.subjectId === subjectId);
-  const subjectOptions = [...new Map((materials.data || []).filter((m) => m.subjectId).map((m) => [m.subjectId, m.subjectName || m.subjectId])).entries()];
+  const all = materials.data || [];
+  const rows = all
+    .filter((m) => !subjectId || (subjectId === '__general' ? !m.subjectId : m.subjectId === subjectId))
+    .filter((m) => kind === 'All' || m.kind === kind);
+  const subjectOptions = [...new Map(all.filter((m) => m.subjectId).map((m) => [m.subjectId, m.subjectName || m.subjectId])).entries()];
+
+  const groups = {};
+  rows.forEach((m) => {
+    const key = m.subjectId || '__general';
+    (groups[key] ||= { name: m.subjectId ? `${m.subjectName || m.subjectId} (${m.subjectId})` : 'General', items: [] }).items.push(m);
+  });
 
   return (
     <>
-      <PageHeader title="Study material" subtitle="Notes and resources shared by your faculty" />
-      <div className="tab-panel" style={{ marginBottom: 16 }}>
-        <div className="panel-toolbar">
-          <span>{rows.length} file(s)</span>
-          <select style={{ width: 240 }} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+      <PageHeader title="Study material" subtitle="Notes, syllabus, links and files for the subjects you are enrolled in" />
+      <div className="pt-toolbar">
+        <label className="field">
+          <span>Subject</span>
+          <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
             <option value="">All subjects</option>
             {subjectOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            {all.some((m) => !m.subjectId) && <option value="__general">General</option>}
           </select>
-        </div>
+        </label>
+        <label className="field">
+          <span>Type</span>
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+        </label>
       </div>
-      {rows.length ? (
-        <div className="assignment-list">
-          {rows.map((item) => (
-            <Card key={item._id} className="assignment-card">
-              <div className="assignment-top">
-                <div>
-                  <h3>{item.title}</h3>
-                  <small>{item.subjectName || item.subjectId || 'General'} · {item.facultyName}</small>
+
+      {!rows.length ? (
+        <Card><Empty message={all.length ? 'Nothing matches these filters' : 'No study material shared yet'} /></Card>
+      ) : Object.entries(groups).map(([key, group]) => (
+        <Card key={key}>
+          <div className="card-title"><h2>{group.name}</h2><span>{group.items.length} item(s)</span></div>
+          <div className="assignment-list">
+            {group.items.map((item) => (
+              <div key={item._id} className="assignment-card" style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 14 }}>
+                <div className="assignment-top">
+                  <div>
+                    <h3>{item.title}</h3>
+                    <small>
+                      {[item.facultyName, item.createdAt && fmtDate(item.createdAt), item.fileSize ? sizeText(item.fileSize) : '']
+                        .filter(Boolean).join(' · ')}
+                    </small>
+                  </div>
+                  <Badge tone={KIND_TONE[item.kind] || 'neutral'}>{item.kind || 'Notes'}</Badge>
                 </div>
-                <span className="badge primary">{Math.round((item.fileSize || 0) / 1024)} KB</span>
+                {item.description && <p>{item.description}</p>}
+                <div className="assignment-actions">
+                  {item.fileUrl && (
+                    <a className="btn small primary" href={fileUrl(item.fileUrl)} target="_blank" rel="noreferrer">
+                      Open {item.fileName ? `“${item.fileName}”` : 'file'}
+                    </a>
+                  )}
+                  {item.linkUrl && (
+                    <a className="btn small ghost" href={item.linkUrl} target="_blank" rel="noreferrer noopener">Open link ↗</a>
+                  )}
+                </div>
               </div>
-              {item.description && <p>{item.description}</p>}
-              <div className="assignment-actions">
-                <a className="btn small primary" href={fileUrl(item.fileUrl)} target="_blank" rel="noreferrer">Open / Download</a>
-              </div>
-            </Card>
-          ))}
-        </div>
-      ) : <Card><Empty message="No study material shared yet" /></Card>}
+            ))}
+          </div>
+        </Card>
+      ))}
     </>
   );
 }

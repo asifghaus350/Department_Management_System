@@ -13,7 +13,22 @@ const assignmentSchema = new mongoose.Schema(
     submissionFile: { type: String, trim: true },
     submissionName: { type: String, trim: true },
     submittedAt: { type: Date },
-    completionStatus: { type: String, enum: ['Complete', 'Incomplete'], default: 'Incomplete' }
+    completionStatus: { type: String, enum: ['Complete', 'Incomplete'], default: 'Incomplete' },
+    // Draft: saved but not handed in. Only a final submit sets submittedAt / receiptNo.
+    submissionStatus: { type: String, enum: ['Not started', 'Draft', 'Submitted'], default: 'Not started' },
+    draftAnswer: { type: String, default: '' },
+    draftFile: { type: String, trim: true, default: '' },
+    draftFileName: { type: String, trim: true, default: '' },
+    draftFileSize: { type: Number, default: 0 },
+    draftSavedAt: { type: Date, default: null },
+    late: { type: Boolean, default: false },
+    attempts: { type: Number, default: 0 },
+    receiptNo: { type: String, trim: true, default: '' },
+    submissionHistory: [{ _id: false, receiptNo: String, file: String, fileName: String, submittedAt: Date, late: Boolean }],
+    marks: { type: Number, default: null },
+    feedback: { type: String, trim: true, default: '' },
+    gradedBy: { type: String, trim: true, default: '' },
+    gradedAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

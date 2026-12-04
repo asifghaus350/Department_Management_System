@@ -161,3 +161,35 @@
   content: ''; position: absolute; left: 0; top: 17px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary);
 }
 .hd-notice.unread:first-child::before { top: 6px; }
+
+/* ---------- Student dashboard: next class, sessions, load states ---------- */
+.sd-next { display: grid; gap: 10px; align-content: start; margin-bottom: 0; border-top: 4px solid var(--primary); }
+.sd-next.is-empty { border-top-color: var(--muted); }
+.sd-next > small, .sd-next-top small { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.sd-next-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.sd-next h2 { font-size: 22px; font-weight: 600; line-height: 1.25; }
+.sd-next p { color: var(--muted); font-size: 13px; }
+.sd-next .btn { justify-self: start; }
+.sd-next-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.sd-next-grid dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.sd-next-grid dd { margin: 2px 0 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.sd-session { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.sd-session:last-child { border-bottom: 0; }
+.sd-session > div { flex: 1; min-width: 0; }
+.sd-session strong { display: block; font-size: 13px; }
+.sd-session small { display: block; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.sd-session-time { flex: none; min-width: 92px; font-size: 12px; font-weight: 600; color: var(--primary); }
+.sd-session.is-cancelled strong, .sd-session.is-cancelled .sd-session-time { text-decoration: line-through; color: var(--muted); }
+.sd-change { color: var(--warning) !important; }
+.sd-failed {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px;
+  border-radius: 10px; background: rgba(220, 38, 38, .06); color: var(--danger); font-size: 13px;
+}
+.sd-quick-grid > div.sd-quick { cursor: default; }
+@media (max-width: 1100px) {
+  .sd-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .sd-quick-grid { grid-template-columns: minmax(0, 1fr); }
+  .sd-next-grid { grid-template-columns: minmax(0, 1fr); }
+}

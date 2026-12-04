@@ -1,7 +1,32 @@
 import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
+import FacultySubject from '../models/FacultySubject.js';
+import TeachingAllocation from '../models/TeachingAllocation.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { sendError } from '../utils/crud.js';
+import { getSettings } from '../utils/settings.js';
+import { isRegisterLocked, todayKey } from '../utils/attendancePolicy.js';
+
+// Faculty may only open registers of subjects they are assigned to.
+async function teaches(facultyId, subjectId) {
+  const [allotted, allocated] = await Promise.all([
+    FacultySubject.exists({ facultyId, subjectId }),
+    TeachingAllocation.exists({ facultyId, subjectId, status: 'Approved' })
+  ]);
+  return Boolean(allotted || allocated);
+}
+
+// Students on a subject's register: the semester (and section), and for an
+// elective only the students whose choice was approved.
+async function registerStudents(subject, section) {
+  const query = { semesterId: subject.semesterId };
+  if (section) query.section = section;
+  if (subject.type === 'Elective') {
+    query.rollno = { $in: await ElectiveRegistration.distinct('rollno', { subjectId: subject.subjectId, status: 'Approved' }) };
+  }
+  return Student.find(query).select('rollno name enroll -_id').sort({ rollno: 1 }).lean();
+}
 
 export async function listAttendance(req, res) {
   try {
@@ -23,13 +48,10 @@ export async function studentsForSubject(req, res) {
     if (!subjectId) return res.status(400).json({ message: 'subjectId is required' });
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-
-    const studentQuery = { semesterId: subject.semesterId };
-    if (req.query.section) studentQuery.section = req.query.section;
-    const students = await Student.find(studentQuery)
-      .select('rollno name enroll -_id')
-      .sort({ rollno: 1 })
-      .lean();
+    if (req.user.role === 'faculty' && !(await teaches(req.user.identifier, subjectId))) {
+      return res.status(403).json({ message: 'You are not assigned to this subject' });
+    }
+    const students = await registerStudents(subject, req.query.section);
 
     let existing = [];
     if (date) {
@@ -42,7 +64,13 @@ export async function studentsForSubject(req, res) {
       }).lean();
     }
     const statusMap = Object.fromEntries(existing.map((r) => [r.rollno, r.status]));
-    res.json({ subject, students: students.map((s) => ({ ...s, status: statusMap[s.rollno] || '' })) });
+    const settings = await getSettings();
+    res.json({
+      subject,
+      locked: Boolean(date) && existing.length > 0 && isRegisterLocked(`${date}T00:00:00.000Z`, settings),
+      lockDays: settings.attendanceLockDays ?? 3,
+      students: students.map((s) => ({ ...s, status: statusMap[s.rollno] || '' }))
+    });
   } catch (error) {
     sendError(res, error, 'Could not fetch students');
   }
@@ -56,19 +84,23 @@ export async function submitAttendance(req, res) {
     }
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-
-    // Build student query respecting section filter from allocation
-    const studentQuery = { semesterId: subject.semesterId };
-    if (section) studentQuery.section = section;
-    const students = await Student.find(studentQuery)
-      .select('rollno -_id')
-      .lean();
+    if (!(await teaches(req.user.identifier, subjectId))) {
+      return res.status(403).json({ message: 'You are not assigned to this subject' });
+    }
     const present = new Set(presentRollnos);
     const day = new Date(`${attendanceDate}T00:00:00.000Z`);
     if (Number.isNaN(day.getTime())) return res.status(400).json({ message: 'Invalid date' });
+    if (String(attendanceDate).slice(0, 10) > todayKey()) return res.status(400).json({ message: 'Attendance cannot be marked for a future date' });
 
-    // Only update students matching the section filter
-    const filteredStudents = students.filter((s) => !section || s.section === section);
+    // A submitted register is locked after the edit window; changes then need a correction request.
+    const settings = await getSettings();
+    const already = await Attendance.exists({ subjectId, facultyId: req.user.identifier, attendanceDate: day });
+    if (already && isRegisterLocked(day, settings)) {
+      return res.status(403).json({ message: 'This register is locked. Use a correction request (HOD approval) to change it.' });
+    }
+
+    // The student query already applies the section (and elective) filter.
+    const filteredStudents = await registerStudents(subject, section);
     const ops = filteredStudents.map((student) => ({
       updateOne: {
         filter: {

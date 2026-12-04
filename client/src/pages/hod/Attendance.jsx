@@ -113,7 +113,14 @@ export default function HodAttendance() {
             { key: 'subjectId', label: 'Subject' },
             { key: 'attendanceDate', label: 'Date', render: (r) => new Date(r.attendanceDate).toLocaleDateString() },
             { key: 'change', label: 'Change', render: (r) => `${r.oldStatus} → ${r.newStatus}` },
-            { key: 'reason', label: 'Reason' },
+            { key: 'reason', label: 'Reason', render: (r) => (
+              <span>
+                {r.reason}
+                <small className="muted" style={{ display: 'block' }}>
+                  {r.raisedBy === 'student' ? `Raised by student · verified by faculty${r.facultyRemark ? `: ${r.facultyRemark}` : ''}` : 'Raised by faculty'}
+                </small>
+              </span>
+            ) },
             { key: 'actions', label: 'Actions', render: (r) => (
               <div className="row-actions">
                 <button className="btn small primary" onClick={() => { setReviewing(r); setRemark(''); }}>Decide</button>

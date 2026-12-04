@@ -14,6 +14,7 @@ const NAVIGATION = {
     { label: 'Academics', links: [
       { to: '/admin/courses', label: 'Courses', icon: '▤' },
       { to: '/admin/timetable', label: 'Timetable', icon: '▦' },
+      { to: '/admin/electives', label: 'Electives', icon: '◇' },
       { to: '/admin/exams', label: 'Exams', icon: '◷' },
       { to: '/admin/results', label: 'Results', icon: '★' },
       { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
@@ -87,6 +88,7 @@ const NAVIGATION = {
     { to: '/hod/overview', label: 'Department Overview', icon: '◫' },
     { to: '/hod/allocations', label: 'Teaching Allocation', icon: '◈' },
     { to: '/hod/timetable', label: 'Timetable & Labs', icon: '▦' },
+    { to: '/hod/electives', label: 'Electives', icon: '◇' },
     { to: '/hod/attendance', label: 'Attendance & Registers', icon: '✓' },
     { to: '/hod/marks', label: 'Marks Review', icon: '★' },
     { to: '/hod/notices', label: 'Notices', icon: '✦' },

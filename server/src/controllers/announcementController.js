@@ -7,7 +7,7 @@ export const { update: updateAnnouncement, remove: removeAnnouncement } =
   crudHandlers(Announcement, 'content');
 
 // The notices a user is allowed to read (audience match + not expired).
-async function audienceFilter(user) {
+export async function audienceFilter(user) {
   let dept = user.departmentId || '';
   let batch = '';
   let section = '';

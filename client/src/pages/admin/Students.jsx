@@ -9,7 +9,7 @@ import '../../styles/courses.css';
 
 const EMPTY = {
   rollno: '', enroll: '', password: '', name: '', email: '', courseId: '', semesterId: '', dob: '', address: '',
-  section: '', labGroup: '', admissionBatch: '', academicYear: '', enrolmentStatus: 'Active'
+  section: '', labGroup: '', admissionBatch: '', academicYear: '', enrolmentStatus: 'Active', enrolledOn: ''
 };
 
 const ENROLMENT_STATUSES = ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'];
@@ -302,6 +302,9 @@ export default function Students() {
             <Field label="Lab group"><input value={editing.labGroup || ''} placeholder="e.g. A2" onChange={(e) => setEditing({ ...editing, labGroup: e.target.value })} /></Field>
             <Field label="Admission batch"><input value={editing.admissionBatch || ''} placeholder="e.g. 2023-27" onChange={(e) => setEditing({ ...editing, admissionBatch: e.target.value })} /></Field>
             <Field label="Academic year"><input value={editing.academicYear || ''} placeholder="e.g. 2025-26" onChange={(e) => setEditing({ ...editing, academicYear: e.target.value })} /></Field>
+            <Field label="Joined this semester on" hint="Classes before this date are not counted in attendance">
+              <input type="date" value={editing.enrolledOn ? String(editing.enrolledOn).slice(0, 10) : ''} onChange={(e) => setEditing({ ...editing, enrolledOn: e.target.value || null })} />
+            </Field>
             <Field label="Enrolment status">
               <select value={editing.enrolmentStatus || 'Active'} onChange={(e) => setEditing({ ...editing, enrolmentStatus: e.target.value })}>
                 {ENROLMENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}

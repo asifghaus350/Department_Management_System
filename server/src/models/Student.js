@@ -24,11 +24,22 @@ const studentSchema = new mongoose.Schema(
     // Enrolment record — managed by authorized staff only.
     admissionBatch: { type: String, trim: true }, // e.g. 2023-27
     academicYear: { type: String, trim: true }, // e.g. 2025-26
+    enrolledOn: { type: Date, default: null }, // joined the current semester; earlier classes are not counted
     enrolmentStatus: {
       type: String,
       enum: ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'],
       default: 'Active'
     },
+    // Earlier placements (semester / section / lab group), kept on promotion or transfer
+    // so the old academic record stays reachable.
+    semesterHistory: [{
+      _id: false,
+      semesterId: String,
+      section: String,
+      labGroup: String,
+      academicYear: String,
+      until: Date
+    }],
     // Self-service settings.
     phoneVerifiedAt: { type: Date, default: null },
     alternateEmailVerifiedAt: { type: Date, default: null },

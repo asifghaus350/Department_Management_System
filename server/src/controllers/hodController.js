@@ -1,5 +1,6 @@
 import TeachingAllocation from '../models/TeachingAllocation.js';
 import AttendanceCorrection from '../models/AttendanceCorrection.js';
+import Notification from '../models/Notification.js';
 import AttendanceReminder from '../models/AttendanceReminder.js';
 import MarkSheetReview from '../models/MarkSheetReview.js';
 import FacultySubject from '../models/FacultySubject.js';
@@ -304,6 +305,7 @@ export async function reviewAllocation(req, res) {
     if (['Replaced', 'Returned', 'Rejected'].includes(status) && !allocation.endDate) {
       allocation.endDate = new Date();
     }
+    const wasApproved = allocation.status === 'Approved';
     allocation.status = status;
     allocation.remark = remark || '';
     allocation.approvedBy = req.user.identifier;
@@ -311,6 +313,13 @@ export async function reviewAllocation(req, res) {
     if (startDate) allocation.startDate = new Date(startDate);
     if (endDate) allocation.endDate = new Date(endDate);
     await allocation.save();
+    // A withdrawn allocation must disappear from the faculty and student views.
+    if (wasApproved && status !== 'Approved') {
+      const stillTeaching = await TeachingAllocation.exists({
+        facultyId: allocation.facultyId, subjectId: allocation.subjectId, status: 'Approved'
+      });
+      if (!stillTeaching) await FacultySubject.deleteOne({ facultyId: allocation.facultyId, subjectId: allocation.subjectId });
+    }
     res.json(allocation);
   } catch (error) {
     sendError(res, error, 'Could not review allocation');
@@ -338,7 +347,8 @@ export async function facultyAllocations(req, res) {
     }).lean();
     const slots = await Timetable.find({
       subjectId: { $in: allocations.map((a) => a.subjectId) },
-      status: 'Approved'
+      status: 'Approved',
+      publishedAt: { $ne: null }
     }).lean();
     res.json({ allocations, slots });
   } catch (error) {
@@ -640,6 +650,8 @@ export async function listCorrections(req, res) {
     const query = {};
     if (req.query.status) query.status = req.query.status;
     const facultyIds = new Set(ctx.faculty.map((f) => f.facultyId));
+    // Student requests reach the HOD only after the faculty has verified them.
+    query.stage = { $ne: 'Faculty' };
     const rows = (await AttendanceCorrection.find(query).sort({ createdAt: -1 }).lean())
       .filter((c) => facultyIds.has(c.facultyId) || ctx.subjectIds.includes(c.subjectId));
     res.json(rows);
@@ -663,6 +675,12 @@ export async function reviewCorrection(req, res) {
     if (doc.status !== 'Pending') {
       return res.status(400).json({ message: 'This request is already reviewed' });
     }
+    if (doc.stage === 'Faculty') {
+      return res.status(409).json({ message: 'The faculty has not verified this request yet' });
+    }
+    if (status === 'Rejected' && String(remark || '').trim().length < 3) {
+      return res.status(400).json({ message: 'Give a reason for rejecting' });
+    }
     doc.history = doc.history || [];
     doc.history.push({
       action: 'Submitted',
@@ -673,15 +691,14 @@ export async function reviewCorrection(req, res) {
     });
     if (status === 'Approved') {
       await Attendance.findOneAndUpdate(
-        {
-          rollno: doc.rollno,
-          subjectId: doc.subjectId,
-          attendanceDate: doc.attendanceDate
-        },
+        doc.attendanceId
+          ? { _id: doc.attendanceId, rollno: doc.rollno }
+          : { rollno: doc.rollno, subjectId: doc.subjectId, attendanceDate: doc.attendanceDate },
         { $set: { status: doc.newStatus } },
         { sort: { createdAt: -1 } }
       );
     }
+    doc.stage = 'Closed';
     doc.status = status;
     doc.remark = remark || '';
     doc.reviewedBy = req.user.identifier;
@@ -694,6 +711,15 @@ export async function reviewCorrection(req, res) {
       at: new Date()
     });
     await doc.save();
+    if (doc.raisedBy === 'student') {
+      await Notification.create({
+        title: 'Attendance correction update',
+        message: `Your correction for ${doc.subjectId} on ${new Date(doc.attendanceDate).toISOString().slice(0, 10)} was ${status.toLowerCase()} by the HOD.${remark ? ` ${remark}` : ''}`,
+        audience: 'student',
+        recipient: doc.rollno,
+        createdBy: req.user.identifier
+      });
+    }
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review correction');

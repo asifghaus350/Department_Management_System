@@ -252,7 +252,20 @@ export async function promoteStudents(req, res) {
     if (section) query.section = section;
     const update = { semesterId: toSemesterId };
     if (session) update.session = session;
-    const result = await Student.updateMany(query, update);
+    // Remember where each student was, so the earlier record stays reachable.
+    const result = await Student.updateMany(query, [
+      {
+        $set: {
+          semesterHistory: {
+            $concatArrays: [
+              { $ifNull: ['$semesterHistory', []] },
+              [{ semesterId: '$semesterId', section: '$section', labGroup: '$labGroup', academicYear: '$academicYear', until: '$$NOW' }]
+            ]
+          },
+          ...Object.fromEntries(Object.entries(update).map(([k, v]) => [k, { $literal: v }]))
+        }
+      }
+    ]);
     res.json({ message: 'Promotion completed', promoted: result.modifiedCount });
   } catch (error) {
     sendError(res, error, 'Could not promote students');

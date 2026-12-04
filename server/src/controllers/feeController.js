@@ -6,7 +6,7 @@ import Semester from '../models/Semester.js';
 import Notification from '../models/Notification.js';
 import { computeFee, feeStatusFor, newReceiptNo } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
-import { loadStudent } from './studentPortalController.js';
+import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 
 const razorpayKeys = () => ({
@@ -117,15 +117,23 @@ export async function studentFeeAccount(req, res) {
   }
 }
 
-async function buildAccount(rollno) {
+async function buildAccount(rollno, semesterId) {
   const student = await loadStudent(rollno);
   if (!student) return null;
+  const history = await studentSemesters(student);
+  const paidFor = await FeePayment.distinct('semesterId', { rollno, status: 'Success' });
+  const semesters = [...history];
+  paidFor.filter((id) => id && !semesters.some((s) => s.semesterId === id))
+    .forEach((id) => semesters.push({ semesterId: id, name: id, current: false }));
+  const selected = semesterId && semesters.some((s) => s.semesterId === semesterId) ? semesterId : student.semesterId;
   const [structure, payments] = await Promise.all([
-    FeeStructure.findOne({ semesterId: student.semesterId }).lean(),
+    FeeStructure.findOne({ semesterId: selected }).lean(),
     FeePayment.find({ rollno, status: { $in: ['Success'] } }).sort({ paidAt: -1 }).lean()
   ]);
-  const current = payments.filter((p) => p.semesterId === student.semesterId);
+  const current = payments.filter((p) => p.semesterId === selected);
   return {
+    selectedSemesterId: selected,
+    semesters,
     student: {
       rollno: student.rollno,
       name: student.name,
@@ -218,7 +226,7 @@ export async function sendReminders(req, res) {
 // GET /api/fees/me
 export async function myFees(req, res) {
   try {
-    const account = await buildAccount(req.user.identifier);
+    const account = await buildAccount(req.user.identifier, String(req.query.semesterId || ''));
     if (!account) return res.status(404).json({ message: 'Student not found' });
     res.json(account);
   } catch (error) {

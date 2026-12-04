@@ -5,6 +5,10 @@ const settingSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true, default: 'global' },
     minAttendance: { type: Number, min: 0, max: 100, default: 75 },
+    // Attendance policy
+    attendanceLockDays: { type: Number, min: 0, max: 60, default: 3 }, // register locks N days after the class
+    odCountsAsPresent: { type: Boolean, default: true }, // approved OD days count as present
+    leaveExcludedFromAttendance: { type: Boolean, default: false }, // approved leave days are not counted
     admitRequireFees: { type: Boolean, default: true },
     admitRequireAttendance: { type: Boolean, default: true },
     admitReleaseDate: { type: Date, default: null },

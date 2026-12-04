@@ -10,7 +10,9 @@ const KINDS = [
   { key: 'all', label: 'All' },
   { key: 'profile', label: 'Profile corrections' },
   { key: 'leave', label: 'Leave / OD' },
-  { key: 'certificate', label: 'Certificates' }
+  { key: 'certificate', label: 'Certificates' },
+  { key: 'elective', label: 'Electives' },
+  { key: 'attendance', label: 'Attendance' }
 ];
 
 export default function StudentRequests() {

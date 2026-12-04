@@ -8,7 +8,10 @@ const semesterSchema = new mongoose.Schema(
     kind: { type: String, enum: ['Semester', 'Session'], default: 'Semester' },
     session: { type: String, trim: true },
     section: { type: String, trim: true },
-    grade: { type: String, trim: true }
+    grade: { type: String, trim: true },
+    // Elective selection window, controlled by the HOD / admin.
+    electiveSelectionOpen: { type: Boolean, default: false },
+    electiveDeadline: { type: Date, default: null }
   },
   { timestamps: true }
 );

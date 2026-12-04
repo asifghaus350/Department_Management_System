@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Card, DataTable, ErrorBox, Loading, Modal, PageHeader } from '../../components/UI';
 import { fmtDate, fileUrl } from '../../utils/format';
@@ -9,6 +9,14 @@ export default function Exams() {
   const exams = useFetch('/api/exams');
   const admit = useFetch('/api/admit/me');
   const [showCard, setShowCard] = useState(false);
+  const [params] = useSearchParams();
+  const wantsCard = params.get('admit') === 'open';
+
+  // Dashboard link "Download admit card" opens the card straight away.
+  useEffect(() => {
+    const a = admit.data;
+    if (wantsCard && a?.released && a.eligible && a.exams?.length) setShowCard(true);
+  }, [wantsCard, admit.data]);
 
   if (exams.loading || admit.loading) return <Loading />;
   if (exams.error) return <ErrorBox message={exams.error} onRetry={exams.reload} />;

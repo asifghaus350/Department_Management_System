@@ -1,17 +1,21 @@
+import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
 import Course from '../models/Course.js';
-import Faculty from '../models/Faculty.js';
-import FacultySubject from '../models/FacultySubject.js';
 import Attendance from '../models/Attendance.js';
-import Timetable from '../models/Timetable.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import ResultPublication from '../models/ResultPublication.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import { summarizeAttendance } from '../utils/attendance.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
+import { buildSchedule, facultyResolver, DAY_KEYS, parseYmd, ymd } from '../utils/schedule.js';
+import { attendanceFor } from '../utils/attendancePolicy.js';
+import { enrolledSubjects } from '../utils/enrolment.js';
+import AttendanceCorrection from '../models/AttendanceCorrection.js';
 
 export async function loadStudent(rollno) {
   const student = await Student.findOne({ rollno }).select('-password').lean();
@@ -23,27 +27,106 @@ export async function loadStudent(rollno) {
   return { ...student, courseName: course?.name || '', semesterName: semester?.name || '' };
 }
 
-// GET /api/student/subjects
+export const BLOCKED_STATUSES = ['Suspended', 'Withdrawn', 'Graduated', 'Detained'];
+
+export function electiveWindow(semester) {
+  const deadline = semester?.electiveDeadline ? new Date(semester.electiveDeadline) : null;
+  const end = deadline ? new Date(deadline).setHours(23, 59, 59, 999) : null;
+  const open = Boolean(semester?.electiveSelectionOpen) && (!end || Date.now() <= end);
+  return { enabled: Boolean(semester?.electiveSelectionOpen), open, deadline };
+}
+
+// Every semester the student has a record in: current, earlier placements and
+// semesters derived from attendance or published results.
+export async function studentSemesters(student) {
+  const ids = new Set([student.semesterId, ...(student.semesterHistory || []).map((h) => h.semesterId)].filter(Boolean));
+  const [attended, published] = await Promise.all([
+    Attendance.distinct('subjectId', { rollno: student.rollno }),
+    ResultPublication.distinct('semesterId', { 'rows.rollno': student.rollno })
+  ]);
+  published.forEach((id) => id && ids.add(id));
+  if (attended.length) {
+    (await Subject.distinct('semesterId', { subjectId: { $in: attended } })).forEach((id) => id && ids.add(id));
+  }
+  const semesters = await Semester.find({ semesterId: { $in: [...ids] } }).select('semesterId name -_id').lean();
+  const names = Object.fromEntries(semesters.map((s) => [s.semesterId, s.name]));
+  return [...ids]
+    .map((id) => ({ semesterId: id, name: names[id] || id, current: id === student.semesterId }))
+    .sort((a, b) => Number(b.current) - Number(a.current) || a.semesterId.localeCompare(b.semesterId));
+}
+
+// The section / lab group the student had in a given semester.
+export function placementFor(student, semesterId) {
+  if (!semesterId || semesterId === student.semesterId) {
+    return { semesterId: student.semesterId, section: student.section || '', labGroup: student.labGroup || '', current: true };
+  }
+  const past = [...(student.semesterHistory || [])].reverse().find((h) => h.semesterId === semesterId);
+  return { semesterId, section: past?.section || '', labGroup: past?.labGroup || '', current: false };
+}
+
+// GET /api/student/subjects?semesterId=
 export async function mySubjects(req, res) {
   try {
     const student = await loadStudent(req.user.identifier);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    const subjects = await Subject.find({ semesterId: student.semesterId }).sort({ subjectId: 1 }).lean();
-    const ids = subjects.map((s) => s.subjectId);
-    const [allotments, records, slots, settings] = await Promise.all([
-      FacultySubject.find({ subjectId: { $in: ids } }).lean(),
-      Attendance.find({ rollno: student.rollno, subjectId: { $in: ids } }).lean(),
-      Timetable.find({ semesterId: student.semesterId, subjectId: { $in: ids } }).lean(),
+    const semesters = await studentSemesters(student);
+    const requested = String(req.query.semesterId || '') || student.semesterId;
+    if (!requested || !semesters.some((s) => s.semesterId === requested)) {
+      return res.status(404).json({ message: 'No academic record for this semester' });
+    }
+    const placement = placementFor(student, requested);
+
+    const [semesterDoc, allSubjects, registrations, settings] = await Promise.all([
+      Semester.findOne({ semesterId: requested }).lean(),
+      Subject.find({ semesterId: requested }).sort({ subjectId: 1 }).lean(),
+      ElectiveRegistration.find({ rollno: student.rollno, semesterId: requested }).lean(),
       getSettings()
     ]);
-    const faculty = await Faculty.find({ facultyId: { $in: allotments.map((a) => a.facultyId) } })
-      .select('facultyId name email cabin officeHours -_id')
-      .lean();
-    const fMap = Object.fromEntries(faculty.map((f) => [f.facultyId, f]));
-    const attendance = summarizeAttendance(records, subjects, settings.minAttendance);
+    const allIds = allSubjects.map((s) => s.subjectId);
+    const records = await Attendance.find({ rollno: student.rollno, subjectId: { $in: allIds } }).lean();
+    const attendedIds = new Set(records.map((r) => r.subjectId));
+    const approved = new Set(registrations.filter((r) => r.status === 'Approved').map((r) => r.subjectId));
+
+    // Core subjects always; electives only when registered (or attended, for older records).
+    const subjects = allSubjects.filter(
+      (s) => s.type !== 'Elective' || approved.has(s.subjectId) || attendedIds.has(s.subjectId)
+    );
+    const ids = subjects.map((s) => s.subjectId);
+
+    const [resolve, schedule] = await Promise.all([
+      facultyResolver(ids, requested),
+      placement.current ? buildSchedule(placement, { days: 1 }) : Promise.resolve(null)
+    ]);
+    const { summary: attendance } = (await attendanceFor(
+      [{ ...student, section: placement.section, labGroup: placement.labGroup }], () => subjects, settings
+    ))[student.rollno];
     const aMap = Object.fromEntries(attendance.subjects.map((a) => [a.subjectId, a]));
 
+    const rows = subjects.map((s) => {
+      const lab = s.type === 'Lab';
+      const faculty = resolve({ subjectId: s.subjectId, section: placement.section, labGroup: lab ? placement.labGroup : '' });
+      const slots = schedule ? schedule.weekly.filter((slot) => slot.subjectId === s.subjectId) : [];
+      return {
+        _id: s._id,
+        subjectId: s.subjectId,
+        name: s.name,
+        type: s.type || 'Theory',
+        credits: s.credits || 0,
+        syllabusUrl: s.syllabusUrl || '',
+        semesterId: requested,
+        semesterName: semesterDoc?.name || requested,
+        faculty,
+        weeklyClasses: slots.length,
+        sessions: slots.map((slot) => ({
+          day: slot.day, time: slot.time, room: slot.room, classType: slot.classType, labGroup: slot.labGroup
+        })),
+        timetablePending: Boolean(schedule) && !slots.length,
+        attendance: aMap[s.subjectId]
+      };
+    });
+
+    const allMap = Object.fromEntries(allSubjects.map((s) => [s.subjectId, s]));
     res.json({
       student: {
         rollno: student.rollno,
@@ -52,68 +135,187 @@ export async function mySubjects(req, res) {
         semesterName: student.semesterName,
         semesterId: student.semesterId
       },
-      totalCredits: subjects.reduce((n, s) => n + (s.credits || 0), 0),
-      subjects: subjects.map((s) => ({
-        ...s,
-        faculty: allotments
-          .filter((a) => a.subjectId === s.subjectId)
-          .map((a) => fMap[a.facultyId] || { facultyId: a.facultyId, name: a.facultyId }),
-        weeklyClasses: slots.filter((slot) => slot.subjectId === s.subjectId).length,
-        attendance: aMap[s.subjectId]
-      }))
+      semester: {
+        semesterId: requested,
+        name: semesterDoc?.name || requested,
+        current: placement.current,
+        section: placement.section,
+        labGroup: placement.labGroup
+      },
+      semesters,
+      timetablePublished: schedule ? schedule.published : null,
+      totalCredits: rows.reduce((n, s) => n + (s.credits || 0), 0),
+      subjects: rows,
+      electiveRequests: registrations
+        .filter((r) => r.status !== 'Approved')
+        .map((r) => ({
+          _id: r._id, subjectId: r.subjectId, name: allMap[r.subjectId]?.name || r.subjectId, status: r.status, remark: r.remark
+        }))
     });
   } catch (error) {
     sendError(res, error, 'Could not load subjects');
   }
 }
 
-// GET /api/student/attendance
+/* ---------------- Electives ---------------- */
+
+// GET /api/student/electives
+export async function myElectives(req, res) {
+  try {
+    const student = await loadStudent(req.user.identifier);
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    const [semester, options, registrations] = await Promise.all([
+      Semester.findOne({ semesterId: student.semesterId }).lean(),
+      Subject.find({ semesterId: student.semesterId, type: 'Elective' }).sort({ electiveGroup: 1, subjectId: 1 }).lean(),
+      ElectiveRegistration.find({ rollno: student.rollno, semesterId: student.semesterId }).lean()
+    ]);
+    const regMap = Object.fromEntries(registrations.map((r) => [r.subjectId, r]));
+    const groups = {};
+    options.forEach((s) => {
+      const reg = regMap[s.subjectId];
+      (groups[s.electiveGroup || 'Elective'] ||= []).push({
+        subjectId: s.subjectId,
+        name: s.name,
+        credits: s.credits || 0,
+        syllabusUrl: s.syllabusUrl || '',
+        registration: reg ? { _id: reg._id, status: reg.status, remark: reg.remark } : null
+      });
+    });
+    res.json({
+      ...electiveWindow(semester),
+      blocked: BLOCKED_STATUSES.includes(student.enrolmentStatus),
+      semesterName: student.semesterName,
+      groups: Object.entries(groups).map(([name, subjects]) => ({ name, subjects }))
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load electives');
+  }
+}
+
+// POST /api/student/electives { subjectId }
+export async function chooseElective(req, res) {
+  try {
+    const student = await Student.findOne({ rollno: req.user.identifier }).lean();
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    if (BLOCKED_STATUSES.includes(student.enrolmentStatus)) {
+      return res.status(403).json({ message: `Elective selection is not available while your enrolment is ${student.enrolmentStatus}` });
+    }
+    const subject = await Subject.findOne({
+      subjectId: String(req.body.subjectId || ''), semesterId: student.semesterId, type: 'Elective'
+    }).lean();
+    if (!subject) return res.status(404).json({ message: 'This elective is not offered for your semester' });
+    const semester = await Semester.findOne({ semesterId: student.semesterId }).lean();
+    if (!electiveWindow(semester).open) {
+      return res.status(403).json({ message: 'Elective selection is closed for your semester' });
+    }
+
+    const group = subject.electiveGroup || '';
+    const groupIds = (await Subject.find({ semesterId: student.semesterId, type: 'Elective', electiveGroup: group })
+      .select('subjectId -_id').lean()).map((s) => s.subjectId);
+    const existing = await ElectiveRegistration.find({ rollno: student.rollno, subjectId: { $in: groupIds } }).lean();
+    if (existing.some((r) => r.status === 'Approved')) {
+      return res.status(409).json({ message: 'An elective in this group is already approved. Contact the department to change it.' });
+    }
+    const same = existing.find((r) => r.subjectId === subject.subjectId);
+    if (same?.status === 'Rejected') {
+      return res.status(409).json({ message: 'This choice was rejected. Please pick another elective.' });
+    }
+    if (same?.status === 'Pending') return res.json(same);
+
+    // Only one pending choice per group.
+    await ElectiveRegistration.deleteMany({ rollno: student.rollno, subjectId: { $in: groupIds }, status: 'Pending' });
+    const doc = await ElectiveRegistration.create({
+      rollno: student.rollno,
+      courseId: student.courseId,
+      semesterId: student.semesterId,
+      subjectId: subject.subjectId,
+      electiveGroup: group
+    });
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save your elective choice');
+  }
+}
+
+// DELETE /api/student/electives/:id — withdraw a pending choice before the deadline
+export async function withdrawElective(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Choice not found' });
+    const doc = await ElectiveRegistration.findOne({ _id: req.params.id, rollno: req.user.identifier }).lean();
+    if (!doc) return res.status(404).json({ message: 'Choice not found' });
+    if (doc.status !== 'Pending') return res.status(409).json({ message: 'Only pending choices can be withdrawn' });
+    const semester = await Semester.findOne({ semesterId: doc.semesterId }).lean();
+    if (!electiveWindow(semester).open) return res.status(403).json({ message: 'Elective selection is closed' });
+    await ElectiveRegistration.deleteOne({ _id: doc._id });
+    res.json({ message: 'Choice withdrawn' });
+  } catch (error) {
+    sendError(res, error, 'Could not withdraw choice');
+  }
+}
+
+/* ---------------- Timetable ---------------- */
+
+// GET /api/student/timetable?from=YYYY-MM-DD&days=7
 export async function myTimetable(req, res) {
   try {
     const student = await loadStudent(req.user.identifier);
     if (!student) return res.status(404).json({ message: 'Student not found' });
-    const query = {
-      semesterId: student.semesterId,
-      status: 'Approved',
-      publishedAt: { $ne: null }
-    };
-    // Restrict to the student's own section / lab group when slots specify one.
-    query.$or = [
-      { section: { $in: ['', student.section || '__none__'] } },
-      { labGroup: { $in: ['', student.labGroup || '__none__'] } }
-    ];
-    const slots = await Timetable.find(query).sort({ day: 1, time: 1 }).lean();
-    const subjects = await Subject.find({ subjectId: { $in: slots.map((s) => s.subjectId) } })
-      .select('subjectId name -_id').lean();
-    const subjectMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
-    res.json(slots.map((s) => ({ ...s, subjectName: subjectMap[s.subjectId] || s.subjectId })));
+    const from = parseYmd(req.query.from) || new Date();
+    const days = Math.min(42, Math.max(1, Number(req.query.days) || 7));
+    const schedule = await buildSchedule(placementFor(student, student.semesterId), { from, days });
+    const now = new Date();
+    res.json({
+      ...schedule,
+      today: DAY_KEYS[now.getDay()],
+      todayDate: ymd(now),
+      placement: {
+        semesterId: student.semesterId,
+        semesterName: student.semesterName,
+        section: student.section || '',
+        labGroup: student.labGroup || ''
+      }
+    });
   } catch (error) {
     sendError(res, error, 'Could not load your timetable');
   }
 }
 
+// GET /api/student/attendance — date-wise register + subject-wise summary under the college policy.
 export async function myAttendance(req, res) {
   try {
     const student = await loadStudent(req.user.identifier);
     if (!student) return res.status(404).json({ message: 'Student not found' });
-
-    const subjects = await Subject.find({ semesterId: student.semesterId }).sort({ subjectId: 1 }).lean();
-    const [records, settings] = await Promise.all([
-      Attendance.find({ rollno: student.rollno, subjectId: { $in: subjects.map((s) => s.subjectId) } })
-        .sort({ attendanceDate: -1 })
-        .lean(),
-      getSettings()
-    ]);
+    const [subjects, settings] = await Promise.all([enrolledSubjects(student), getSettings()]);
+    const { summary, records } = (await attendanceFor([student], () => subjects, settings))[student.rollno];
     const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
+    const corrections = await AttendanceCorrection.find({ rollno: student.rollno, raisedBy: 'student' })
+      .sort({ createdAt: -1 }).lean();
 
     res.json({
-      ...summarizeAttendance(records, subjects, settings.minAttendance),
-      records: records.map((r) => ({
-        _id: r._id,
-        date: new Date(r.attendanceDate).toISOString().slice(0, 10),
-        subjectId: r.subjectId,
-        subjectName: names[r.subjectId] || r.subjectId,
-        status: r.status
+      ...summary,
+      policy: {
+        lockDays: settings.attendanceLockDays ?? 3,
+        odCountsAsPresent: settings.odCountsAsPresent !== false,
+        leaveExcluded: Boolean(settings.leaveExcludedFromAttendance),
+        enrolledOn: student.enrolledOn || null
+      },
+      records: records.map((r) => ({ ...r, subjectName: names[r.subjectId] || r.subjectId })),
+      corrections: corrections.map((c) => ({
+        _id: c._id,
+        attendanceId: c.attendanceId,
+        date: new Date(c.attendanceDate).toISOString().slice(0, 10),
+        subjectId: c.subjectId,
+        subjectName: names[c.subjectId] || c.subjectId,
+        oldStatus: c.oldStatus,
+        newStatus: c.newStatus,
+        reason: c.reason,
+        status: c.status,
+        stage: c.stage,
+        facultyName: c.facultyName,
+        facultyRemark: c.facultyRemark,
+        remark: c.remark,
+        createdAt: c.createdAt,
+        reviewedAt: c.reviewedAt
       }))
     });
   } catch (error) {
@@ -133,65 +335,103 @@ const PROFILE_FIELD_LABEL = {
 const NEXT_ROLE = {
   profile: 'Department office',
   leave: 'HOD / Admin',
-  certificate: 'Department office'
+  certificate: 'Department office',
+  elective: 'Head of Department'
 };
+
+export async function collectRequests(user) {
+  const [profile, leave, certificates, electives] = await Promise.all([
+    ProfileChangeRequest.find({ userId: user.id, role: 'student' }).sort({ createdAt: -1 }).lean(),
+    LeaveRequest.find({ applicantId: user.identifier, role: 'student' }).sort({ createdAt: -1 }).lean(),
+    CertificateRequest.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean(),
+    ElectiveRegistration.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean()
+  ]);
+  const attendanceRequests = await AttendanceCorrection.find({ rollno: user.identifier, raisedBy: 'student' })
+    .sort({ createdAt: -1 }).lean();
+  const electiveNames = Object.fromEntries(
+    (await Subject.find({ subjectId: { $in: electives.map((e) => e.subjectId) } }).select('subjectId name -_id').lean())
+      .map((s) => [s.subjectId, s.name])
+  );
+  const norm = (status) => String(status || '').toLowerCase();
+  const open = (status) => norm(status) === 'pending';
+
+  return [
+    ...profile.map((r) => ({
+      id: r._id,
+      kind: 'profile',
+      reference: r.reference || `PCR-${String(r._id).slice(-6).toUpperCase()}`,
+      title: PROFILE_FIELD_LABEL[r.field] || `Profile change: ${r.field}`,
+      detail: r.field === 'photo' ? 'New photo submitted' : `${r.currentValue || '—'} → ${r.requestedValue}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? NEXT_ROLE.profile : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.reviewNote || '',
+      decidedAt: r.reviewedAt || null,
+      link: '/student/profile#corrections'
+    })),
+    ...leave.map((r) => ({
+      id: r._id,
+      kind: 'leave',
+      reference: `LV-${String(r._id).slice(-6).toUpperCase()}`,
+      title: `${r.type} request`,
+      detail: `${new Date(r.fromDate).toLocaleDateString('en-IN')} – ${new Date(r.toDate).toLocaleDateString('en-IN')}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? NEXT_ROLE.leave : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.remark || '',
+      decidedAt: r.reviewedAt || null,
+      link: '/student/leave'
+    })),
+    ...certificates.map((r) => ({
+      id: r._id,
+      kind: 'certificate',
+      reference: `CR-${String(r._id).slice(-6).toUpperCase()}`,
+      title: r.type,
+      detail: r.purpose || '',
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? NEXT_ROLE.certificate : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.remark || '',
+      decidedAt: r.reviewedAt || r.issuedAt || null,
+      link: '/student/certificates'
+    })),
+    ...attendanceRequests.map((r) => ({
+      id: r._id,
+      kind: 'attendance',
+      reference: `AC-${String(r._id).slice(-6).toUpperCase()}`,
+      title: `Attendance correction · ${r.subjectId}`,
+      detail: `${new Date(r.attendanceDate).toISOString().slice(0, 10)}: ${r.oldStatus} → ${r.newStatus}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? (r.stage === 'Faculty' ? `Faculty (${r.facultyName || r.facultyId})` : 'Head of Department') : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.remark || r.facultyRemark || '',
+      decidedAt: r.reviewedAt || null,
+      link: '/student/attendance#corrections'
+    })),
+    ...electives.map((r) => ({
+      id: r._id,
+      kind: 'elective',
+      reference: `EL-${String(r._id).slice(-6).toUpperCase()}`,
+      title: `Elective: ${electiveNames[r.subjectId] || r.subjectId}`,
+      detail: `${r.subjectId}${r.electiveGroup ? ` · ${r.electiveGroup}` : ''}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? NEXT_ROLE.elective : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.remark || '',
+      decidedAt: r.reviewedAt || null,
+      link: '/student/subjects#electives'
+    }))
+  ].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+}
 
 export async function myRequests(req, res) {
   try {
-    const [profile, leave, certificates] = await Promise.all([
-      ProfileChangeRequest.find({ userId: req.user.id, role: 'student' }).sort({ createdAt: -1 }).lean(),
-      LeaveRequest.find({ applicantId: req.user.identifier, role: 'student' }).sort({ createdAt: -1 }).lean(),
-      CertificateRequest.find({ rollno: req.user.identifier }).sort({ createdAt: -1 }).lean()
-    ]);
-    const norm = (status) => String(status || '').toLowerCase();
-    const open = (status) => norm(status) === 'pending';
-
-    const rows = [
-      ...profile.map((r) => ({
-        id: r._id,
-        kind: 'profile',
-        reference: r.reference || `PCR-${String(r._id).slice(-6).toUpperCase()}`,
-        title: PROFILE_FIELD_LABEL[r.field] || `Profile change: ${r.field}`,
-        detail: r.field === 'photo' ? 'New photo submitted' : `${r.currentValue || '—'} → ${r.requestedValue}`,
-        status: norm(r.status),
-        submittedAt: r.createdAt,
-        nextRole: open(r.status) ? NEXT_ROLE.profile : '',
-        reviewer: r.reviewedBy || '',
-        comment: r.reviewNote || '',
-        decidedAt: r.reviewedAt || null,
-        link: '/student/profile#corrections'
-      })),
-      ...leave.map((r) => ({
-        id: r._id,
-        kind: 'leave',
-        reference: `LV-${String(r._id).slice(-6).toUpperCase()}`,
-        title: `${r.type} request`,
-        detail: `${new Date(r.fromDate).toLocaleDateString('en-IN')} – ${new Date(r.toDate).toLocaleDateString('en-IN')}`,
-        status: norm(r.status),
-        submittedAt: r.createdAt,
-        nextRole: open(r.status) ? NEXT_ROLE.leave : '',
-        reviewer: r.reviewedBy || '',
-        comment: r.remark || '',
-        decidedAt: r.reviewedAt || null,
-        link: '/student/leave'
-      })),
-      ...certificates.map((r) => ({
-        id: r._id,
-        kind: 'certificate',
-        reference: `CR-${String(r._id).slice(-6).toUpperCase()}`,
-        title: r.type,
-        detail: r.purpose || '',
-        status: norm(r.status),
-        submittedAt: r.createdAt,
-        nextRole: open(r.status) ? NEXT_ROLE.certificate : '',
-        reviewer: r.reviewedBy || '',
-        comment: r.remark || '',
-        decidedAt: r.reviewedAt || r.issuedAt || null,
-        link: '/student/certificates'
-      }))
-    ].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
-
-    res.json(rows);
+    res.json(await collectRequests(req.user));
   } catch (error) {
     sendError(res, error, 'Could not fetch your requests');
   }

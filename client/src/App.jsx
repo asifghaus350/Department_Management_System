@@ -28,6 +28,7 @@ import HodResults from './pages/hod/Results';
 import HodOverview from './pages/hod/Overview';
 import HodAllocations from './pages/hod/Allocations';
 import HodTimetable from './pages/hod/Timetable';
+import Electives from './pages/hod/Electives';
 import HodAttendance from './pages/hod/Attendance';
 import HodMarks from './pages/hod/Marks';
 import HodNotices from './pages/hod/Notices';
@@ -106,6 +107,7 @@ export default function App() {
         <Route path="management" element={<Management />} />
         <Route path="academic" element={<Academic />} />
         <Route path="attendance-control" element={<AttendanceAdmin />} />
+        <Route path="electives" element={<Electives base="/api/admin" />} />
         <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="fees" element={<AdminFees />} />
         <Route path="exams" element={<AdminExams />} />
@@ -162,6 +164,7 @@ export default function App() {
         <Route path="overview" element={<HodOverview />} />
         <Route path="allocations" element={<HodAllocations />} />
         <Route path="timetable" element={<HodTimetable />} />
+        <Route path="electives" element={<Electives base="/api/hod" />} />
         <Route path="attendance" element={<HodAttendance />} />
         <Route path="marks" element={<HodMarks />} />
         <Route path="notices" element={<HodNotices />} />
