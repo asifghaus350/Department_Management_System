@@ -1,38 +1,100 @@
 import FeeStructure from '../models/FeeStructure.js';
 import FeePayment from '../models/FeePayment.js';
+import FeeAdjustment from '../models/FeeAdjustment.js';
 
 const DAY = 24 * 60 * 60 * 1000;
+const sum = (rows, key = 'amount') => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
+const rand = () => Math.floor(Math.random() * 90 + 10);
 
 export const newReceiptNo = () =>
-  `RC-${new Date().getFullYear()}-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 90 + 10)}`;
+  `RC-${new Date().getFullYear()}-${Date.now().toString(36).toUpperCase()}${rand()}`;
+export const newAttemptRef = () => `PAY-${Date.now().toString(36).toUpperCase()}${rand()}`;
 
-// Pure calculation: what a student owes for one semester.
-// Late fine runs from the day after the due date while any base fee is unpaid.
-export function computeFee(structure, payments, now = new Date()) {
+/**
+ * Pure calculation: what a student owes for one semester.
+ *  charges (heads) − approved scholarship/concession = net
+ *  verified payments − refunds = retained
+ *  balance = net + late fine − retained
+ * With instalments, payments cover instalments in order and the late fine runs
+ * from the due date of the first instalment that is not fully covered.
+ */
+export function computeFee(structure, payments, now = new Date(), adjustments = []) {
   if (!structure) {
-    return { configured: false, total: 0, paid: 0, fine: 0, balance: 0, status: 'Not set' };
+    return { configured: false, total: 0, credits: 0, refunds: 0, net: 0, paid: 0, fine: 0, balance: 0, status: 'Not set', heads: [] };
   }
-  const total = structure.heads.reduce((n, h) => n + (h.amount || 0), 0);
-  const paid = payments.filter((p) => p.status === 'Success').reduce((n, p) => n + p.amount, 0);
-  const due = new Date(structure.dueDate);
-  const daysLate = Math.max(0, Math.floor((now - due) / DAY));
+  const heads = (structure.heads || []).map((h) => ({ name: h.name, category: h.category || 'Other', amount: h.amount || 0 }));
+  const total = sum(heads);
+  const live = adjustments.filter((a) => a.status !== 'Cancelled');
+  const credits = sum(live.filter((a) => a.type !== 'Refund'));
+  const refunds = sum(live.filter((a) => a.type === 'Refund'));
+  const net = Math.max(0, total - credits);
+  const paid = sum(payments.filter((p) => p.status === 'Success'));
+  const retained = paid - refunds;
+
+  let dueDate = structure.dueDate;
+  let installments = null;
+  let current = null;
+  if (structure.installments?.length) {
+    // Credits reduce the plan from the last instalment backwards; payments fill it from the first.
+    const plan = [...structure.installments].sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate))
+      .map((i) => ({ label: i.label, dueDate: i.dueDate, amount: i.amount }));
+    let creditLeft = credits;
+    for (let i = plan.length - 1; i >= 0 && creditLeft > 0; i -= 1) {
+      const cut = Math.min(plan[i].amount, creditLeft);
+      plan[i].amount -= cut;
+      creditLeft -= cut;
+    }
+    let pool = Math.max(0, retained);
+    installments = plan.map((inst, index) => {
+      const covered = Math.min(inst.amount, pool);
+      pool -= covered;
+      const remaining = inst.amount - covered;
+      const overdue = remaining > 0 && now - new Date(inst.dueDate).setHours(23, 59, 59, 999) > 0;
+      return {
+        index: index + 1,
+        label: inst.label || `Instalment ${index + 1}`,
+        dueDate: inst.dueDate,
+        amount: inst.amount,
+        paid: covered,
+        remaining,
+        status: remaining === 0 ? 'Paid' : covered > 0 ? 'Partial' : overdue ? 'Overdue' : 'Upcoming'
+      };
+    });
+    current = installments.find((i) => i.remaining > 0) || null;
+    if (current) dueDate = current.dueDate;
+  }
+
+  const outstanding = Math.max(0, net - retained);
+  const daysLate = outstanding > 0 ? Math.max(0, Math.floor((now - new Date(dueDate)) / DAY)) : 0;
   let fine = 0;
-  if (daysLate > 0 && paid < total && structure.lateFinePerDay > 0) {
+  if (daysLate > 0 && structure.lateFinePerDay > 0) {
     fine = daysLate * structure.lateFinePerDay;
     if (structure.maxLateFine > 0) fine = Math.min(fine, structure.maxLateFine);
   }
-  const balance = Math.max(0, total + fine - paid);
+  const balance = Math.max(0, net + fine - retained);
   let status = 'Paid';
-  if (balance > 0) status = paid > 0 ? 'Partial' : 'Unpaid';
+  if (balance > 0) status = retained > 0 ? 'Partial' : 'Unpaid';
   if (balance > 0 && daysLate > 0) status = 'Overdue';
+
   return {
     configured: true,
+    academicYear: structure.session || '',
+    heads,
     total,
+    credits,
+    refunds,
+    net,
     paid,
     fine,
     balance,
+    excess: Math.max(0, retained - net - fine),
     daysLate,
-    dueDate: structure.dueDate,
+    dueDate,
+    finalDueDate: structure.dueDate,
+    allowPartial: structure.allowPartial !== false,
+    installments,
+    currentInstallment: current && { ...current, remaining: current.remaining + fine },
+    otherDues: current ? Math.max(0, balance - current.remaining - fine) : 0,
     status
   };
 }
@@ -40,16 +102,16 @@ export function computeFee(structure, payments, now = new Date()) {
 // Fee status of many students at once: { [rollno]: computeFee(...) }
 export async function feeStatusFor(students) {
   const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
-  const [structures, payments] = await Promise.all([
+  const rollnos = students.map((s) => s.rollno);
+  const [structures, payments, adjustments] = await Promise.all([
     FeeStructure.find({ semesterId: { $in: semesterIds } }).lean(),
-    FeePayment.find({ rollno: { $in: students.map((s) => s.rollno) }, status: 'Success' }).lean()
+    FeePayment.find({ rollno: { $in: rollnos }, status: 'Success' }).lean(),
+    FeeAdjustment.find({ rollno: { $in: rollnos }, status: 'Approved' }).lean()
   ]);
   const sMap = Object.fromEntries(structures.map((s) => [s.semesterId, s]));
+  const mine = (rows, st) => rows.filter((p) => p.rollno === st.rollno && p.semesterId === st.semesterId);
   return Object.fromEntries(students.map((st) => [
     st.rollno,
-    computeFee(
-      sMap[st.semesterId],
-      payments.filter((p) => p.rollno === st.rollno && p.semesterId === st.semesterId)
-    )
+    computeFee(sMap[st.semesterId], mine(payments, st), new Date(), mine(adjustments, st))
   ]));
 }

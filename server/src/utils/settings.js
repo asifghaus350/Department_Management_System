@@ -8,7 +8,7 @@ export async function getSettings() {
 
 const EDITABLE = [
   'minAttendance', 'attendanceLockDays', 'odCountsAsPresent', 'leaveExcludedFromAttendance', 'admitRequireFees', 'admitRequireAttendance',
-  'admitReleaseDate', 'examTitle', 'institutionName'
+  'admitReleaseDate', 'examTitle', 'institutionName', 'feePaymentInfo'
 ];
 
 export async function updateSettings(body) {

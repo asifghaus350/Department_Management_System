@@ -1,0 +1,22 @@
+import mongoose from 'mongoose';
+
+export const COMPLAINT_TYPES = ['Payment deducted but not reflected', 'Incorrect fee amount'];
+
+const feeComplaintSchema = new mongoose.Schema(
+  {
+    reference: { type: String, trim: true, unique: true },
+    rollno: { type: String, required: true, trim: true, index: true },
+    semesterId: { type: String, trim: true },
+    paymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'FeePayment', default: null },
+    transactionRef: { type: String, trim: true, default: '' },
+    type: { type: String, enum: COMPLAINT_TYPES, required: true },
+    description: { type: String, required: true, trim: true },
+    status: { type: String, enum: ['Open', 'In review', 'Resolved', 'Rejected'], default: 'Open' },
+    response: { type: String, trim: true, default: '' },
+    handledBy: { type: String, trim: true, default: '' },
+    handledAt: { type: Date, default: null }
+  },
+  { timestamps: true }
+);
+
+export default mongoose.model('FeeComplaint', feeComplaintSchema);

@@ -58,7 +58,9 @@ import {
 } from '../controllers/academicsAdminController.js';
 import {
   listStructures, saveStructure, removeStructure, feeStatusList, studentFeeAccount, recordPayment,
-  removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment
+  removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment,
+  refreshPayment, razorpayWebhook, reportOfflinePayment, verificationQueue, verifyPayment,
+  createAdjustment, cancelAdjustment, createComplaint as createFeeComplaint, listComplaints as listFeeComplaints, respondComplaint as respondFeeComplaint
 } from '../controllers/feeController.js';
 import {
   getScheme, saveScheme, resultOverview, publishResults, facultyMarkSubjects, getMarkSheet,
@@ -116,6 +118,8 @@ const leadership = requireRole('admin', 'hod', 'dean');
 router.post('/auth/login', login);
 // Public forgot-password request — an admin verifies and resets manually (no email/OTP).
 router.post('/auth/reset-request', requestReset);
+// Payment gateway server-to-server confirmation (signature checked inside).
+router.post('/fees/razorpay/webhook', razorpayWebhook);
 
 router.use(protect);
 router.use(applyScope);
@@ -292,6 +296,15 @@ router.get('/fees/me', student, myFees);
 router.get('/fees/receipt/:id', requireRole('admin', 'student'), receipt);
 router.post('/fees/online/order', student, createOnlineOrder);
 router.post('/fees/online/verify', student, verifyOnlinePayment);
+router.post('/fees/payments/:id/refresh', requireRole('admin', 'student'), refreshPayment);
+router.post('/fees/offline-claims', student, reportOfflinePayment);
+router.get('/fees/verification', admin, verificationQueue);
+router.put('/fees/payments/:id/verify', admin, verifyPayment);
+router.post('/fees/adjustments', admin, createAdjustment);
+router.put('/fees/adjustments/:id/cancel', admin, cancelAdjustment);
+router.post('/fees/complaints', student, createFeeComplaint);
+router.get('/fees/complaints', requireRole('admin', 'student'), listFeeComplaints);
+router.put('/fees/complaints/:id', admin, respondFeeComplaint);
 
 // Results & marks
 router.get('/results/me', student, myResults);

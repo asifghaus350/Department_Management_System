@@ -5,14 +5,15 @@ import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../compone
 import { fmtDate } from '../../utils/format';
 import '../../styles/student-profile.css';
 
-const TONE = { pending: 'warning', approved: 'success', issued: 'success', rejected: 'danger' };
+const TONE = { pending: 'warning', approved: 'success', issued: 'success', resolved: 'success', rejected: 'danger' };
 const KINDS = [
   { key: 'all', label: 'All' },
   { key: 'profile', label: 'Profile corrections' },
   { key: 'leave', label: 'Leave / OD' },
   { key: 'certificate', label: 'Certificates' },
   { key: 'elective', label: 'Electives' },
-  { key: 'attendance', label: 'Attendance' }
+  { key: 'attendance', label: 'Attendance' },
+  { key: 'fee', label: 'Fees' }
 ];
 
 export default function StudentRequests() {
