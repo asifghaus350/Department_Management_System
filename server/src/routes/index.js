@@ -68,6 +68,9 @@ import {
   saveMarkSheet, unlockMarkSheet, myResults
 } from '../controllers/resultController.js';
 import {
+  enterExternalMarks, finalizeResults, applyRevaluation, listRevaluationRequests, reviewRevaluation
+} from '../controllers/resultController.js';
+import {
   getAdmitSettings, saveAdmitSettings, eligibilityList, addOverride, removeOverride, myAdmitCard
 } from '../controllers/admitController.js';
 import {
@@ -509,6 +512,15 @@ router.put('/dean/bookings/:id/decision', ...deanApprove, decideBooking);
 
 router.get('/dean/results', ...deanViewReview, listResultApprovals);
 router.put('/dean/results/:id/decision', ...deanPublish, decideResultApproval);
+
+// Exam Cell — external marks entry and final result publication
+router.post('/exam-cell/results/external-marks', examOffice, enterExternalMarks);
+router.post('/exam-cell/results/finalize/:semesterId', examOffice, finalizeResults);
+
+// Student — revaluation requests
+router.post('/student/results/revaluation-request', student, applyRevaluation);
+router.get('/student/results/revaluation-requests', student, listRevaluationRequests);
+router.put('/student/results/revaluation-requests/:id/review', examCell, reviewRevaluation);
 
 router.get('/dean/notices', ...deanView, listNotices);
 router.post('/dean/notices', hod, createNotice);

@@ -8,10 +8,36 @@ const marksSchema = new mongoose.Schema(
     subjectName: { type: String, trim: true },
     session: { type: String, trim: true },
     examType: { type: String, default: 'Final', trim: true },
-    marksObtained: { type: Number, required: true },
+    // Internal marks split per component (internal test, assignment, viva, practical etc.)
+    internal: {
+      type: Map,
+      of: Number,
+      default: new Map()
+    },
+    // External (end-sem) marks directly entered by Exam Cell or imported from university
+    external: {
+      type: Number,
+      default: null
+    },
+    // Final total computed from internal + external per the scheme
+    totalMarks: { type: Number, default: 0 },
     maxMarks: { type: Number, default: 100 },
     percentage: { type: Number },
     grade: { type: String, trim: true },
+    // Status tracking
+    status: {
+      type: String,
+      enum: ['Entered', 'Pending External', 'Complete', 'Published', 'Withheld', 'Absent'],
+      default: 'Entered'
+    },
+    // For revaluation / rechecking
+    revaluation: {
+      requested: { type: Boolean, default: false },
+      requestedAt: { type: Date, default: null },
+      requestedBy: { type: String, trim: true, default: '' },
+      status: { type: String, enum: ['None', 'Applied', 'In Progress', 'Revised'], default: 'None' },
+      revisedAt: { type: Date, default: null }
+    },
     uploadedBy: { type: String, trim: true }
   },
   { timestamps: true }
