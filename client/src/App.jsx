@@ -61,6 +61,7 @@ import StudentFees from './pages/student/Fees';
 import StudentResults from './pages/student/Results';
 import StudentProfile from './pages/student/Profile';
 import StudentRequests from './pages/student/Requests';
+import ExamCellExams from './pages/examCell/Exams';
 
 import FacultyDashboard from './pages/faculty/Dashboard';
 import FacultyAttendance from './pages/faculty/Attendance';
@@ -179,6 +180,10 @@ export default function App() {
         <Route path="announcements" element={<Announcements />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}
+      </Route>
+
+      <Route path="/exam-cell" element={<ProtectedRoute roles={['examCell']}><Layout role="examCell" /></ProtectedRoute>}>
+        <Route index element={<ExamCellExams />} />
       </Route>
 
       <Route path="/dean" element={<ProtectedRoute roles={['dean']}><Layout role="dean" /></ProtectedRoute>}>

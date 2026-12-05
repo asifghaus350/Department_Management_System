@@ -11,7 +11,9 @@ import { getSettings } from '../utils/settings.js';
 import { buildSchedule, nextSession, ymd, DAY_KEYS } from '../utils/schedule.js';
 import { sendError } from '../utils/crud.js';
 import { loadStudent, placementFor, collectRequests } from './studentPortalController.js';
-import { eligibilityFor } from './admitController.js';
+import ExamSession from '../models/ExamSession.js';
+import ExamRegistration from '../models/ExamRegistration.js';
+import { admitStateFor } from './studentExamController.js';
 import { audienceFilter } from './announcementController.js';
 
 // Each widget loads on its own: a failure in one shows "could not load" in that
@@ -95,15 +97,25 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('admit', async () => {
-        const [status] = await eligibilityFor([student], settings);
-        const released = !settings.admitReleaseDate || new Date(settings.admitReleaseDate) <= now;
-        const papers = await Exam.countDocuments({ subjectId: { $in: subjectIds } });
+        const session = await ExamSession.findOne({ semesterId: student.semesterId, active: true })
+          .sort({ createdAt: -1 }).lean();
+        const registration = session
+          ? await ExamRegistration.findOne({ rollno: student.rollno, sessionId: session.sessionId }).lean()
+          : null;
+        const state = await admitStateFor(student, session, registration, settings);
+        const papers = session
+          ? await Exam.countDocuments({ sessionId: session.sessionId })
+          : await Exam.countDocuments({ subjectId: { $in: subjectIds } });
+        const releaseDate = session?.admitReleaseDate || settings.admitReleaseDate || null;
         return {
-          released,
-          releaseDate: settings.admitReleaseDate || null,
-          eligible: status.eligible,
-          reasons: status.reasons,
-          examTitle: settings.examTitle || 'Examination',
+          status: state.status,
+          sessionId: session?.sessionId || '',
+          sessionName: session?.name || '',
+          released: state.status === 'Available' || state.status === 'Reissued',
+          releaseDate,
+          eligible: state.status !== 'On hold',
+          reasons: state.reasons,
+          examTitle: session?.name || settings.examTitle || 'Examination',
           papers
         };
       }),

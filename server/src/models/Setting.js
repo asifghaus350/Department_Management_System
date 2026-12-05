@@ -12,6 +12,8 @@ const settingSchema = new mongoose.Schema(
     admitRequireFees: { type: Boolean, default: true },
     admitRequireAttendance: { type: Boolean, default: true },
     admitReleaseDate: { type: Date, default: null },
+    // College policy: exam registration is only offered when enabled.
+    examRegistrationEnabled: { type: Boolean, default: false },
     examTitle: { type: String, trim: true, default: 'End Semester Examination' },
     institutionName: { type: String, trim: true, default: 'Department Management System' },
     // Shown to students when online payment is not available (bank details, UPI ID, counter hours).

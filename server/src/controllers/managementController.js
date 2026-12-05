@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
+import ExamCell from '../models/ExamCell.js';
 import Course from '../models/Course.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
@@ -9,6 +10,7 @@ import { crudHandlers, sendError } from '../utils/crud.js';
 
 export const hods = crudHandlers(Hod, 'hodId');
 export const deans = crudHandlers(Dean, 'deanId');
+export const examCells = crudHandlers(ExamCell, 'examCellId');
 
 export async function createHod(req, res) {
   try {
@@ -69,6 +71,37 @@ export async function updateDean(req, res) {
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update Dean');
+  }
+}
+
+export async function createExamCell(req, res) {
+  try {
+    const { examCellId, password } = req.body;
+    if (!examCellId || !password) {
+      return res.status(400).json({ message: 'examCellId and password are required' });
+    }
+    const doc = await ExamCell.create({ ...req.body, password: await bcrypt.hash(password, 10) });
+    const result = doc.toObject();
+    delete result.password;
+    res.status(201).json(result);
+  } catch (error) {
+    sendError(res, error, 'Could not create Exam Cell account');
+  }
+}
+
+export async function updateExamCell(req, res) {
+  try {
+    const data = { ...req.body };
+    if (data.password) data.password = await bcrypt.hash(data.password, 10);
+    else delete data.password;
+    const doc = await ExamCell.findByIdAndUpdate(req.params.id, data, {
+      new: true,
+      runValidators: true
+    }).select('-password').lean();
+    if (!doc) return res.status(404).json({ message: 'Exam Cell account not found' });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not update Exam Cell account');
   }
 }
 

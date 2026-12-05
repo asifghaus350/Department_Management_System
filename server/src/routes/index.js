@@ -40,7 +40,8 @@ import {
   adminDashboard, facultyDashboard, hodDashboard, deanDashboard
 } from '../controllers/dashboardController.js';
 import {
-  hods, deans, createHod, updateHod, createDean, updateDean, listDepartments
+  hods, deans, examCells, createHod, updateHod, createDean, updateDean,
+  createExamCell, updateExamCell, listDepartments
 } from '../controllers/managementController.js';
 import {
   listNotifications, createNotification, markRead, removeNotification
@@ -69,6 +70,16 @@ import {
 import {
   getAdmitSettings, saveAdmitSettings, eligibilityList, addOverride, removeOverride, myAdmitCard
 } from '../controllers/admitController.js';
+import {
+  examOptions, examOverview, submitRegistration, raiseAdmitCorrection, listAdmitCorrections
+} from '../controllers/studentExamController.js';
+import {
+  listSessions as listExamSessions, saveSession as saveExamSession, removeSession as removeExamSession,
+  listSchedule, savePaper, removePaper, registrationList, reviewRegistration,
+  admitQueue, issueAdmit, reissueAdmit, holdAdmit,
+  correctionList as examCorrectionList, reviewCorrection as examReviewCorrection
+} from '../controllers/examCellController.js';
+import { uploadDocuments } from '../config/upload.js';
 import {
   getProfile, updateProfile, uploadPhoto, updatePreferences, startVerification, confirmVerification
 } from '../controllers/profileController.js';
@@ -113,6 +124,8 @@ const faculty = requireRole('faculty');
 const student = requireRole('student');
 const hod = requireRole('hod');
 const dean = requireRole('dean');
+const examCell = requireRole('examCell');
+const examOffice = requireRole('admin', 'examCell');
 const leadership = requireRole('admin', 'hod', 'dean');
 
 router.post('/auth/login', login);
@@ -212,6 +225,11 @@ router.post('/deans', admin, createDean);
 router.put('/deans/:id', admin, updateDean);
 router.delete('/deans/:id', admin, deans.remove);
 
+router.get('/exam-cells', admin, examCells.list);
+router.post('/exam-cells', admin, createExamCell);
+router.put('/exam-cells/:id', admin, updateExamCell);
+router.delete('/exam-cells/:id', admin, examCells.remove);
+
 // Allotments & timetable
 router.get('/allotments', listAllotments);
 router.post('/allotments', admin, createAllotment);
@@ -281,6 +299,13 @@ router.get('/student/requests', student, myRequests);
 router.get('/student/electives', student, myElectives);
 router.post('/student/electives', student, chooseElective);
 router.delete('/student/electives/:id', student, withdrawElective);
+
+// Exam registration, published schedule and admit card (all inside the student login).
+router.get('/student/exam-options', student, examOptions);
+router.get('/student/exams', student, examOverview);
+router.post('/student/exams/register', student, submitRegistration);
+router.post('/student/exams/admit-correction', student, uploadDocuments.single('document'), raiseAdmitCorrection);
+router.get('/student/exams/corrections', student, listAdmitCorrections);
 
 // Fees
 router.get('/fees/structures', requireRole('admin', 'hod'), listStructures);
@@ -391,6 +416,24 @@ router.put('/admit/settings', admin, saveAdmitSettings);
 router.get('/admit/eligibility', admin, eligibilityList);
 router.post('/admit/override', admin, addOverride);
 router.delete('/admit/override/:rollno', admin, removeOverride);
+
+// Exam Cell office — sessions, date sheet, registration review and card issue.
+router.get('/exam-cell/sessions', examOffice, listExamSessions);
+router.post('/exam-cell/sessions', examOffice, saveExamSession);
+router.put('/exam-cell/sessions/:id', examOffice, saveExamSession);
+router.delete('/exam-cell/sessions/:id', examOffice, removeExamSession);
+router.get('/exam-cell/schedule', examOffice, listSchedule);
+router.post('/exam-cell/schedule', examOffice, savePaper);
+router.put('/exam-cell/schedule/:id', examOffice, savePaper);
+router.delete('/exam-cell/schedule/:id', examOffice, removePaper);
+router.get('/exam-cell/registrations', examOffice, registrationList);
+router.put('/exam-cell/registrations/:id/review', examOffice, reviewRegistration);
+router.get('/exam-cell/admit-queue', examOffice, admitQueue);
+router.post('/exam-cell/admit/issue', examOffice, issueAdmit);
+router.post('/exam-cell/admit/reissue', examOffice, reissueAdmit);
+router.post('/exam-cell/admit/hold', examOffice, holdAdmit);
+router.get('/exam-cell/corrections', examOffice, examCorrectionList);
+router.put('/exam-cell/corrections/:id/review', examOffice, examReviewCorrection);
 
 // Password reset requests (admin-only reset)
 router.get('/auth/reset-requests', admin, listResetRequests);

@@ -103,6 +103,9 @@ const NAVIGATION = {
     { to: '/hod/announcements', label: 'Announcements', icon: '✦' },
     { to: '/hod/events', label: 'Events', icon: '▣' }
   ],
+  examCell: [
+    { links: [{ to: '/exam-cell', label: 'Examination Office', icon: '◷', end: true }] }
+  ],
   dean: [
     { to: '/dean', label: 'Dashboard', icon: '▦', end: true },
     { to: '/dean/departments', label: 'Departments', icon: '▤' },
@@ -122,7 +125,12 @@ const NAVIGATION = {
 
 const TITLES = {
   admin: 'Admin Panel', student: 'Student Panel', faculty: 'Faculty Panel',
-  hod: 'Head of Department', dean: 'Dean’s Office'
+  hod: 'Head of Department', dean: 'Dean’s Office', examCell: 'Exam Cell'
+};
+
+const ROLE_BASE = {
+  admin: '/admin', student: '/student', faculty: '/faculty',
+  hod: '/hod', dean: '/dean', examCell: '/exam-cell'
 };
 
 export default function Layout({ role }) {
@@ -208,8 +216,8 @@ export default function Layout({ role }) {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          {role !== 'student' && (
-            <NavLink to={`/${role}/profile`} className="nav-link" onClick={() => setOpen(false)}>
+          {role !== 'student' && role !== 'examCell' && (
+            <NavLink to={`${ROLE_BASE[role] || `/${role}`}/profile`} className="nav-link" onClick={() => setOpen(false)}>
               <span className="nav-icon">☺</span>My Profile
             </NavLink>
           )}
@@ -240,7 +248,7 @@ export default function Layout({ role }) {
             <button className="icon-btn" onClick={() => setDark((value) => !value)} aria-label="Toggle theme">
               {dark ? '☀' : '☾'}
             </button>
-            <NavLink to={`/${role}/profile`} className="user-chip">
+            <NavLink to={role === 'examCell' ? '/exam-cell' : `${ROLE_BASE[role] || `/${role}`}/profile`} className="user-chip">
               <span className="avatar">{(user?.name || '?').charAt(0).toUpperCase()}</span>
               <span className="user-text">
                 <strong>{user?.name}</strong>

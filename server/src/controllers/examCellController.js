@@ -1,0 +1,458 @@
+import Student from '../models/Student.js';
+import ExamSession from '../models/ExamSession.js';
+import Exam from '../models/Exam.js';
+import ExamRegistration from '../models/ExamRegistration.js';
+import AdmitCard from '../models/AdmitCard.js';
+import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
+import Notification from '../models/Notification.js';
+import { loadStudent } from './studentPortalController.js';
+import { eligibilityFor } from './admitController.js';
+import { getSettings } from '../utils/settings.js';
+import { sendError } from '../utils/crud.js';
+
+function asDate(value) {
+  return value === '' || value === null || value === undefined ? null : new Date(value);
+}
+
+function sessionFields(body) {
+  return {
+    sessionId: String(body.sessionId || '').trim(),
+    name: String(body.name || '').trim(),
+    academicYear: String(body.academicYear || '').trim(),
+    semesterId: String(body.semesterId || '').trim(),
+    courseId: String(body.courseId || '').trim(),
+    registrationOpen: asDate(body.registrationOpen),
+    registrationDeadline: asDate(body.registrationDeadline),
+    examFee: Number(body.examFee) || 0,
+    backlogSubjects: Array.isArray(body.backlogSubjects) ? body.backlogSubjects : [],
+    schedulePublished: Boolean(body.schedulePublished),
+    admitReleaseDate: asDate(body.admitReleaseDate),
+    centre: String(body.centre || '').trim(),
+    instructions: String(body.instructions || '').trim(),
+    status: body.status === 'Published' ? 'Published' : 'Draft',
+    active: body.active !== false
+  };
+}
+
+async function notify(rollno, title, message, link) {
+  await Notification.create({
+    title,
+    message,
+    audience: 'student',
+    recipient: rollno,
+    link: link || '',
+    createdBy: 'exam-cell'
+  });
+}
+
+async function cardContent(student, session, registration, settings) {
+  const schedule = await Exam.find({ sessionId: session.sessionId }).sort({ date: 1, time: 1 }).lean();
+  const selected = new Set((registration?.papers || []).map((p) => p.subjectId));
+  const papers = schedule
+    .filter((e) => selected.has(e.subjectId))
+    .map((e) => ({
+      subjectId: e.subjectId,
+      subjectName: e.subjectName || e.subjectId,
+      paperCode: e.paperCode || e.subjectId,
+      type: registration?.papers?.find((p) => p.subjectId === e.subjectId)?.type || 'Regular',
+      date: e.date,
+      time: e.time || '',
+      reportingTime: e.reportingTime || '',
+      venue: e.venue || e.room || ''
+    }));
+  return {
+    papers,
+    snapshot: {
+      name: student.name,
+      photo: student.photo || '',
+      enrollmentNo: student.enroll || '',
+      programme: student.courseName || student.courseId,
+      semester: student.semesterName || student.semesterId,
+      session: session.name,
+      centre: session.centre || '',
+      institutionName: settings.institutionName,
+      examTitle: settings.examTitle,
+      instructions: session.instructions || ''
+    }
+  };
+}
+
+async function nextVersion(rollno, sessionId) {
+  const row = await AdmitCard.findOne({ rollno, sessionId }).sort({ version: -1 }).select('version -_id').lean();
+  return (row?.version || 0) + 1;
+}
+
+// ---------- Sessions ----------
+export async function listSessions(req, res) {
+  try {
+    const rows = await ExamSession.find().sort({ academicYear: -1, createdAt: -1 }).lean();
+    const counts = await Promise.all(rows.map(async (s) => ({
+      sessionId: s.sessionId,
+      registrations: await ExamRegistration.countDocuments({ sessionId: s.sessionId }),
+      papers: await Exam.countDocuments({ sessionId: s.sessionId }),
+      cards: await AdmitCard.countDocuments({ sessionId: s.sessionId, status: { $in: ['Available', 'Reissued'] } })
+    })));
+    const byId = Object.fromEntries(counts.map((c) => [c.sessionId, c]));
+    res.json(rows.map((s) => ({ ...s, counts: byId[s.sessionId] || {} })));
+  } catch (error) {
+    sendError(res, error, 'Could not list exam sessions');
+  }
+}
+
+export async function saveSession(req, res) {
+  try {
+    const fields = sessionFields(req.body);
+    if (!fields.sessionId || !fields.name || !fields.academicYear || !fields.semesterId) {
+      return res.status(400).json({ message: 'Session ID, name, academic year and semester are required' });
+    }
+    const id = req.params.id || req.body._id;
+    const query = id ? { _id: id } : { sessionId: fields.sessionId };
+    const doc = await ExamSession.findOneAndUpdate(query, { $set: fields }, {
+      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
+    }).lean();
+    res.status(id ? 200 : 201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save exam session');
+  }
+}
+
+export async function removeSession(req, res) {
+  try {
+    const session = await ExamSession.findById(req.params.id).lean();
+    if (!session) return res.status(404).json({ message: 'Exam session not found' });
+    await Promise.all([
+      Exam.deleteMany({ sessionId: session.sessionId }),
+      ExamRegistration.deleteMany({ sessionId: session.sessionId }),
+      AdmitCard.deleteMany({ sessionId: session.sessionId }),
+      AdmitCardCorrection.deleteMany({ sessionId: session.sessionId }),
+      ExamSession.deleteOne({ _id: req.params.id })
+    ]);
+    res.json({ message: 'Exam session removed' });
+  } catch (error) {
+    sendError(res, error, 'Could not remove exam session');
+  }
+}
+
+// ---------- Published schedule ----------
+export async function listSchedule(req, res) {
+  try {
+    const rows = await Exam.find({ sessionId: req.query.sessionId || '' }).sort({ date: 1, time: 1 }).lean();
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not load date sheet');
+  }
+}
+
+export async function savePaper(req, res) {
+  try {
+    const { sessionId, subjectId } = req.body;
+    if (!sessionId || !subjectId) return res.status(400).json({ message: 'Session and subject are required' });
+    const fields = {
+      sessionId,
+      subjectId: String(subjectId).trim(),
+      subjectName: String(req.body.subjectName || '').trim(),
+      date: asDate(req.body.date),
+      time: String(req.body.time || '').trim(),
+      room: String(req.body.room || '').trim(),
+      paperCode: String(req.body.paperCode || subjectId).trim(),
+      reportingTime: String(req.body.reportingTime || '').trim(),
+      venue: String(req.body.venue || req.body.room || '').trim(),
+      examType: req.body.examType === 'Backlog' ? 'Backlog' : 'Regular'
+    };
+    if (!fields.date) return res.status(400).json({ message: 'Exam date is required' });
+    const id = req.params.id || req.body._id;
+    const query = id ? { _id: id } : { sessionId, subjectId, examType: fields.examType };
+    const doc = await Exam.findOneAndUpdate(query, { $set: fields }, {
+      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
+    }).lean();
+    res.status(id ? 200 : 201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save paper');
+  }
+}
+
+export async function removePaper(req, res) {
+  try {
+    await Exam.deleteOne({ _id: req.params.id });
+    res.json({ message: 'Paper removed from the date sheet' });
+  } catch (error) {
+    sendError(res, error, 'Could not remove paper');
+  }
+}
+
+// ---------- Registrations ----------
+export async function registrationList(req, res) {
+  try {
+    const rows = await ExamRegistration.find({ sessionId: req.query.sessionId || '' })
+      .sort({ submittedAt: -1 }).lean();
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not load registrations');
+  }
+}
+
+export async function reviewRegistration(req, res) {
+  try {
+    const { status, remark } = req.body;
+    if (!['Approved', 'Rejected'].includes(status)) {
+      return res.status(400).json({ message: 'Decision must be Approved or Rejected' });
+    }
+    const doc = await ExamRegistration.findByIdAndUpdate(req.params.id, {
+      $set: {
+        status,
+        remark: String(remark || '').trim(),
+        reviewedBy: req.user.identifier,
+        reviewedAt: new Date()
+      }
+    }, { new: true, runValidators: true }).lean();
+    if (!doc) return res.status(404).json({ message: 'Registration not found' });
+    await notify(
+      doc.rollno,
+      `Exam form ${status.toLowerCase()}`,
+      `Your exam form ${doc.acknowledgementNo} was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
+      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=registration`
+    );
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not review registration');
+  }
+}
+
+// ---------- Admit cards ----------
+export async function admitQueue(req, res) {
+  try {
+    const session = await ExamSession.findOne({ sessionId: req.query.sessionId || '' }).lean();
+    if (!session) return res.status(404).json({ message: 'Exam session not found' });
+    const students = await Student.find({ semesterId: session.semesterId })
+      .select('rollno name courseId semesterId -_id').sort({ rollno: 1 }).lean();
+    const settings = await getSettings();
+    const [eligibility, registrations, cards] = await Promise.all([
+      eligibilityFor(students, settings),
+      ExamRegistration.find({ sessionId: session.sessionId }).lean(),
+      AdmitCard.find({ sessionId: session.sessionId }).sort({ version: -1 }).lean()
+    ]);
+    const regMap = Object.fromEntries(registrations.map((r) => [r.rollno, r]));
+    const latestCard = {};
+    cards.forEach((c) => { if (!latestCard[c.rollno]) latestCard[c.rollno] = c; });
+    res.json({
+      session,
+      rows: eligibility.map((e) => ({
+        ...e,
+        registration: regMap[e.rollno] || null,
+        card: latestCard[e.rollno] || null
+      }))
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load admit card queue');
+  }
+}
+
+export async function issueAdmit(req, res) {
+  try {
+    const { sessionId, rollno } = req.body;
+    const holdReason = String(req.body.holdReason || '').trim();
+    if (!sessionId || !rollno) return res.status(400).json({ message: 'Session and roll number are required' });
+    const [session, student, settings] = await Promise.all([
+      ExamSession.findOne({ sessionId }).lean(),
+      Student.findOne({ rollno }).select('-password').lean(),
+      getSettings()
+    ]);
+    if (!session || !student) return res.status(404).json({ message: 'Session or student not found' });
+    const full = await loadStudent(rollno);
+    const registration = await ExamRegistration.findOne({ rollno, sessionId }).lean();
+    if (!session.schedulePublished) return res.status(400).json({ message: 'Publish the date sheet before issuing cards' });
+    if (!registration || registration.status !== 'Approved') {
+      return res.status(400).json({ message: 'The exam form is not approved yet' });
+    }
+
+    const [eligibility] = await eligibilityFor([full], settings);
+    const blockers = holdReason ? [holdReason] : eligibility.reasons;
+    const version = await nextVersion(rollno, sessionId);
+    const blockersExist = blockers.length > 0 && !(eligibility.override && !holdReason);
+
+    const { papers, snapshot } = await cardContent(full, session, registration, settings);
+    const doc = await AdmitCard.create({
+      rollno,
+      name: full.name,
+      courseId: full.courseId,
+      semesterId: session.semesterId,
+      sessionId,
+      version,
+      status: blockersExist ? 'On hold' : 'Available',
+      holdReason: blockersExist ? blockers.join('; ') : '',
+      papers: blockersExist ? [] : papers,
+      snapshot: blockersExist ? {} : snapshot,
+      issuedBy: req.user.identifier,
+      issuedAt: new Date(),
+      registrationId: registration._id
+    });
+
+    await notify(
+      rollno,
+      blockersExist ? 'Admit card on hold' : 'Admit card issued',
+      blockersExist
+        ? `Your admit card for ${session.name} is on hold: ${blockers.join('; ')}`
+        : `Your admit card for ${session.name} is now available (version ${version}).`,
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
+    );
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not issue admit card');
+  }
+}
+
+export async function reissueAdmit(req, res) {
+  try {
+    const { sessionId, rollno } = req.body;
+    const current = await AdmitCard.findOne({ rollno, sessionId }).sort({ version: -1 }).lean();
+    if (!current) return res.status(404).json({ message: 'No issued card to reissue' });
+    const [session, student, settings] = await Promise.all([
+      ExamSession.findOne({ sessionId }).lean(),
+      loadStudent(rollno),
+      getSettings()
+    ]);
+    if (!session || !student) return res.status(404).json({ message: 'Session or student not found' });
+    const registration = await ExamRegistration.findOne({ rollno, sessionId }).lean();
+    const { papers, snapshot } = await cardContent(student, session, registration, settings);
+    await AdmitCard.updateMany(
+      { rollno, sessionId, version: { $lt: current.version } },
+      { $set: { status: 'Superseded' } }
+    );
+    await AdmitCard.updateOne({ _id: current._id }, { $set: { status: 'Superseded' } });
+    const doc = await AdmitCard.create({
+      rollno,
+      name: student.name,
+      courseId: student.courseId,
+      semesterId: session.semesterId,
+      sessionId,
+      version: current.version + 1,
+      status: 'Reissued',
+      holdReason: '',
+      papers,
+      snapshot,
+      issuedBy: req.user.identifier,
+      issuedAt: new Date(),
+      registrationId: registration?._id || null
+    });
+    await notify(
+      rollno,
+      'Admit card reissued',
+      `A revised admit card (version ${doc.version}) is available for ${session.name}.`,
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
+    );
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not reissue admit card');
+  }
+}
+
+export async function holdAdmit(req, res) {
+  try {
+    const { sessionId, rollno, holdReason } = req.body;
+    if (!String(holdReason || '').trim()) return res.status(400).json({ message: 'A reason is required to place a card on hold' });
+    const card = await AdmitCard.findOne({ rollno, sessionId }).sort({ version: -1 });
+    if (!card) return res.status(404).json({ message: 'No admit card found for this student' });
+    card.status = 'On hold';
+    card.holdReason = String(holdReason).trim();
+    card.papers = [];
+    card.snapshot = {};
+    await card.save();
+    await notify(
+      rollno,
+      'Admit card on hold',
+      `Your admit card for ${sessionId} is on hold: ${card.holdReason}`,
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
+    );
+    res.json(card.toObject());
+  } catch (error) {
+    sendError(res, error, 'Could not place admit card on hold');
+  }
+}
+
+// ---------- Admit card corrections ----------
+export async function correctionList(req, res) {
+  try {
+    const query = req.query.sessionId ? { sessionId: req.query.sessionId } : {};
+    const rows = await AdmitCardCorrection.find(query).sort({ createdAt: -1 }).lean();
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not load correction requests');
+  }
+}
+
+export async function reviewCorrection(req, res) {
+  try {
+    const { status, remark } = req.body;
+    if (!['Approved', 'Rejected'].includes(status)) {
+      return res.status(400).json({ message: 'Decision must be Approved or Rejected' });
+    }
+    const doc = await AdmitCardCorrection.findByIdAndUpdate(req.params.id, {
+      $set: {
+        status,
+        remark: String(remark || '').trim(),
+        reviewedBy: req.user.identifier,
+        reviewedAt: new Date()
+      }
+    }, { new: true, runValidators: true }).lean();
+    if (!doc) return res.status(404).json({ message: 'Correction request not found' });
+
+    if (status === 'Approved') {
+      const card = await AdmitCard.findOne({ rollno: doc.rollno, sessionId: doc.sessionId }).sort({ version: -1 }).lean();
+      if (card?.snapshot && Object.keys(card.snapshot).length) {
+        const key = {
+          Name: 'name', Photo: 'photo', 'Enrolment number': 'enrollmentNo',
+          Programme: 'programme', Semester: 'semester', Centre: 'centre'
+        }[doc.field];
+        if (key) {
+          card.snapshot[key] = doc.requestedValue || card.snapshot[key];
+          await AdmitCard.updateOne({ _id: card._id }, { $set: { snapshot: card.snapshot } });
+          await reissueInternal(card, req.user.identifier);
+        }
+      }
+    }
+    await notify(
+      doc.rollno,
+      `Admit card correction ${status.toLowerCase()}`,
+      `Your ${doc.field.toLowerCase()} correction (${doc.reference}) was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
+      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=requests`
+    );
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not review correction request');
+  }
+}
+
+async function reissueInternal(card, actor) {
+  const [session, student, settings] = await Promise.all([
+    ExamSession.findOne({ sessionId: card.sessionId }).lean(),
+    loadStudent(card.rollno),
+    getSettings()
+  ]);
+  if (!session || !student) return;
+  const registration = await ExamRegistration.findOne({ rollno: card.rollno, sessionId: card.sessionId }).lean();
+  const { papers, snapshot: fresh } = await cardContent(student, session, registration, settings);
+  // Approved corrections override the values taken from the student record.
+  const snapshot = { ...fresh, ...(card.snapshot || {}) };
+  await AdmitCard.updateMany({ rollno: card.rollno, sessionId: card.sessionId }, { $set: { status: 'Superseded' } });
+  await AdmitCard.create({
+    rollno: card.rollno,
+    name: student.name,
+    courseId: student.courseId,
+    semesterId: session.semesterId,
+    sessionId: card.sessionId,
+    version: card.version + 1,
+    status: 'Reissued',
+    holdReason: '',
+    papers,
+    snapshot,
+    issuedBy: actor,
+    issuedAt: new Date(),
+    registrationId: registration?._id || null
+  });
+  await notify(
+    card.rollno,
+    'Admit card reissued',
+    `A revised admit card (version ${card.version + 1}) is available after your correction was approved.`,
+    `/student/exams?sessionId=${encodeURIComponent(card.sessionId)}&tab=admit`
+  );
+}

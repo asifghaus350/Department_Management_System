@@ -187,12 +187,23 @@ function feeCard(fees) {
 }
 
 function admitCard(admit) {
-  if (!admit.released) {
-    return { value: 'Not released', hint: admit.releaseDate ? `Opens ${fmtDate(admit.releaseDate)}` : 'Not released yet', tone: 'neutral', to: '/student/exams' };
+  const sessionQuery = admit.sessionId ? `?sessionId=${encodeURIComponent(admit.sessionId)}&tab=admit` : '?tab=admit';
+  if (admit.status === 'On hold') {
+    return { value: 'On hold', hint: admit.reasons?.[0] || 'See what to clear', tone: 'rose', to: `/student/exams${sessionQuery}` };
   }
-  if (!admit.eligible) return { value: 'On hold', hint: admit.reasons?.[0] || 'See what to clear', tone: 'rose', to: '/student/exams' };
-  if (!admit.papers) return { value: 'Ready', hint: 'Date sheet not added yet', tone: 'neutral', to: '/student/exams' };
-  return { value: 'Download', hint: `${admit.examTitle} · ${plural(admit.papers, 'paper')}`, tone: 'teal', to: '/student/exams?admit=open' };
+  if (admit.status === 'Available' || admit.status === 'Reissued') {
+    return {
+      value: admit.status === 'Reissued' ? 'Latest card' : 'Download',
+      hint: `${admit.examTitle} · ${plural(admit.papers, 'paper')}`,
+      tone: 'teal',
+      to: `/student/exams${sessionQuery}`
+    };
+  }
+  if (!admit.released) {
+    return { value: 'Not issued yet', hint: admit.releaseDate ? `Opens ${fmtDate(admit.releaseDate)}` : 'Awaiting Exam Cell issue', tone: 'neutral', to: `/student/exams${sessionQuery}` };
+  }
+  if (!admit.papers) return { value: 'Ready', hint: 'Date sheet not added yet', tone: 'neutral', to: `/student/exams${sessionQuery}` };
+  return { value: 'Download', hint: `${admit.examTitle} · ${plural(admit.papers, 'paper')}`, tone: 'teal', to: `/student/exams${sessionQuery}` };
 }
 
 export default function StudentDashboard() {
