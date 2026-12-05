@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 // One immutable published version per semester. Result screen, PDF and reports
-// all read from the same snapshot.
+// all read from the same snapshot. Supports internal + external marks combination.
 const resultPublicationSchema = new mongoose.Schema(
   {
     semesterId: { type: String, required: true, unique: true, trim: true },
@@ -9,9 +9,40 @@ const resultPublicationSchema = new mongoose.Schema(
     scope: { type: String, enum: ['internal', 'final'], default: 'internal' },
     publishedBy: { type: String, trim: true },
     publishedAt: { type: Date, default: Date.now },
-    rows: [{ _id: false, rollno: String, name: String, subjectId: String, subjectName: String, marks: Number, max: Number, percentage: Number, grade: String, passed: Boolean, absent: Boolean }],
-    reason: { type: String, trim: true },
-    previousVersion: { type: Number }
+    // Internal marks snapshot (components + per-student totals)
+    internalSnapshot: {
+      type: Map,
+      of: {
+        totalInternal: { type: Number, default: 0 },
+        maxInternal: { type: Number, default: 0 },
+        components: { type: Map, of: Number, default: new Map() }
+      },
+      default: new Map()
+    },
+    // External marks per student (entered by Exam Cell or imported)
+    externalMarks: {
+      type: Map,
+      of: {
+        marks: { type: Number, default: 0 },
+        max: { type: Number, default: 100 },
+        status: { type: String, enum: ['Pending', 'Entered', 'Imported'], default: 'Pending' }
+      },
+      default: new Map()
+    },
+    // Per-student final total (internal + external)
+    finalTotals: {
+      type: Map,
+      of: {
+        total: { type: Number, default: 0 },
+        percentage: { type: Number, default: 0 },
+        grade: { type: String, default: '' }
+      },
+      default: new Map()
+    },
+    // Revision tracking
+    previousVersion: { type: Number },
+    revisedAt: { type: Date, default: null },
+    revisionReason: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

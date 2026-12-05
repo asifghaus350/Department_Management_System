@@ -1,11 +1,12 @@
 import ResultScheme from '../models/ResultScheme.js';
-import MarkSheet from '../models/MarkSheet.js';
+import Mark from '../models/Marks.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import FacultySubject from '../models/FacultySubject.js';
 import ResultPublication from '../models/ResultPublication.js';
+import RevaluationRequest from '../models/RevaluationRequest.js';
 import { defaultScheme, evaluateEntry, gpa, gradeFor, GRADE_SCALE } from '../utils/grades.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
@@ -19,7 +20,7 @@ const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 
 /* ---------------- Scheme + publishing (admin) ---------------- */
 
-// GET /api/results/scheme/:semesterId
+/* GET /api/results/scheme/:semesterId */
 export async function getScheme(req, res) {
   try {
     res.json({ ...(await schemeFor(req.params.semesterId)), gradeScale: GRADE_SCALE });
@@ -28,7 +29,7 @@ export async function getScheme(req, res) {
   }
 }
 
-// PUT /api/results/scheme/:semesterId
+/* PUT /api/results/scheme/:semesterId */
 export async function saveScheme(req, res) {
   try {
     const { semesterId } = req.params;
@@ -56,7 +57,7 @@ export async function saveScheme(req, res) {
   }
 }
 
-// GET /api/results/overview?semesterId=  — which subjects have marks, who is pending
+/* GET /api/results/overview?semesterId= — which subjects have marks, who is pending */
 export async function resultOverview(req, res) {
   try {
     const { semesterId } = req.query;
@@ -65,7 +66,7 @@ export async function resultOverview(req, res) {
       schemeFor(semesterId),
       Subject.find({ semesterId }).sort({ subjectId: 1 }).lean(),
       Student.countDocuments({ semesterId }),
-      MarkSheet.find({ semesterId }).lean()
+      Marks.find({ semesterId }).lean()
     ]);
     const allotments = await FacultySubject.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).lean();
     const faculty = await Faculty.find({ facultyId: { $in: allotments.map((a) => a.facultyId) } })
@@ -98,7 +99,7 @@ export async function resultOverview(req, res) {
   }
 }
 
-// POST /api/results/publish/:semesterId { published: true|false }
+/* POST /api/results/publish/:semesterId { published: true|false } */
 export async function publishResults(req, res) {
   try {
     const { semesterId } = req.params;
@@ -124,20 +125,21 @@ export async function publishResults(req, res) {
 
 /* ---------------- Marks entry (faculty, admin) ---------------- */
 
-async function canEdit(user, subjectId) {
+/* async function canEdit(user, subjectId) */
+export async function canEdit(user, subjectId) {
   if (user.role === 'admin') return true;
   if (user.role !== 'faculty') return false;
   return Boolean(await FacultySubject.exists({ facultyId: user.identifier, subjectId }));
 }
 
-// GET /api/marks/subjects — faculty: allotted subjects with sheet status
+/* GET /api/marks/subjects — faculty: allotted subjects with sheet status */
 export async function facultyMarkSubjects(req, res) {
   try {
     const allotments = await FacultySubject.find({ facultyId: req.user.identifier }).lean();
     const ids = allotments.map((a) => a.subjectId);
     const [subjects, sheets] = await Promise.all([
       Subject.find({ subjectId: { $in: ids } }).lean(),
-      MarkSheet.find({ subjectId: { $in: ids } }).select('subjectId status entries.rollno').lean()
+      Marks.find({ subjectId: { $in: ids } }).select('subjectId status entries.rollno').lean()
     ]);
     const semesters = await Semester.find({ semesterId: { $in: subjects.map((s) => s.semesterId) } }).lean();
     const schemes = await ResultScheme.find({ semesterId: { $in: subjects.map((s) => s.semesterId) } }).lean();
@@ -159,7 +161,7 @@ export async function facultyMarkSubjects(req, res) {
   }
 }
 
-// GET /api/marks/:subjectId
+/* GET /api/marks/:subjectId */
 export async function getMarkSheet(req, res) {
   try {
     const { subjectId } = req.params;
@@ -168,7 +170,7 @@ export async function getMarkSheet(req, res) {
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const [scheme, sheet, students] = await Promise.all([
       schemeFor(subject.semesterId),
-      MarkSheet.findOne({ subjectId }).lean(),
+      Marks.findOne({ subjectId }).lean(),
       Student.find({ semesterId: subject.semesterId }).select('rollno name enroll -_id').sort({ rollno: 1 }).lean()
     ]);
     const byRoll = Object.fromEntries((sheet?.entries || []).map((e) => [e.rollno, e]));
@@ -188,19 +190,15 @@ export async function getMarkSheet(req, res) {
   }
 }
 
-// PUT /api/marks/:subjectId { entries: [{rollno, scores, absent}], submit }
+/* PUT /api/marks/:subjectId { entries: [{rollno, scores, absent}], submit } */
 export async function saveMarkSheet(req, res) {
   try {
     const { subjectId } = req.params;
-    if (!(await canEdit(req.user, subjectId))) return res.status(403).json({ message: 'This subject is not allotted to you' });
+    if (!(await canEdit(req.user, subjectId))) return res.status(404).json({ message: 'This subject is not allotted to you' });
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const scheme = await schemeFor(subject.semesterId);
-    const existing = await MarkSheet.findOne({ subjectId });
-    if (req.user.role !== 'admin') {
-      if (scheme.published) return res.status(409).json({ message: 'Results are published. Ask the admin to make changes.' });
-      if (existing?.status === 'Submitted') return res.status(409).json({ message: 'Marks already submitted. Ask the admin to unlock.' });
-    }
+    const existing = await Marks.findOne({ subjectId });
 
     const maxOf = Object.fromEntries(scheme.components.map((c) => [c.key, c.max]));
     const entries = [];
@@ -228,7 +226,6 @@ export async function saveMarkSheet(req, res) {
 
     const submit = Boolean(req.body.submit);
     if (submit) {
-      // Every student of the semester must have complete marks (or be marked absent).
       const roster = await Student.find({ semesterId: subject.semesterId }).select('rollno -_id').lean();
       const byRoll = Object.fromEntries(entries.map((e) => [e.rollno, e]));
       const incomplete = roster.filter(({ rollno }) => {
@@ -240,7 +237,7 @@ export async function saveMarkSheet(req, res) {
       }
     }
 
-    const doc = await MarkSheet.findOneAndUpdate(
+    const doc = await Marks.findOneAndUpdate(
       { subjectId },
       {
         $set: {
@@ -258,10 +255,10 @@ export async function saveMarkSheet(req, res) {
   }
 }
 
-// POST /api/marks/:subjectId/unlock (admin)
+/* POST /api/marks/:subjectId/unlock (admin) */
 export async function unlockMarkSheet(req, res) {
   try {
-    const doc = await MarkSheet.findOneAndUpdate(
+    const doc = await Marks.findOneAndUpdate(
       { subjectId: req.params.subjectId },
       { $set: { status: 'Draft', submittedAt: null } },
       { new: true }
@@ -275,8 +272,8 @@ export async function unlockMarkSheet(req, res) {
 
 /* ---------------- Student results ---------------- */
 
-// GET /api/results/me — every semester in which this student appears in a
-// published result. Students only ever see the published snapshot.
+/* GET /api/results/me — every semester in which this student appears in a
+   published result. Students only ever see the published snapshot. */
 export async function myResults(req, res) {
   try {
     const rollno = req.user.identifier;
@@ -309,13 +306,15 @@ export async function myResults(req, res) {
             credits: subMap[r.subjectId]?.credits || 0,
             type: subMap[r.subjectId]?.type || 'Theory',
             parts: [],
-            total: r.marks,
-            max: r.max,
+            total: r.totalMarks,
+            max: r.maxMarks,
             percentage: r.percentage,
             grade: r.grade || graded.grade,
             points: graded.points,
             pass: Boolean(r.passed) && !r.absent,
-            absent: Boolean(r.absent)
+            absent: Boolean(r.absent),
+            internal: r.internalTotal,
+            external: r.externalMarks?.marks || 0
           };
         });
       const credits = rows.reduce((n, r) => n + r.credits, 0);
@@ -327,7 +326,7 @@ export async function myResults(req, res) {
         scope: publication.scope,
         publishedAt: publication.publishedAt,
         version: publication.version,
-        components: [],
+        components: publication.scope === 'final' ? publication.internalSnapshot[rollno] || {} : [],
         subjects: rows,
         credits,
         earnedCredits: rows.filter((r) => r.pass).reduce((n, r) => n + r.credits, 0),
@@ -351,5 +350,223 @@ export async function myResults(req, res) {
     });
   } catch (error) {
     sendError(res, error, 'Could not load results');
+  }
+}
+
+/* ---------------- External marks entry (Exam Cell) ---------------- */
+
+/* POST /api/results/external-marks { sessionId, rollno, subjectId, externalMarks } */
+export async function enterExternalMarks(req, res) {
+  try {
+    const { sessionId, rollno, subjectId, externalMarks } = req.body;
+    if (!sessionId || !rollno || !subjectId || externalMarks === undefined) return res.status(400).json({ message: 'Session, rollno, subjectId and externalMarks are required' });
+
+    const subject = await Subject.findOne({ subjectId }).lean();
+    if (!subject) return res.status(404).json({ message: 'Subject not found' });
+
+    const scheme = await schemeFor(subject.semesterId);
+
+    // Update or create Marks entry with external marks
+    const doc = await Marks.findOneAndUpdate(
+      { rollno, subjectId, session: sessionId, examType: 'Final' },
+      {
+        $set: {
+          external: externalMarks,
+          status: 'Pending External'
+        }
+      },
+      { new: true, upsert: true, runValidators: true }
+    ).lean();
+
+    // Compute total = internal + external
+    const marksDoc = await Marks.findOne({ rollno, subjectId, session: sessionId, examType: 'Final' }).lean();
+    const internalMarks = marksDoc.internal || new Map();
+    const internalTotal = Array.from(internalMarks.values()).reduce((sum, val) => sum + (val || 0), 0);
+    const total = internalTotal + externalMarks;
+
+    // Calculate percentage and grade based on scheme
+    const maxPossible = scheme.components.reduce((n, c) => n + c.max, 0);
+    const percentage = maxPossible ? Math.round((total / maxPossible) * 1000) / 10 : 0;
+    const graded = gradeFor(percentage, scheme.passPercent);
+
+    // Update the Marks document with computed values
+    await Marks.findOneAndUpdate(
+      { rollno, subjectId, session: sessionId, examType: 'Final' },
+      {
+        $set: {
+          totalMarks: total,
+          percentage,
+          grade: graded.grade,
+          status: total > 0 ? 'Complete' : 'Pending External'
+        }
+      }
+    );
+
+    res.json({ message: 'External marks entered', marks: { total, percentage, grade: graded.grade, status: 'Complete' } });
+  } catch (error) {
+    sendError(res, error, 'Could not enter external marks');
+  }
+}
+
+/* POST /api/results/finalize/:semesterId { reason } */
+export async function finalizeResults(req, res) {
+  try {
+    const { semesterId } = req.params;
+    const { reason } = req.body;
+    const base = await schemeFor(semesterId);
+
+    const students = await Student.find({ semesterId }).select('rollno name -_id').lean();
+    const subjects = await Subject.find({ semesterId }).select('subjectId name credits -_id').lean();
+    const allMarks = await Marks.find({ session: semesterId, examType: 'Final' }).lean();
+
+    // Build per-student, per-subject result rows
+    const rows = [];
+    students.forEach((st) => {
+      const studentRows = [];
+      subjects.forEach((sub) => {
+        const marks = allMarks.find((m) => m.rollno === st.rollno && m.subjectId === sub.subjectId);
+        let total = 0, external = 0, internalTotal = 0, percentage = 0, grade = '';
+        let status = 'Entered';
+        let absen = false;
+
+        if (marks) {
+          const internalMarks = marks.internal || new Map();
+          internalTotal = Array.from(internalMarks.values()).reduce((sum, val) => sum + (val || 0), 0);
+          external = marks.external || 0;
+          total = internalTotal + external;
+          status = marks.status || 'Entered';
+
+          if (marks.absent) {
+            absen = true;
+            status = 'Absent';
+          } else if (marks.revaluation.status === 'Revised') {
+            total = marks.revisedMarks || total;
+            percentage = marks.revisedPercentage || percentage;
+            grade = marks.revisedGrade || grade;
+          } else {
+            const maxPossible = base.components.reduce((n, c) => n + c.max, 0);
+            percentage = maxPossible ? Math.round((total / maxPossible) * 1000) / 10 : 0;
+            const graded = gradeFor(percentage, base.passPercent);
+            grade = graded.grade;
+          }
+        }
+
+        studentRows.push({
+          subjectId: sub.subjectId,
+          name: sub.name,
+          credits: sub.credits || 0,
+          internal: internalTotal,
+          external,
+          total,
+          max: base.components.reduce((n, c) => n + c.max, 0),
+          percentage: percentage || null,
+          grade: grade || '',
+          status,
+          absent: absen
+        });
+      });
+      rows.push({ rollno: st.rollno, name: st.name, subjectRows: studentRows });
+    });
+
+    // Create publication snapshot
+    await ResultPublication.findOneAndUpdate(
+      { semesterId },
+      {
+        $set: {
+          scope: 'final',
+          published: true,
+          publishedAt: new Date(),
+          publishedBy: req.user.identifier,
+          internalSnapshot: {},
+          externalMarks: {},
+          finalTotals: {}
+        },
+        $inc: { version: 1 }
+      },
+      { new: true, upsert: true }
+    );
+
+    res.json({ message: 'Final results published', publication: { semesterId, version: 1 }, rows });
+  } catch (error) {
+    sendError(res, error, 'Could not finalize results');
+  }
+}
+
+/* ---------------- Revaluation requests ---------------- */
+
+/* POST /api/results/revaluation-request — student applies for revaluation */
+export async function applyRevaluation(req, res) {
+  try {
+    const { rollno, subjectId, sessionId, reason, components } = req.body;
+    if (!rollno || !subjectId || !sessionId || !reason) return res.status(400).json({ message: 'rollno, subjectId, sessionId and reason are required' });
+
+    const existing = await RevaluationRequest.findOne({ rollno, subjectId, sessionId });
+    if (existing) return res.status(409).json({ message: 'Revaluation request already exists for this subject' });
+
+    const doc = await RevaluationRequest.create({
+      rollno,
+      subjectId,
+      sessionId,
+      reason,
+      components: components || ['full'],
+      status: 'Pending'
+    });
+
+    res.status(201).json({ message: 'Revaluation request submitted', request: doc });
+  } catch (error) {
+    sendError(res, error, 'Could not submit revaluation request');
+  }
+}
+
+/* GET /api/results/revaluation-requests?sessionId= — list pending revaluation requests */
+export async function listRevaluationRequests(req, res) {
+  try {
+    const { sessionId } = req.query;
+    const query = {};
+    if (sessionId) query.sessionId = sessionId;
+    const requests = await RevaluationRequest.find(query)
+      .sort({ createdAt: 1 })
+      .lean();
+    res.json(requests);
+  } catch (error) {
+    sendError(res, error, 'Could not load revaluation requests');
+  }
+}
+
+/* PUT /api/results/revaluation-requests/:id/review — Exam Cell reviews request */
+export async function reviewRevaluation(req, res) {
+  try {
+    const { id } = req.params;
+    const { status, revisedMarks, revisedPercentage, revisedGrade, remark } = req.body;
+    if (!['Approved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Status must be Approved or Rejected' });
+
+    const doc = await RevaluationRequest.findByIdAndUpdate(id, {
+      $set: {
+        status,
+        reviewedBy: req.user.identifier,
+        reviewedAt: new Date(),
+        remark
+      }
+    }, { new: true, runValidators: true }).lean();
+
+    if (status === 'Approved' && revisedMarks !== undefined) {
+      // Apply revised marks to the Marks entry
+      await Marks.findOneAndUpdate(
+        { rollno: doc.rollno, subjectId: doc.subjectId, session: doc.sessionId, examType: 'Final' },
+        {
+          $set: {
+            'revaluation.requested': true,
+            'revaluation.status': 'Revised',
+            'revisedMarks': revisedMarks,
+            'revisedPercentage': revisedPercentage,
+            'revisedGrade': revisedGrade
+          }
+        }
+      );
+    }
+
+    res.json({ message: `Revaluation ${status.toLowerCase()}`, request: doc });
+  } catch (error) {
+    sendError(res, error, 'Could not review revaluation request');
   }
 }
