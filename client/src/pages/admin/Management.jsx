@@ -7,11 +7,13 @@ import {
 
 const HOD_EMPTY = { hodId: '', password: '', name: '', email: '', phone: '', departmentId: '', qualification: '' };
 const DEAN_EMPTY = { deanId: '', password: '', name: '', email: '', phone: '', qualification: '' };
+const EXAMCELL_EMPTY = { examCellId: '', password: '', name: '', email: '', phone: '', departmentId: '' };
 
 export default function Management() {
   const [tab, setTab] = useState('hods');
   const hods = useFetch('/api/hods');
   const deans = useFetch('/api/deans');
+  const examCells = useFetch('/api/exam-cells');
   const courses = useFetch('/api/courses');
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
@@ -20,13 +22,17 @@ export default function Management() {
   const [busy, setBusy] = useState(false);
 
   const isHod = tab === 'hods';
-  const endpoint = isHod ? '/api/hods' : '/api/deans';
-  const idKey = isHod ? 'hodId' : 'deanId';
-  const resource = isHod ? hods : deans;
-  const empty = isHod ? HOD_EMPTY : DEAN_EMPTY;
+  const isExamCell = tab === 'examCells';
+  const endpoint = isHod ? '/api/hods' : isExamCell ? '/api/exam-cells' : '/api/deans';
+  const idKey = isHod ? 'hodId' : isExamCell ? 'examCellId' : 'deanId';
+  const label = isHod ? 'HOD' : isExamCell ? 'Exam Cell' : 'Dean';
+  const resource = isHod ? hods : isExamCell ? examCells : deans;
+  const empty = isHod ? HOD_EMPTY : isExamCell ? EXAMCELL_EMPTY : DEAN_EMPTY;
 
-  if (hods.loading || deans.loading) return <Loading />;
-  if (hods.error || deans.error) return <ErrorBox message={hods.error || deans.error} onRetry={() => { hods.reload(); deans.reload(); }} />;
+  if (hods.loading || deans.loading || examCells.loading) return <Loading />;
+  if (hods.error || deans.error || examCells.error) {
+    return <ErrorBox message={hods.error || deans.error || examCells.error} onRetry={() => { hods.reload(); deans.reload(); examCells.reload(); }} />;
+  }
 
   const save = async (event) => {
     event.preventDefault();
@@ -58,11 +64,11 @@ export default function Management() {
   };
 
   const columns = [
-    { key: idKey, label: isHod ? 'HOD ID' : 'Dean ID' },
+    { key: idKey, label: `${label} ID` },
     { key: 'name', label: 'Name' },
     { key: 'email', label: 'Email' },
     { key: 'phone', label: 'Phone' },
-    ...(isHod ? [{ key: 'departmentId', label: 'Department' }] : []),
+    ...((isHod || isExamCell) ? [{ key: 'departmentId', label: 'Department' }] : []),
     {
       key: 'actions', label: 'Actions', render: (row) => (
         <div className="row-actions">
@@ -80,20 +86,21 @@ export default function Management() {
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
       <div className="tabs">
         <button className={isHod ? 'active' : ''} onClick={() => setTab('hods')}>Heads of Departments</button>
-        <button className={!isHod ? 'active' : ''} onClick={() => setTab('deans')}>Deans</button>
+        <button className={!isHod && !isExamCell ? 'active' : ''} onClick={() => setTab('deans')}>Deans</button>
+        <button className={isExamCell ? 'active' : ''} onClick={() => setTab('examCells')}>Exam Cell</button>
       </div>
       <div className="tab-panel">
         <div className="panel-toolbar">
           <span>{resource.data?.length || 0} records</span>
-          <button className="btn primary" onClick={() => setEditing({ ...empty })}>+ Add {isHod ? 'HOD' : 'Dean'}</button>
+          <button className="btn primary" onClick={() => setEditing({ ...empty })}>+ Add {label}</button>
         </div>
-        <DataTable columns={columns} rows={resource.data} empty={`No ${isHod ? 'HODs' : 'Deans'} yet`} />
+        <DataTable columns={columns} rows={resource.data} empty={`No ${label} accounts yet`} />
       </div>
 
       {editing && (
-        <Modal title={editing._id ? 'Edit' : `Add ${isHod ? 'HOD' : 'Dean'}`} onClose={() => setEditing(null)}>
+        <Modal title={editing._id ? 'Edit' : `Add ${label}`} onClose={() => setEditing(null)}>
           <form onSubmit={save} className="form-grid">
-            <Field label={isHod ? 'HOD ID' : 'Dean ID'}>
+            <Field label={`${label} ID`}>
               <input required value={editing[idKey] || ''} disabled={!!editing._id}
                 onChange={(e) => setEditing({ ...editing, [idKey]: e.target.value })} />
             </Field>

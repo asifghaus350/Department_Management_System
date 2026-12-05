@@ -4,6 +4,7 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
+import ExamCell from '../models/ExamCell.js';
 import { signToken } from '../middleware/auth.js';
 import { sendError } from '../utils/crud.js';
 
@@ -12,7 +13,8 @@ const ROLE_CONFIG = {
   student: { model: Student, key: 'rollno', redirect: '/student' },
   faculty: { model: Faculty, key: 'facultyId', redirect: '/faculty' },
   hod: { model: Hod, key: 'hodId', redirect: '/hod' },
-  dean: { model: Dean, key: 'deanId', redirect: '/dean' }
+  dean: { model: Dean, key: 'deanId', redirect: '/dean' },
+  examCell: { model: ExamCell, key: 'examCellId', redirect: '/exam-cell' }
 };
 
 export async function login(req, res) {

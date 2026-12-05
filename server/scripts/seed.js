@@ -46,6 +46,12 @@ import LabBooking from '../src/models/LabBooking.js';
 import ResultApproval from '../src/models/ResultApproval.js';
 import AuditLog from '../src/models/AuditLog.js';
 import DeanNotice from '../src/models/DeanNotice.js';
+import ExamCell from '../src/models/ExamCell.js';
+import ExamSession from '../src/models/ExamSession.js';
+import ExamRegistration from '../src/models/ExamRegistration.js';
+import AdmitCard from '../src/models/AdmitCard.js';
+import AdmitCardCorrection from '../src/models/AdmitCardCorrection.js';
+import Setting from '../src/models/Setting.js';
 
 dotenv.config();
 
@@ -63,13 +69,24 @@ async function seed() {
     FeeStructure, FeePayment,
     TeachingAllocation, AttendanceCorrection, AttendanceReminder, MarkSheetReview,
     HodPermission, AttendanceSession, ResultPublication,
-    School, DeanPermission, SharedFacultyRequest, ResourceRequest, LabBooking, ResultApproval, AuditLog, DeanNotice
+    School, DeanPermission, SharedFacultyRequest, ResourceRequest, LabBooking, ResultApproval, AuditLog, DeanNotice,
+    ExamCell, ExamSession, ExamRegistration, AdmitCard, AdmitCardCorrection, Setting
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
 
   // --- Admin ---
   await Admin.create({ username: 'admin', password: await hash('admin123'), name: 'Administrator', phone: '9990000000' });
+  await Setting.create({
+    key: 'global',
+    minAttendance: 75,
+    institutionName: 'Aligarh Muslim University',
+    examTitle: 'End Semester Examination',
+    examRegistrationEnabled: true,
+    admitRequireFees: true,
+    admitRequireAttendance: true,
+    admitReleaseDate: date('2026-12-01')
+  });
   await Hod.create({
     hodId: 'HD1', password: await hash('hod123'), name: 'Dr. Nadia Rahman', schoolId: 'ENG',
     email: 'nadia.rahman@manuu.edu.in', phone: '9990000001', departmentId: 'CS', schoolId: 'ENG',
@@ -88,6 +105,11 @@ async function seed() {
     deanId: 'DN1', password: await hash('dean123'), name: 'Prof. A. H. Siddiqui', schoolId: 'ENG',
     email: 'dean@manuu.edu.in', phone: '9990000002', qualification: 'Ph.D',
     address: 'Hyderabad'
+  });
+
+  await ExamCell.create({
+    examCellId: 'EC1', password: await hash('examcell123'), name: 'Exam Cell Officer',
+    email: 'examcell@manuu.edu.in', phone: '9990000004', departmentId: 'CS'
   });
 
   // --- School (Dean's assigned scope) ---
@@ -248,14 +270,79 @@ async function seed() {
     }))
   );
 
-  // --- Exams (replaces the hardcoded table) ---
+  // --- Exam session, date sheet, registrations and one issued admit card ---
+  const sessionId = 'ODD-2026-27-BT1';
+  await ExamSession.create({
+    sessionId,
+    name: 'Odd Semester Examination 2026-27',
+    academicYear: '2026-27',
+    semesterId: 'BT1',
+    courseId: 'CS',
+    registrationOpen: date('2026-11-01'),
+    registrationDeadline: date('2026-12-20'),
+    examFee: 1500,
+    backlogSubjects: [{ subjectId: 'BTCS111EST', name: 'Mathematics I (Backlog)', paperCode: 'BTCS111EST-B' }],
+    schedulePublished: true,
+    admitReleaseDate: date('2026-12-01'),
+    centre: 'Exam Hall A, Main Campus',
+    instructions: 'Reach the centre 15 minutes before reporting time. Carry this card and your college ID. Electronic devices are not allowed.',
+    status: 'Published',
+    active: true
+  });
   await Exam.create([
-    { subjectId: 'BTCS111EST', subjectName: 'Mathematics I', date: date('2026-12-03'), time: '09:00 – 12:00 AM', room: 'F24' },
-    { subjectId: 'BTCS412PCT', subjectName: 'Operating Systems', date: date('2026-12-07'), time: '09:00 – 12:00 AM', room: 'F25' },
-    { subjectId: 'BTCS101BST', subjectName: 'Physics', date: date('2026-12-12'), time: '09:00 – 12:00 AM', room: 'F24' },
-    { subjectId: 'BTCS612PCT', subjectName: 'Distributed Systems', date: date('2026-12-14'), time: '09:00 – 12:00 AM', room: 'F25' },
-    { subjectId: 'BTCS511EST', subjectName: 'Machine Learning', date: date('2026-12-18'), time: '09:00 – 12:00 AM', room: 'F24' }
+    { subjectId: 'BTCS111EST', subjectName: 'Mathematics I', sessionId, paperCode: 'BTCS111EST', reportingTime: '08:30 AM', venue: 'Exam Hall A', date: date('2026-12-03'), time: '09:00 – 12:00 AM', room: 'F24' },
+    { subjectId: 'BTCS412PCT', subjectName: 'Operating Systems', sessionId, paperCode: 'BTCS412PCT', reportingTime: '08:30 AM', venue: 'Exam Hall A', date: date('2026-12-07'), time: '09:00 – 12:00 AM', room: 'F25' },
+    { subjectId: 'BTCS101BST', subjectName: 'Physics', sessionId, paperCode: 'BTCS101BST', reportingTime: '08:30 AM', venue: 'Exam Hall A', date: date('2026-12-12'), time: '09:00 – 12:00 AM', room: 'F24' },
+    { subjectId: 'BTCS612PCT', subjectName: 'Distributed Systems', sessionId, paperCode: 'BTCS612PCT', reportingTime: '08:30 AM', venue: 'Exam Hall A', date: date('2026-12-14'), time: '09:00 – 12:00 AM', room: 'F25' },
+    { subjectId: 'BTCS511EST', subjectName: 'Machine Learning', sessionId, paperCode: 'BTCS511EST', reportingTime: '08:30 AM', venue: 'Exam Hall A', date: date('2026-12-18'), time: '09:00 – 12:00 AM', room: 'F24' }
   ]);
+  const subjectsForForm = [
+    { subjectId: 'BTCS111EST', subjectName: 'Mathematics I', paperCode: 'BTCS111EST', type: 'Regular' },
+    { subjectId: 'BTCS101BST', subjectName: 'Physics', paperCode: 'BTCS101BST', type: 'Regular' }
+  ];
+  await ExamRegistration.create(rollnos.slice(0, 5).map((rollno, i) => ({
+    rollno,
+    name: studentNames[i],
+    courseId: 'CS',
+    semesterId: 'BT1',
+    academicYear: '2026-27',
+    sessionId,
+    papers: subjectsForForm,
+    examFee: 1500,
+    status: 'Approved',
+    acknowledgementNo: `EXR-${sessionId}-${rollno}`,
+    submittedAt: date('2026-11-25'),
+    reviewedBy: 'EC1',
+    reviewedAt: date('2026-11-26'),
+    remark: 'Form verified by the Exam Cell'
+  })));
+  await AdmitCard.create({
+    rollno: rollnos[0],
+    name: studentNames[0],
+    courseId: 'CS',
+    semesterId: 'BT1',
+    sessionId,
+    version: 1,
+    status: 'Available',
+    papers: [
+      { ...subjectsForForm[0], date: date('2026-12-03'), time: '09:00 – 12:00 AM', reportingTime: '08:30 AM', venue: 'Exam Hall A' },
+      { ...subjectsForForm[1], date: date('2026-12-12'), time: '09:00 – 12:00 AM', reportingTime: '08:30 AM', venue: 'Exam Hall A' }
+    ],
+    snapshot: {
+      name: studentNames[0],
+      photo: '',
+      enrollmentNo: 'ENR2023001',
+      programme: 'Computer Science & Engineering',
+      semester: 'Semester 1',
+      session: 'Odd Semester Examination 2026-27',
+      centre: 'Exam Hall A, Main Campus',
+      institutionName: 'Aligarh Muslim University',
+      examTitle: 'End Semester Examination',
+      instructions: 'Reach the centre 15 minutes before reporting time. Carry your college ID.'
+    },
+    issuedBy: 'EC1',
+    issuedAt: date('2026-11-27')
+  });
 
   // --- Notifications ---
   await Notification.create([
@@ -365,7 +452,7 @@ async function seed() {
 
   console.log('Seed complete');
   console.log('Accounts — admin/admin123 | hod/HD1/hod123 | dean/DN1/dean123');
-  console.log('           student/2023CS001/student123 | faculty/FT1/faculty123');
+  console.log('           student/2023CS001/student123 | faculty/FT1/faculty123 | examCell/EC1/examcell123');
   await mongoose.disconnect();
 }
 

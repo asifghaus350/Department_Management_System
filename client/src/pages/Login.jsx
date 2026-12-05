@@ -9,6 +9,7 @@ const ROLES = [
   { value: 'faculty', label: 'Faculty', idLabel: 'Faculty ID', placeholder: 'e.g. FT1' },
   { value: 'hod', label: 'HOD', idLabel: 'HOD ID', placeholder: 'e.g. HD1' },
   { value: 'dean', label: 'Dean', idLabel: 'Dean ID', placeholder: 'e.g. DN1' },
+  { value: 'examCell', label: 'Exam Cell', idLabel: 'Exam Cell ID', placeholder: 'e.g. EC1' },
   { value: 'admin', label: 'Admin', idLabel: 'Username', placeholder: 'e.g. admin' }
 ];
 
@@ -16,6 +17,7 @@ const DEMO = [
   { role: 'admin', username: 'admin', password: 'admin123', label: 'Administrator', tone: 'indigo' },
   { role: 'dean', username: 'DN1', password: 'dean123', label: 'Dean', tone: 'violet' },
   { role: 'hod', username: 'HD1', password: 'hod123', label: 'HOD', tone: 'teal' },
+  { role: 'examCell', username: 'EC1', password: 'examcell123', label: 'Exam Cell', tone: 'indigo' },
   { role: 'faculty', username: 'FT1', password: 'faculty123', label: 'Faculty', tone: 'amber' },
   { role: 'student', username: '2023CS001', password: 'student123', label: 'Student', tone: 'rose' }
 ];

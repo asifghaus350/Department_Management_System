@@ -26,7 +26,12 @@ const storage = multer.diskStorage({
 const uploadSubmission = multer({ storage, limits: { fileSize: HARD_LIMIT_MB * 1024 * 1024, files: 1 } });
 
 const removeFile = (url) => {
-  if (url && url.startsWith('/uploads/')) fs.unlink(path.join(uploadDir, path.basename(url)), () => {});
+  if (!url || !url.startsWith('/uploads/')) return;
+  try {
+    fs.unlinkSync(path.join(uploadDir, path.basename(url)));
+  } catch {
+    // Already removed — nothing to do.
+  }
 };
 const endOfDay = (value) => new Date(value).setHours(23, 59, 59, 999);
 const notFound = (res) => res.status(404).json({ message: 'Assignment not found' });

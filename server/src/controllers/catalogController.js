@@ -29,7 +29,9 @@ export async function listSubjects(req, res) {
 export async function listExams(req, res) {
   try {
     const query = {};
-    if (req.user.role === 'student') {
+    if (req.query.sessionId) {
+      query.sessionId = req.query.sessionId;
+    } else if (req.user.role === 'student') {
       const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId').lean();
       const own = await Subject.find({ semesterId: student?.semesterId }).select('subjectId -_id').lean();
       query.subjectId = { $in: own.map((s) => s.subjectId) };
