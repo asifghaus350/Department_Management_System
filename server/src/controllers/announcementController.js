@@ -2,38 +2,59 @@ import Announcement from '../models/Announcement.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
+import { uploadDocuments } from '../config/upload.js';
 
 export const { update: updateAnnouncement, remove: removeAnnouncement } =
   crudHandlers(Announcement, 'content');
 
-// The notices a user is allowed to read (audience match + not expired).
+// The notices a user is allowed to read: published + not expired + targeted to
+// their school / department / programme / batch / section / subject.
 export async function audienceFilter(user) {
   let dept = user.departmentId || '';
+  let school = user.schoolId || '';
+  let programme = '';
   let batch = '';
   let section = '';
+  let subjectIds = [];
   if (user.role === 'student') {
     const student = await Student.findOne({ rollno: user.identifier })
-      .select('courseId semesterId section -_id')
+      .select('courseId schoolId semesterId section -_id')
       .lean();
     dept = student?.courseId || '';
+    school = student?.schoolId || '';
+    programme = student?.courseId || '';
     batch = student?.semesterId || '';
     section = student?.section || '';
+    // Subjects this student is enrolled in (core for semester + approved electives).
+    const Subject = (await import('../models/Subject.js')).default;
+    const ElectiveRegistration = (await import('../models/ElectiveRegistration.js')).default;
+    const [core, approved] = await Promise.all([
+      Subject.find({ semesterId: batch }).select('subjectId -_id').lean(),
+      ElectiveRegistration.find({ rollno: user.identifier, status: 'Approved' }).select('subjectId -_id').lean()
+    ]);
+    subjectIds = [...new Set([...core.map((s) => s.subjectId), ...approved.map((a) => a.subjectId)])];
   } else if (user.role === 'faculty' && !dept) {
     const faculty = await Faculty.findOne({ facultyId: user.identifier })
-      .select('departmentId -_id')
+      .select('departmentId schoolId -_id')
       .lean();
     dept = faculty?.departmentId || '';
+    school = faculty?.schoolId || '';
   }
 
   const clauses = [{ audienceScope: 'all' }];
+  if (school) clauses.push({ audienceScope: 'school', schoolId: school });
   if (dept) clauses.push({ audienceScope: 'department', departmentId: dept });
+  if (programme) clauses.push({ audienceScope: 'programme', $or: [{ programmeId: programme }, { courseId: programme }] });
   if (batch) clauses.push({ audienceScope: 'batch', batch });
   if (section) clauses.push({ audienceScope: 'section', section });
+  if (subjectIds.length) clauses.push({ audienceScope: 'subject', subjectId: { $in: subjectIds } });
   if (['admin', 'dean'].includes(user.role)) {
-    clauses.push({ audienceScope: { $in: ['department', 'batch', 'section'] } });
+    clauses.push({ audienceScope: { $in: ['school', 'department', 'programme', 'batch', 'section', 'subject'] } });
   }
+
   return {
     $and: [
+      { published: { $ne: false } },
       { $or: clauses },
       { $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gte: new Date() } }] }
     ]
@@ -53,7 +74,16 @@ export async function getAnnouncement(req, res) {
 
 export async function listAnnouncements(req, res) {
   try {
-    res.json(await Announcement.find(await audienceFilter(req.user)).sort({ date: -1, createdAt: -1 }).lean());
+    res.json(await Announcement.find(await audienceFilter(req.user)).sort({ publishDate: -1, date: -1, createdAt: -1 }).lean());
+  } catch (error) {
+    sendError(res, error, 'Could not fetch announcements');
+  }
+}
+
+// Full list for authorized staff (unfiltered by audience).
+export async function listAllAnnouncements(req, res) {
+  try {
+    res.json(await Announcement.find().sort({ publishDate: -1, date: -1, createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch announcements');
   }
@@ -61,16 +91,46 @@ export async function listAnnouncements(req, res) {
 
 export async function createAnnouncement(req, res) {
   try {
-    const { title, content, courseId, date } = req.body;
+    const { title, content, audienceScope = 'all' } = req.body;
     if (!content) return res.status(400).json({ message: 'Content is required' });
     const doc = await Announcement.create({
       title,
       content,
-      courseId,
-      date: date ? new Date(date) : new Date()
+      audienceScope,
+      schoolId: req.body.schoolId || '',
+      courseId: req.body.courseId || '',
+      programmeId: req.body.programmeId || req.body.courseId || '',
+      departmentId: req.body.departmentId || '',
+      batch: req.body.batch || '',
+      section: req.body.section || '',
+      subjectId: req.body.subjectId || '',
+      sender: req.body.sender || req.user?.identifier || '',
+      publishDate: req.body.publishDate ? new Date(req.body.publishDate) : new Date(),
+      published: req.body.published !== false,
+      date: req.body.date ? new Date(req.body.date) : new Date(),
+      expiresAt: req.body.expiresAt ? new Date(req.body.expiresAt) : null,
+      attachments: Array.isArray(req.body.attachments) ? req.body.attachments : []
     });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not create announcement');
+  }
+}
+
+// POST /api/announcements/:id/attachments — upload notice attachments
+export async function uploadNoticeAttachment(req, res) {
+  try {
+    if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
+    const doc = await Announcement.findById(req.params.id);
+    if (!doc) return res.status(404).json({ message: 'Notice not found' });
+    doc.attachments.push({
+      name: req.file.originalname,
+      file: `/uploads/${req.file.filename}`,
+      size: req.file.size
+    });
+    await doc.save();
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not upload attachment');
   }
 }

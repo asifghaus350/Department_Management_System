@@ -61,6 +61,12 @@ import StudentFees from './pages/student/Fees';
 import StudentResults from './pages/student/Results';
 import StudentProfile from './pages/student/Profile';
 import StudentRequests from './pages/student/Requests';
+import StudentNotices from './pages/student/Notices';
+import StudentPlacements from './pages/student/Placements';
+import StudentProjects from './pages/student/Projects';
+import AdminPlacements from './pages/admin/Placements';
+import AdminProjects from './pages/admin/Projects';
+import AdminServices from './pages/admin/Services';
 import ExamCellExams from './pages/examCell/Exams';
 
 import FacultyDashboard from './pages/faculty/Dashboard';
@@ -120,6 +126,9 @@ export default function App() {
         <Route path="hostel" element={<AdminHostel />} />
         <Route path="transport" element={<AdminTransport />} />
         <Route path="password-requests" element={<PasswordRequests />} />
+        <Route path="placements" element={<AdminPlacements />} />
+        <Route path="projects" element={<AdminProjects />} />
+        <Route path="services" element={<AdminServices />} />
         {commonRoutes}
       </Route>
 
@@ -142,7 +151,10 @@ export default function App() {
         <Route path="transport" element={<Transport />} />
         <Route path="profile" element={<StudentProfile />} />
         <Route path="requests" element={<StudentRequests />} />
+        <Route path="notices" element={<StudentNotices />} />
         <Route path="notifications" element={<Notifications />} />
+        <Route path="placements" element={<StudentPlacements />} />
+        <Route path="projects" element={<StudentProjects />} />
       </Route>
 
       <Route path="/faculty" element={<ProtectedRoute roles={['faculty']}><Layout role="faculty" /></ProtectedRoute>}>

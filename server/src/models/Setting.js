@@ -17,7 +17,17 @@ const settingSchema = new mongoose.Schema(
     examTitle: { type: String, trim: true, default: 'End Semester Examination' },
     institutionName: { type: String, trim: true, default: 'Department Management System' },
     // Shown to students when online payment is not available (bank details, UPI ID, counter hours).
-    feePaymentInfo: { type: String, trim: true, default: '' }
+    feePaymentInfo: { type: String, trim: true, default: '' },
+    // Student services the college has enabled. Disabled services are hidden
+    // from the student portal (no dead links).
+    services: {
+      library: { type: Boolean, default: true },
+      placements: { type: Boolean, default: false },
+      projects: { type: Boolean, default: false },
+      certificates: { type: Boolean, default: true },
+      hostel: { type: Boolean, default: false },
+      transport: { type: Boolean, default: false }
+    }
   },
   { timestamps: true }
 );

@@ -13,6 +13,13 @@ const notificationSchema = new mongoose.Schema(
     // When set, only this user (rollno / facultyId…) sees the notification.
     recipient: { type: String, default: '', trim: true },
     createdBy: { type: String, trim: true },
+    // Category drives the icon and deep link (class reschedule, fee verification,
+    // admit card issue, result publication, request decision).
+    category: {
+      type: String,
+      enum: ['general', 'class-reschedule', 'fee-verification', 'admit-card', 'result', 'request', 'notice'],
+      default: 'general'
+    },
     // Optional deep link to the exact record (exam form, admit card, request).
     link: { type: String, trim: true, default: '' },
     recordId: { type: String, trim: true, default: '' },

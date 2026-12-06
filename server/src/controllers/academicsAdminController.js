@@ -16,14 +16,14 @@ const notFound = (res, what) => res.status(404).json({ message: `${what} not fou
 
 const exact = (v) => new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
 
-async function notifyStudents(semesterId, filter, title, message, createdBy) {
+async function notifyStudents(semesterId, filter, title, message, createdBy, category = 'general', link = '', recordId = '') {
   const query = { semesterId };
   if (filter.section) query.section = exact(filter.section);
   if (filter.labGroup) query.labGroup = exact(filter.labGroup);
   const students = await Student.find(query).select('rollno -_id').lean();
   if (!students.length) return;
   await Notification.insertMany(students.map((s) => ({
-    title, message, audience: 'student', recipient: s.rollno, createdBy
+    title, message, audience: 'student', recipient: s.rollno, createdBy, category, link, recordId
   })));
 }
 
@@ -135,7 +135,8 @@ export async function saveTimetableChange(req, res) {
         : [update.roomno && `will be held in room ${update.roomno}`, update.substituteFacultyName && `will be taken by ${update.substituteFacultyName}`]
           .filter(Boolean).join(' and ');
     await notifyStudents(slot.semesterId, { section: slot.section, labGroup: slot.labGroup },
-      `Timetable change: ${subject?.name || slot.subjectId || 'class'}`, `${label} ${what}. ${reason}`, req.user.identifier);
+      `Timetable change: ${subject?.name || slot.subjectId || 'class'}`, `${label} ${what}. ${reason}`, req.user.identifier,
+      'class-reschedule', `/student/timetable?change=${encodeURIComponent(String(doc._id))}`, String(doc._id));
 
     res.status(201).json(doc);
   } catch (error) {

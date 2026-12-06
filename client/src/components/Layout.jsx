@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import useServices from '../api/useServices';
 import NotificationBell from './NotificationBell';
 
 const NAVIGATION = {
@@ -27,6 +28,9 @@ const NAVIGATION = {
     ] },
     { label: 'Operations', links: [
       { to: '/admin/fees', label: 'Fees', icon: '₹' },
+      { to: '/admin/placements', label: 'Placements', icon: '◈' },
+      { to: '/admin/projects', label: 'Projects', icon: '◇' },
+      { to: '/admin/services', label: 'Services Setup', icon: '⚙' },
       { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
       { to: '/admin/reports', label: 'Reports', icon: '◫' },
       { to: '/admin/events', label: 'Events', icon: '▣' },
@@ -55,6 +59,7 @@ const NAVIGATION = {
     ] },
     { label: 'Notices & Requests', links: [
       { to: '/student/notifications', label: 'Notifications', icon: '✦' },
+      { to: '/student/notices', label: 'Notices', icon: '▤' },
       { to: '/student/requests', label: 'My Requests', icon: '⇄' },
       { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
       { to: '/student/events', label: 'Events', icon: '▣' },
@@ -65,6 +70,8 @@ const NAVIGATION = {
     ] },
     { label: 'Student Services', links: [
       { to: '/student/library', label: 'Library', icon: '▤' },
+      { to: '/student/placements', label: 'Placements', icon: '◈' },
+      { to: '/student/projects', label: 'Projects', icon: '◇' },
       { to: '/student/certificates', label: 'Certificates', icon: '▣' },
       { to: '/student/hostel', label: 'Hostel', icon: '⌂' },
       { to: '/student/transport', label: 'Transport', icon: '▣' }
@@ -142,7 +149,25 @@ export default function Layout({ role }) {
   const menuButton = useRef(null);
   const closeButton = useRef(null);
   const nav = NAVIGATION[role] || [];
-  const groups = nav[0]?.links ? nav : [{ links: nav }];
+  const { services } = useServices();
+  // Map service nav paths to the service flag that controls them.
+  const SERVICE_PATHS = {
+    '/student/library': 'library',
+    '/student/placements': 'placements',
+    '/student/projects': 'projects',
+    '/student/certificates': 'certificates',
+    '/student/hostel': 'hostel',
+    '/student/transport': 'transport'
+  };
+  const groups = (nav[0]?.links ? nav : [{ links: nav }])
+    .map((group) => ({
+      ...group,
+      links: (group.links || []).filter((item) => {
+        const key = SERVICE_PATHS[item.to];
+        return !key || services[key] !== false;
+      })
+    }))
+    .filter((group) => group.links.length > 0);
 
   useEffect(() => {
     document.body.classList.toggle('dark-theme', dark);

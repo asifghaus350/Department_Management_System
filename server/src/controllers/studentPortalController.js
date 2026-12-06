@@ -333,37 +333,69 @@ const PROFILE_FIELD_LABEL = {
   academicRecord: 'Academic record correction'
 };
 
+// Routing: who is responsible for the next action on each request kind.
 const NEXT_ROLE = {
   profile: 'Department office',
   leave: 'HOD / Admin',
   certificate: 'Department office',
   elective: 'Head of Department',
-  fee: 'Accounts Office'
+  fee: 'Accounts Office',
+  admitCard: 'Exam Cell',
+  revaluation: 'Exam Cell'
 };
 
 export async function collectRequests(user) {
-  const [profile, leave, certificates, electives] = await Promise.all([
+  const [
+    profile, leave, certificates, electives, admissionCorrections, revaluations
+  ] = await Promise.all([
     ProfileChangeRequest.find({ userId: user.id, role: 'student' }).sort({ createdAt: -1 }).lean(),
     LeaveRequest.find({ applicantId: user.identifier, role: 'student' }).sort({ createdAt: -1 }).lean(),
     CertificateRequest.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean(),
-    ElectiveRegistration.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean()
+    ElectiveRegistration.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean(),
+    (await import('../models/AdmitCardCorrection.js')).default.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean(),
+    (await import('../models/RevaluationRequest.js')).default.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean()
   ]);
   const attendanceRequests = await AttendanceCorrection.find({ rollno: user.identifier, raisedBy: 'student' })
     .sort({ createdAt: -1 }).lean();
   const feeComplaints = await FeeComplaint.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean();
+  const threads = await (await import('../models/RequestThread.js')).default.find({ rollno: user.identifier }).lean();
+  const threadMap = Object.fromEntries(threads.map((t) => [`${t.kind}:${t.reference}`, t.messages || []]));
   const FEE_STATUS = { Open: 'pending', 'In review': 'pending', Resolved: 'resolved', Rejected: 'rejected' };
   const electiveNames = Object.fromEntries(
     (await Subject.find({ subjectId: { $in: electives.map((e) => e.subjectId) } }).select('subjectId name -_id').lean())
       .map((s) => [s.subjectId, s.name])
   );
   const norm = (status) => String(status || '').toLowerCase();
-  const open = (status) => norm(status) === 'pending';
+  const open = (status) => ['pending', 'in review', 'open', 'under review'].includes(norm(status));
+  const ref = (prefix, id) => `${prefix}-${String(id).slice(-6).toUpperCase()}`;
+
+  // decision history from an existing history array, or built from the decision fields
+  const history = (r, fallback) => Array.isArray(r.history) && r.history.length
+    ? r.history.map((h) => ({
+      action: h.action || '', reason: h.reason || '', user: h.user || r.reviewedBy || '',
+      comment: h.remark || h.reason || '', at: h.at || r.reviewedAt || r.createdAt
+    }))
+    : (r.reviewedAt || r.handledAt || ['Resolved', 'Rejected', 'Approved'].includes(r.status)
+      ? [{
+        action: `Decision: ${r.status}`,
+        reason: '',
+        user: r.reviewedBy || r.handledBy || '',
+        comment: r.reviewNote || r.remark || r.response || '',
+        at: r.reviewedAt || r.handledAt || r.updatedAt || r.createdAt
+      }]
+      : []);
+
+  const row = (base) => ({
+    ...base,
+    thread: threadMap[`${base.kind}:${base.reference}`] || [],
+    history: base.history || []
+  });
 
   return [
-    ...profile.map((r) => ({
+    ...profile.map((r) => row({
       id: r._id,
       kind: 'profile',
-      reference: r.reference || `PCR-${String(r._id).slice(-6).toUpperCase()}`,
+      reference: r.reference || ref('PCR', r._id),
       title: PROFILE_FIELD_LABEL[r.field] || `Profile change: ${r.field}`,
       detail: r.field === 'photo' ? 'New photo submitted' : `${r.currentValue || '—'} → ${r.requestedValue}`,
       status: norm(r.status),
@@ -372,12 +404,13 @@ export async function collectRequests(user) {
       reviewer: r.reviewedBy || '',
       comment: r.reviewNote || '',
       decidedAt: r.reviewedAt || null,
+      history: history(r),
       link: '/student/profile#corrections'
     })),
-    ...leave.map((r) => ({
+    ...leave.map((r) => row({
       id: r._id,
       kind: 'leave',
-      reference: `LV-${String(r._id).slice(-6).toUpperCase()}`,
+      reference: ref('LV', r._id),
       title: `${r.type} request`,
       detail: `${new Date(r.fromDate).toLocaleDateString('en-IN')} – ${new Date(r.toDate).toLocaleDateString('en-IN')}`,
       status: norm(r.status),
@@ -386,12 +419,13 @@ export async function collectRequests(user) {
       reviewer: r.reviewedBy || '',
       comment: r.remark || '',
       decidedAt: r.reviewedAt || null,
+      history: history(r),
       link: '/student/leave'
     })),
-    ...certificates.map((r) => ({
+    ...certificates.map((r) => row({
       id: r._id,
       kind: 'certificate',
-      reference: `CR-${String(r._id).slice(-6).toUpperCase()}`,
+      reference: ref('CR', r._id),
       title: r.type,
       detail: r.purpose || '',
       status: norm(r.status),
@@ -400,12 +434,13 @@ export async function collectRequests(user) {
       reviewer: r.reviewedBy || '',
       comment: r.remark || '',
       decidedAt: r.reviewedAt || r.issuedAt || null,
+      history: history(r),
       link: '/student/certificates'
     })),
-    ...attendanceRequests.map((r) => ({
+    ...attendanceRequests.map((r) => row({
       id: r._id,
       kind: 'attendance',
-      reference: `AC-${String(r._id).slice(-6).toUpperCase()}`,
+      reference: ref('AC', r._id),
       title: `Attendance correction · ${r.subjectId}`,
       detail: `${new Date(r.attendanceDate).toISOString().slice(0, 10)}: ${r.oldStatus} → ${r.newStatus}`,
       status: norm(r.status),
@@ -414,12 +449,13 @@ export async function collectRequests(user) {
       reviewer: r.reviewedBy || '',
       comment: r.remark || r.facultyRemark || '',
       decidedAt: r.reviewedAt || null,
+      history: history(r),
       link: '/student/attendance#corrections'
     })),
-    ...electives.map((r) => ({
+    ...electives.map((r) => row({
       id: r._id,
       kind: 'elective',
-      reference: `EL-${String(r._id).slice(-6).toUpperCase()}`,
+      reference: ref('EL', r._id),
       title: `Elective: ${electiveNames[r.subjectId] || r.subjectId}`,
       detail: `${r.subjectId}${r.electiveGroup ? ` · ${r.electiveGroup}` : ''}`,
       status: norm(r.status),
@@ -428,9 +464,10 @@ export async function collectRequests(user) {
       reviewer: r.reviewedBy || '',
       comment: r.remark || '',
       decidedAt: r.reviewedAt || null,
+      history: history(r),
       link: '/student/subjects#electives'
     })),
-    ...feeComplaints.map((r) => ({
+    ...feeComplaints.map((r) => row({
       id: r._id,
       kind: 'fee',
       reference: r.reference,
@@ -442,7 +479,38 @@ export async function collectRequests(user) {
       reviewer: r.handledBy || '',
       comment: r.response || '',
       decidedAt: ['Resolved', 'Rejected'].includes(r.status) ? r.handledAt : null,
+      history: history(r),
       link: '/student/fees#complaints'
+    })),
+    ...admissionCorrections.map((r) => row({
+      id: r._id,
+      kind: 'admitCard',
+      reference: r.reference,
+      title: `Admit card correction · ${r.field}`,
+      detail: `${r.currentValue || '—'} → ${r.requestedValue || '—'}${r.reason ? ` · ${r.reason}` : ''}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? NEXT_ROLE.admitCard : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.remark || '',
+      decidedAt: r.reviewedAt || null,
+      history: history(r),
+      link: '/student/exams?tab=requests'
+    })),
+    ...revaluations.map((r) => row({
+      id: r._id,
+      kind: 'revaluation',
+      reference: ref('RV', r._id),
+      title: `Marks review · ${r.subjectId}`,
+      detail: `${r.reason}${r.components?.length ? ` · ${r.components.join(', ')}` : ''}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: open(r.status) ? NEXT_ROLE.revaluation : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.remark || '',
+      decidedAt: r.reviewedAt || null,
+      history: history(r),
+      link: '/student/results'
     }))
   ].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
 }
