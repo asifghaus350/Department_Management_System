@@ -1,11 +1,15 @@
 import { useState } from 'react';
+import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
-import { Badge, Card, DataTable, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
+import { Alert, Badge, Card, DataTable, Empty, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
+import { fmtDate } from '../../utils/format';
 
 export default function StudentLibrary() {
   const books = useFetch('/api/library/books');
-  const issues = useFetch('/api/library/issues');
+  const issues = useFetch('/api/student/library');
   const [search, setSearch] = useState('');
+  const [message, setMessage] = useState('');
+  const [busyId, setBusyId] = useState('');
 
   if (books.loading || issues.loading) return <Loading />;
   if (books.error) return <ErrorBox message={books.error} onRetry={books.reload} />;
@@ -14,9 +18,32 @@ export default function StudentLibrary() {
     !search || `${book.title} ${book.author || ''} ${book.isbn || ''} ${book.category || ''}`.toLowerCase().includes(search.toLowerCase())
   );
 
+  const returnBook = async (id) => {
+    setBusyId(id); setMessage('');
+    try {
+      const res = await api.post(`/api/student/library/return/${id}`);
+      setMessage(res.data.lateDays ? `Returned with ₹${res.data.fine} late fine` : 'Book returned');
+      issues.reload();
+    } catch (err) {
+      setMessage(apiMessage(err, 'Could not return book'));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const summary = issues.data?.summary || {};
+
   return (
     <>
-      <PageHeader title="Library" subtitle="Browse books and view your issued books" />
+      <PageHeader title="Library" subtitle="Browse books, issued books, due dates and returns" />
+      <Alert type="success" message={message} onClose={() => setMessage('')} />
+
+      <div className="stat-grid three exam-stats">
+        <StatCard label="Issued" value={summary.issued || 0} hint="Currently with you" tone="primary" />
+        <StatCard label="Overdue" value={summary.overdue || 0} hint="Return immediately" tone={summary.overdue ? 'rose' : 'teal'} />
+        <StatCard label="Returned" value={summary.returned || 0} hint="Your history" tone="neutral" />
+      </div>
+
       <Card className="form-card" style={{ marginBottom: 16 }}>
         <input placeholder="Search by title, author, ISBN or category…" value={search} onChange={(e) => setSearch(e.target.value)} />
       </Card>
@@ -45,10 +72,23 @@ export default function StudentLibrary() {
         <DataTable
           columns={[
             { key: 'title', label: 'Book' },
-            { key: 'issueDate', label: 'Issued', render: (r) => new Date(r.issueDate).toLocaleDateString() },
-            { key: 'dueDate', label: 'Due', render: (r) => new Date(r.dueDate).toLocaleDateString() },
-            { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Returned' ? 'success' : 'primary'}>{r.status}</Badge> },
-            { key: 'fine', label: 'Fine', render: (r) => r.fine ? `₹${r.fine}` : '—' }
+            { key: 'issueDate', label: 'Issued', render: (r) => fmtDate(r.issueDate) },
+            { key: 'dueDate', label: 'Due', render: (r) => fmtDate(r.dueDate) },
+            {
+              key: 'status', label: 'Status', render: (r) => (
+                <Badge tone={r.statusLabel === 'Overdue' ? 'danger' : r.statusLabel === 'Returned' ? 'success' : 'primary'}>
+                  {r.statusLabel}{r.overdue ? ` · ${r.fine || 0} fine` : ''}
+                </Badge>
+              )
+            },
+            { key: 'fine', label: 'Fine', render: (r) => r.fine ? `₹${r.fine}` : '—' },
+            {
+              key: 'actions', label: 'Return', render: (r) => r.status === 'Issued' ? (
+                <button className="btn small primary" disabled={!!busyId} onClick={() => returnBook(r._id)}>
+                  {busyId === r._id ? 'Returning…' : 'Return'}
+                </button>
+              ) : '—'
+            }
           ]}
           rows={issues.data?.rows}
           empty="You have not borrowed any books"

@@ -6,20 +6,28 @@ import {
   Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader
 } from '../components/UI';
 
-const TYPES = ['Bonafide', 'Transfer Certificate', 'Migration Certificate', 'Character Certificate'];
+const FALLBACK_TYPES = [
+  { type: 'Bonafide', description: 'Proof of enrolment', requirements: ['Active enrolment', 'No pending fees'] },
+  { type: 'Transfer Certificate', description: 'Issued when leaving', requirements: ['No dues', 'No library books'] },
+  { type: 'Migration Certificate', description: 'For university transfer', requirements: ['Passed final semester'] },
+  { type: 'Character Certificate', description: 'Certificate of conduct', requirements: ['Active enrolment'] }
+];
 
 export default function Certificates() {
   const { user } = useAuth();
   const isStudent = user.role === 'student';
   const requests = useFetch('/api/certificates');
+  const options = useFetch(isStudent ? '/api/student/certificates/options' : '', isStudent);
   const [form, setForm] = useState({ type: 'Bonafide', purpose: '' });
   const [reviewing, setReviewing] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  if (requests.loading) return <Loading />;
+  if (requests.loading || (isStudent && options.loading)) return <Loading />;
   if (requests.error) return <ErrorBox message={requests.error} onRetry={requests.reload} />;
+
+  const types = options.data?.length ? options.data : FALLBACK_TYPES;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -44,12 +52,11 @@ export default function Certificates() {
   };
 
   const statusBadge = (status) => (
-    <Badge tone={status === 'Issued' ? 'success' : status === 'Rejected' ? 'warning' : status === 'Approved' ? 'primary' : 'neutral'}>{status}</Badge>
+    <Badge tone={status === 'Issued' ? 'success' : status === 'Rejected' ? 'danger' : status === 'Approved' ? 'primary' : 'warning'}>{status}</Badge>
   );
 
   const columns = [
-    { key: 'rollno', label: 'Roll no' },
-    { key: 'studentName', label: 'Student' },
+    ...(isStudent ? [] : [{ key: 'rollno', label: 'Roll no' }, { key: 'studentName', label: 'Student' }]),
     { key: 'type', label: 'Certificate' },
     { key: 'purpose', label: 'Purpose' },
     { key: 'status', label: 'Status', render: (r) => statusBadge(r.status) },
@@ -58,9 +65,9 @@ export default function Certificates() {
       key: 'actions', label: 'Actions', render: (r) => (
         <div className="row-actions">
           {['Approved', 'Issued'].includes(r.status) && (
-            <a className="btn small ghost" href={`/api/certificates/${r._id}/print`} target="_blank" rel="noreferrer">Print</a>
+            <a className="btn small primary" href={`/api/certificates/${r._id}/print`} target="_blank" rel="noreferrer">Download PDF</a>
           )}
-          {!isStudent && r.status !== 'Issued' && <button className="btn small primary" onClick={() => setReviewing(r)}>Review</button>}
+          {!isStudent && r.status !== 'Issued' && <button className="btn small ghost" onClick={() => setReviewing(r)}>Review</button>}
         </div>
       )
     }
@@ -68,25 +75,44 @@ export default function Certificates() {
 
   return (
     <>
-      <PageHeader title="Certificate requests" subtitle={isStudent ? 'Request bonafide, TC and other certificates' : 'Review certificate requests from students'} />
+      <PageHeader title="Certificates" subtitle={isStudent ? 'Available certificates, requirements and status' : 'Review certificate requests'} />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={error} onClose={() => setError('')} />
 
       {isStudent && (
-        <Card className="form-card">
-          <form onSubmit={submit} className="form-grid">
-            <Field label="Certificate type">
-              <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-                {TYPES.map((t) => <option key={t}>{t}</option>)}
-              </select>
-            </Field>
-            <Field label="Purpose"><input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} placeholder="e.g. Passport application" /></Field>
-            <div className="form-actions"><button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Request certificate'}</button></div>
-          </form>
-        </Card>
+        <>
+          <Card className="form-card" style={{ marginBottom: 16 }}>
+            <div className="card-title"><h2>Available certificates</h2><span>Choose a type to apply</span></div>
+            <div className="certificate-types">
+              {types.map((t) => (
+                <button
+                  key={t.type}
+                  className={`certificate-type ${form.type === t.type ? 'selected' : ''}`}
+                  onClick={() => setForm({ ...form, type: t.type })}
+                >
+                  <strong>{t.type}</strong>
+                  <small>{t.description}</small>
+                  <ul>{t.requirements.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          <Card className="form-card">
+            <form onSubmit={submit} className="form-grid">
+              <Field label="Certificate type">
+                <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+                  {types.map((t) => <option key={t.type} value={t.type}>{t.type}</option>)}
+                </select>
+              </Field>
+              <Field label="Purpose"><input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} placeholder="e.g. Passport application" /></Field>
+              <div className="form-actions"><button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Request certificate'}</button></div>
+            </form>
+          </Card>
+        </>
       )}
 
-      <Card>
+      <Card style={{ marginTop: 16 }}>
         <div className="card-title"><h2>{isStudent ? 'My requests' : 'All requests'}</h2><span>{requests.data?.length || 0} total</span></div>
         <DataTable columns={columns} rows={requests.data} empty="No certificate requests yet" />
       </Card>
@@ -95,7 +121,7 @@ export default function Certificates() {
         <Modal title={`Review — ${reviewing.type}`} onClose={() => setReviewing(null)}>
           <p>{reviewing.studentName} ({reviewing.rollno}) · {reviewing.purpose || 'No purpose given'}</p>
           <div className="form-actions">
-            <button className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>
+            <button type="button" className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>
             <button className="btn danger-ghost" onClick={() => review('Rejected')}>Reject</button>
             <button className="btn ghost" onClick={() => review('Approved')}>Approve</button>
             <button className="btn primary" onClick={() => review('Issued')}>Approve & issue</button>

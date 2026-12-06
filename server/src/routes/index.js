@@ -24,8 +24,10 @@ import {
 import { listAllotments, createAllotment, removeAllotment } from '../controllers/allotmentController.js';
 import { listTimetable, listFacultyTimetable, createSlot, removeSlot } from '../controllers/timetableController.js';
 import {
-  listAnnouncements, createAnnouncement, getAnnouncement, updateAnnouncement, removeAnnouncement
+  listAnnouncements, listAllAnnouncements, createAnnouncement, getAnnouncement,
+  updateAnnouncement, removeAnnouncement, uploadNoticeAttachment
 } from '../controllers/announcementController.js';
+import { getThread, replyToThread } from '../controllers/requestThreadController.js';
 import {
   listAttendance, studentsForSubject, submitAttendance,
   listAllAttendance, updateAttendanceRecord, deleteAttendanceRecord
@@ -103,6 +105,11 @@ import {
 import {
   listBooks, books, issueBook, returnBook, listIssues, libraryStats
 } from '../controllers/libraryController.js';
+import {
+  enabledServices, myLibrary, returnMyBook, certificateOptions,
+  myPlacements, applyToDrive, listDrives, saveDrive, listApplications, updateApplicationStatus,
+  myProjects, submitProject, listProjects, saveProject, reviewSubmission
+} from '../controllers/studentServicesController.js';
 import {
   rooms, listRooms, allocateRoom, deallocateRoom, listAllocations,
   createComplaint, listComplaints, resolveComplaint, hostelStats
@@ -245,10 +252,16 @@ router.delete('/timetable/:id', admin, removeSlot);
 
 // Announcements
 router.get('/announcements', listAnnouncements);
+router.get('/announcements/all', leadership, listAllAnnouncements);
 router.get('/announcements/:id', getAnnouncement);
 router.post('/announcements', leadership, createAnnouncement);
+router.post('/announcements/:id/attachments', leadership, uploadDocuments.single('file'), uploadNoticeAttachment);
 router.put('/announcements/:id', leadership, updateAnnouncement);
 router.delete('/announcements/:id', leadership, removeAnnouncement);
+
+// Request clarification threads — owner (student) or reviewer can reply.
+router.get('/requests/:kind/:reference/thread', getThread);
+router.post('/requests/:kind/:reference/reply', replyToThread);
 
 // Attendance
 router.get('/attendance/students', faculty, studentsForSubject);
@@ -452,6 +465,29 @@ router.get('/library/stats', requireRole('admin', 'hod', 'dean'), libraryStats);
 router.get('/library/issues', listIssues);
 router.post('/library/issue', requireRole('admin', 'hod'), issueBook);
 router.post('/library/return/:id', requireRole('admin', 'hod'), returnBook);
+
+// Student services — enabled services + student views/actions
+router.get('/services', enabledServices);
+router.get('/student/library', student, myLibrary);
+router.post('/student/library/return/:id', student, returnMyBook);
+router.get('/student/certificates/options', student, certificateOptions);
+router.get('/student/placements', student, myPlacements);
+router.post('/student/placements/:driveId/apply', student, applyToDrive);
+router.get('/student/projects', student, myProjects);
+router.post('/student/projects/:projectId/submissions', student, uploadDocuments.single('file'), submitProject);
+
+// Placement cell (admin) — drives and applications
+router.get('/admin/placements', admin, listDrives);
+router.post('/admin/placements', admin, saveDrive);
+router.put('/admin/placements/:id', admin, saveDrive);
+router.get('/admin/placements/applications', admin, listApplications);
+router.put('/admin/placements/applications/:id/status', admin, updateApplicationStatus);
+
+// Projects (admin/faculty) — assignment and guide feedback
+router.get('/admin/projects', requireRole('admin', 'faculty', 'hod'), listProjects);
+router.post('/admin/projects', requireRole('admin', 'hod'), saveProject);
+router.put('/admin/projects/:id', requireRole('admin', 'hod'), saveProject);
+router.put('/admin/projects/submissions/:id/review', requireRole('admin', 'faculty', 'hod'), reviewSubmission);
 
 // Hostel
 router.get('/hostel/rooms', listRooms);

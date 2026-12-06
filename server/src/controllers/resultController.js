@@ -7,6 +7,7 @@ import Faculty from '../models/Faculty.js';
 import FacultySubject from '../models/FacultySubject.js';
 import ResultPublication from '../models/ResultPublication.js';
 import RevaluationRequest from '../models/RevaluationRequest.js';
+import Notification from '../models/Notification.js';
 import { defaultScheme, evaluateEntry, gpa, gradeFor, GRADE_SCALE } from '../utils/grades.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
@@ -117,6 +118,22 @@ export async function publishResults(req, res) {
       },
       { new: true, upsert: true }
     ).lean();
+    if (published) {
+      // Notify every student of the semester; the link opens the exact result.
+      const students = await Student.find({ semesterId }).select('rollno -_id').lean();
+      if (students.length) {
+        await Notification.insertMany(students.map((s) => ({
+          title: 'Result published',
+          message: `Your result for ${semesterId} has been published. View your marks and grade card.`,
+          audience: 'student',
+          recipient: s.rollno,
+          category: 'result',
+          link: `/student/results?semesterId=${encodeURIComponent(semesterId)}`,
+          recordId: semesterId,
+          createdBy: req.user.identifier
+        })));
+      }
+    }
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update publishing');

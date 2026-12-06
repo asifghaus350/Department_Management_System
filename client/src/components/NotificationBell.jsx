@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api from '../api/http';
 import useFetch from '../api/useFetch';
 import { useAuth } from '../context/AuthContext';
@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 export default function NotificationBell() {
   const { user } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const { data, setData, reload } = useFetch('/api/notifications');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
@@ -59,6 +60,8 @@ export default function NotificationBell() {
     } catch {
       // ignore
     }
+    // Open the exact record linked from the notification.
+    if (item.link) navigate(item.link);
   };
 
   return (

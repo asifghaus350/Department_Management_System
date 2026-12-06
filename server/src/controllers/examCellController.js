@@ -34,13 +34,14 @@ function sessionFields(body) {
   };
 }
 
-async function notify(rollno, title, message, link) {
+async function notify(rollno, title, message, link, category = 'general') {
   await Notification.create({
     title,
     message,
     audience: 'student',
     recipient: rollno,
     link: link || '',
+    category,
     createdBy: 'exam-cell'
   });
 }
@@ -293,7 +294,8 @@ export async function issueAdmit(req, res) {
       blockersExist
         ? `Your admit card for ${session.name} is on hold: ${blockers.join('; ')}`
         : `Your admit card for ${session.name} is now available (version ${version}).`,
-      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
+      'admit-card'
     );
     res.status(201).json(doc);
   } catch (error) {
@@ -338,7 +340,8 @@ export async function reissueAdmit(req, res) {
       rollno,
       'Admit card reissued',
       `A revised admit card (version ${doc.version}) is available for ${session.name}.`,
-      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
+      'admit-card'
     );
     res.status(201).json(doc);
   } catch (error) {

@@ -19,8 +19,8 @@ const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
 const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
 const isId = (id) => mongoose.isValidObjectId(id);
 
-async function notify(rollno, title, message, createdBy) {
-  await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy });
+async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '') {
+  await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId });
 }
 
 // How a payment row is shown to the student.
@@ -266,7 +266,7 @@ export async function recordPayment(req, res) {
       verifiedBy: req.user.identifier,
       verifiedAt: new Date()
     });
-    await notify(rollno, 'Fee payment received', `Rs ${doc.amount} received by the Accounts Office. Receipt ${doc.receiptNo}.`, req.user.identifier);
+    await notify(rollno, 'Fee payment received', `Rs ${doc.amount} received by the Accounts Office. Receipt ${doc.receiptNo}.`, req.user.identifier, 'fee-verification', `/student/fees?receipt=${doc._id}`, String(doc._id));
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not record payment');
@@ -787,7 +787,7 @@ export async function respondComplaint(req, res) {
       { new: true }
     ).lean();
     if (!doc) return res.status(409).json({ message: 'This complaint is already closed' });
-    await notify(doc.rollno, `Fee complaint ${status.toLowerCase()}`, `${doc.reference}: ${response || 'Accounts Office is looking into it.'}`, req.user.identifier);
+    await notify(doc.rollno, `Fee complaint ${status.toLowerCase()}`, `${doc.reference}: ${response || 'Accounts Office is looking into it.'}`, req.user.identifier, 'request', `/student/requests?ref=${encodeURIComponent(doc.reference)}`, doc.reference);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update complaint');

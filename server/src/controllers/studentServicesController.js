@@ -1,0 +1,423 @@
+import mongoose from 'mongoose';
+import Student from '../models/Student.js';
+import Faculty from '../models/Faculty.js';
+import Book from '../models/Book.js';
+import BookIssue from '../models/BookIssue.js';
+import CertificateRequest from '../models/CertificateRequest.js';
+import PlacementDrive from '../models/PlacementDrive.js';
+import PlacementApplication from '../models/PlacementApplication.js';
+import Project from '../models/Project.js';
+import ProjectSubmission from '../models/ProjectSubmission.js';
+import Notification from '../models/Notification.js';
+import { getSettings } from '../utils/settings.js';
+import { loadStudent } from './studentPortalController.js';
+import { sendError } from '../utils/crud.js';
+
+const isId = (id) => mongoose.isValidObjectId(id);
+
+// Which services are enabled for the current college. Students never get a
+// link to a service that is switched off.
+export async function enabledServices(req, res) {
+  try {
+    const settings = await getSettings();
+    res.json(settings.services || {});
+  } catch (error) {
+    sendError(res, error, 'Could not load enabled services');
+  }
+}
+
+/* ---------------- Library ---------------- */
+
+// GET /api/student/library — issued books with computed overdue / due status
+export async function myLibrary(req, res) {
+  try {
+    const settings = await getSettings();
+    if (settings.services?.library === false) return res.status(403).json({ message: 'Library service is not enabled' });
+    const rows = await BookIssue.find({ memberId: req.user.identifier, memberRole: 'student' })
+      .sort({ issueDate: -1 }).lean();
+    const now = new Date();
+    const enriched = rows.map((r) => {
+      const overdue = r.status === 'Issued' && new Date(r.dueDate) < now;
+      const daysLeft = r.status === 'Issued' ? Math.ceil((new Date(r.dueDate) - now) / 86400000) : null;
+      return {
+        ...r,
+        overdue,
+        daysLeft,
+        statusLabel: r.status === 'Returned' ? 'Returned' : overdue ? 'Overdue' : 'Issued'
+      };
+    });
+    res.json({
+      rows: enriched,
+      summary: {
+        issued: enriched.filter((r) => r.status === 'Issued').length,
+        overdue: enriched.filter((r) => r.overdue).length,
+        returned: enriched.filter((r) => r.status === 'Returned').length
+      }
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load library record');
+  }
+}
+
+// POST /api/student/library/return/:id — student returns their own book
+export async function returnMyBook(req, res) {
+  try {
+    if (!isId(req.params.id)) return res.status(404).json({ message: 'Issue record not found' });
+    const settings = await getSettings();
+    if (settings.services?.library === false) return res.status(403).json({ message: 'Library service is not enabled' });
+    const issue = await BookIssue.findOne({ _id: req.params.id, memberId: req.user.identifier, memberRole: 'student' });
+    if (!issue) return res.status(404).json({ message: 'Issue record not found' });
+    if (issue.status === 'Returned') return res.status(400).json({ message: 'Book already returned' });
+
+    const returnDate = new Date();
+    const lateDays = Math.max(0, Math.ceil((returnDate - new Date(issue.dueDate)) / 86400000));
+    issue.status = 'Returned';
+    issue.returnDate = returnDate;
+    issue.fine = lateDays * 10;
+    await issue.save();
+    await Book.findByIdAndUpdate(issue.bookId, { $inc: { available: 1 } });
+    res.json({ ...issue.toObject(), lateDays });
+  } catch (error) {
+    sendError(res, error, 'Could not return book');
+  }
+}
+
+/* ---------------- Certificates ---------------- */
+
+// Certificate types with their application requirements.
+const CERTIFICATE_TYPES = [
+  {
+    type: 'Bonafide',
+    description: 'Proof of enrolment in the department',
+    requirements: ['Active enrolment', 'No pending fee dues']
+  },
+  {
+    type: 'Transfer Certificate',
+    description: 'Issued when leaving the institution',
+    requirements: ['No pending fee dues', 'No library books outstanding', 'HOD approval']
+  },
+  {
+    type: 'Migration Certificate',
+    description: 'For transfer to another university',
+    requirements: ['Passed the final semester', 'No pending fee dues']
+  },
+  {
+    type: 'Character Certificate',
+    description: 'Certificate of good conduct',
+    requirements: ['Active enrolment', 'No disciplinary action']
+  }
+];
+
+// GET /api/student/certificates/options — available types and requirements
+export async function certificateOptions(req, res) {
+  try {
+    const settings = await getSettings();
+    if (settings.services?.certificates === false) return res.status(403).json({ message: 'Certificate service is not enabled' });
+    res.json(CERTIFICATE_TYPES);
+  } catch (error) {
+    sendError(res, error, 'Could not load certificate options');
+  }
+}
+
+/* ---------------- Placements ---------------- */
+
+// Eligibility check for a drive: programme + percentage + semester.
+export async function eligibleForDrive(student, drive) {
+  const e = drive.eligibility || {};
+  if (e.courseIds?.length && !e.courseIds.includes(student.courseId)) return false;
+  if (e.semesters?.length && !e.semesters.includes(student.semesterId)) return false;
+  if (Number(e.minPercentage) > 0) {
+    const pct = Number(student.percentage) || 0;
+    if (pct < Number(e.minPercentage)) return false;
+  }
+  return true;
+}
+
+// GET /api/student/placements — eligible published drives with own application status
+export async function myPlacements(req, res) {
+  try {
+    const settings = await getSettings();
+    if (settings.services?.placements === false) return res.status(403).json({ message: 'Placement service is not enabled' });
+    const student = await loadStudent(req.user.identifier);
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    const drives = await PlacementDrive.find({ status: 'Published' }).sort({ applicationDeadline: 1 }).lean();
+    const eligible = [];
+    for (const d of drives) {
+      if (await eligibleForDrive(student, d)) eligible.push(d);
+    }
+    const applications = await PlacementApplication.find({ rollno: student.rollno }).lean();
+    const appMap = Object.fromEntries(applications.map((a) => [a.driveId, a]));
+    const now = new Date();
+    const rows = eligible.map((d) => ({
+      ...d,
+      application: appMap[d.driveId] || null,
+      deadlinePassed: new Date(d.applicationDeadline) < now,
+      canApply: new Date(d.applicationDeadline) >= now && !appMap[d.driveId]
+    }));
+    res.json({ rows, student: { rollno: student.rollno, name: student.name, percentage: student.percentage || 0 } });
+  } catch (error) {
+    sendError(res, error, 'Could not load placement drives');
+  }
+}
+
+// POST /api/student/placements/:driveId/apply
+export async function applyToDrive(req, res) {
+  try {
+    const settings = await getSettings();
+    if (settings.services?.placements === false) return res.status(403).json({ message: 'Placement service is not enabled' });
+    const student = await loadStudent(req.user.identifier);
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    const drive = await PlacementDrive.findOne({ driveId: req.params.driveId, status: 'Published' }).lean();
+    if (!drive) return res.status(404).json({ message: 'Drive not found' });
+    if (!(await eligibleForDrive(student, drive))) return res.status(403).json({ message: 'You are not eligible for this drive' });
+    if (new Date(drive.applicationDeadline) < new Date()) return res.status(400).json({ message: 'The application deadline has passed' });
+
+    const existing = await PlacementApplication.findOne({ driveId: drive.driveId, rollno: student.rollno });
+    if (existing) return res.status(409).json({ message: 'You have already applied to this drive' });
+
+    const doc = await PlacementApplication.create({
+      driveId: drive.driveId,
+      rollno: student.rollno,
+      studentName: student.name,
+      status: 'Applied'
+    });
+    await Notification.create({
+      title: 'Placement application submitted',
+      message: `Your application to ${drive.company} (${drive.role}) was received.`,
+      audience: 'student',
+      recipient: student.rollno,
+      category: 'request',
+      link: '/student/placements',
+      recordId: drive.driveId,
+      createdBy: 'placement-cell'
+    });
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not apply to drive');
+  }
+}
+
+// GET /api/admin/placements — all drives (admin/placement cell)
+export async function listDrives(req, res) {
+  try {
+    res.json(await PlacementDrive.find().sort({ createdAt: -1 }).lean());
+  } catch (error) {
+    sendError(res, error, 'Could not list drives');
+  }
+}
+
+// POST /api/admin/placements — create drive
+export async function saveDrive(req, res) {
+  try {
+    const body = req.body;
+    if (!body.driveId || !body.company || !body.role || !body.applicationDeadline) {
+      return res.status(400).json({ message: 'driveId, company, role and applicationDeadline are required' });
+    }
+    const id = req.params.id || body._id;
+    const fields = {
+      driveId: body.driveId,
+      company: body.company,
+      role: body.role,
+      package: body.package || '',
+      location: body.location || '',
+      description: body.description || '',
+      eligibility: {
+        courseIds: Array.isArray(body.eligibility?.courseIds) ? body.eligibility.courseIds : [],
+        minPercentage: Number(body.eligibility?.minPercentage) || 0,
+        semesters: Array.isArray(body.eligibility?.semesters) ? body.eligibility.semesters : []
+      },
+      applicationDeadline: new Date(body.applicationDeadline),
+      driveDate: body.driveDate ? new Date(body.driveDate) : null,
+      status: ['Draft', 'Published', 'Closed'].includes(body.status) ? body.status : 'Draft',
+      createdBy: req.user.identifier
+    };
+    const doc = await PlacementDrive.findOneAndUpdate(id ? { _id: id } : { driveId: fields.driveId }, { $set: fields }, {
+      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
+    }).lean();
+
+    if (fields.status === 'Published' && !id) {
+      // Notify eligible students that a new drive is open.
+      const students = await Student.find().select('rollno courseId semesterId percentage -_id').lean();
+      const notifications = [];
+      for (const s of students) {
+        if (await eligibleForDrive(s, fields)) {
+          notifications.push({
+            title: 'New placement drive',
+            message: `${fields.company} is hiring for ${fields.role}. Apply before ${new Date(fields.applicationDeadline).toLocaleDateString('en-IN')}.`,
+            audience: 'student',
+            recipient: s.rollno,
+            category: 'notice',
+            link: '/student/placements',
+            recordId: fields.driveId,
+            createdBy: req.user.identifier
+          });
+        }
+      }
+      if (notifications.length) await Notification.insertMany(notifications);
+    }
+    res.status(id ? 200 : 201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save drive');
+  }
+}
+
+// GET /api/admin/placements/applications?driveId=
+export async function listApplications(req, res) {
+  try {
+    const query = {};
+    if (req.query.driveId) query.driveId = req.query.driveId;
+    res.json(await PlacementApplication.find(query).sort({ appliedAt: -1 }).lean());
+  } catch (error) {
+    sendError(res, error, 'Could not list applications');
+  }
+}
+
+// PUT /api/admin/placements/applications/:id/status
+export async function updateApplicationStatus(req, res) {
+  try {
+    const { status, remark } = req.body;
+    if (!['Applied', 'Shortlisted', 'Interview', 'Selected', 'Rejected'].includes(status)) {
+      return res.status(400).json({ message: 'Invalid status' });
+    }
+    const doc = await PlacementApplication.findByIdAndUpdate(req.params.id, {
+      $set: { status, remark: remark || '', updatedAt: new Date() }
+    }, { new: true, runValidators: true }).lean();
+    if (!doc) return res.status(404).json({ message: 'Application not found' });
+    await Notification.create({
+      title: `Placement application ${status.toLowerCase()}`,
+      message: `Your application to ${doc.driveId} is now ${status.toLowerCase()}.${remark ? ` ${remark}` : ''}`,
+      audience: 'student',
+      recipient: doc.rollno,
+      category: 'request',
+      link: '/student/placements',
+      recordId: doc.driveId,
+      createdBy: req.user.identifier
+    });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not update application');
+  }
+}
+
+/* ---------------- Projects ---------------- */
+
+// GET /api/student/projects — projects where the student is on the team
+export async function myProjects(req, res) {
+  try {
+    const settings = await getSettings();
+    if (settings.services?.projects === false) return res.status(403).json({ message: 'Project service is not enabled' });
+    const projects = await Project.find({ team: req.user.identifier }).sort({ createdAt: -1 }).lean();
+    const projectIds = projects.map((p) => p.projectId);
+    const submissions = await ProjectSubmission.find({ projectId: { $in: projectIds } }).sort({ createdAt: -1 }).lean();
+    const rows = projects.map((p) => ({
+      ...p,
+      submissions: submissions.filter((s) => s.projectId === p.projectId)
+    }));
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not load projects');
+  }
+}
+
+// POST /api/student/projects/:projectId/submissions — team submits against a milestone
+export async function submitProject(req, res) {
+  try {
+    const settings = await getSettings();
+    if (settings.services?.projects === false) return res.status(403).json({ message: 'Project service is not enabled' });
+    const project = await Project.findOne({ projectId: req.params.projectId, team: req.user.identifier }).lean();
+    if (!project) return res.status(404).json({ message: 'Project not found' });
+    const milestoneTitle = String(req.body.milestoneTitle || '').trim();
+    if (!milestoneTitle) return res.status(400).json({ message: 'Select a milestone' });
+    if (!project.milestones.some((m) => m.title === milestoneTitle)) {
+      return res.status(400).json({ message: 'Invalid milestone' });
+    }
+    const doc = await ProjectSubmission.create({
+      projectId: project.projectId,
+      milestoneTitle,
+      team: project.team,
+      submittedBy: req.user.identifier,
+      file: req.file ? `/uploads/${req.file.filename}` : '',
+      fileName: req.file?.originalname || '',
+      note: String(req.body.note || '').trim(),
+      status: 'Submitted'
+    });
+    res.status(201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not submit project work');
+  }
+}
+
+// GET /api/admin/projects — all projects (admin/faculty)
+export async function listProjects(req, res) {
+  try {
+    const projects = await Project.find().sort({ createdAt: -1 }).lean();
+    const ids = projects.map((p) => p.projectId);
+    const submissions = await ProjectSubmission.find({ projectId: { $in: ids } }).sort({ createdAt: -1 }).lean();
+    res.json(projects.map((p) => ({
+      ...p,
+      submissions: submissions.filter((s) => s.projectId === p.projectId)
+    })));
+  } catch (error) {
+    sendError(res, error, 'Could not list projects');
+  }
+}
+
+// POST /api/admin/projects — create/assign project
+export async function saveProject(req, res) {
+  try {
+    const body = req.body;
+    if (!body.projectId || !body.title) return res.status(400).json({ message: 'projectId and title are required' });
+    const guide = body.guideId ? await Faculty.findOne({ facultyId: body.guideId }).select('name -_id').lean() : null;
+    const fields = {
+      projectId: body.projectId,
+      title: body.title,
+      description: body.description || '',
+      semesterId: body.semesterId || '',
+      courseId: body.courseId || '',
+      team: Array.isArray(body.team) ? body.team : [],
+      guideId: body.guideId || '',
+      guideName: guide?.name || body.guideName || '',
+      milestones: Array.isArray(body.milestones) ? body.milestones.filter((m) => m.title) : [],
+      status: body.status === 'Completed' ? 'Completed' : 'Active',
+      createdBy: req.user.identifier
+    };
+    const id = req.params.id || body._id;
+    const doc = await Project.findOneAndUpdate(id ? { _id: id } : { projectId: fields.projectId }, { $set: fields }, {
+      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
+    }).lean();
+    res.status(id ? 200 : 201).json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not save project');
+  }
+}
+
+// PUT /api/admin/projects/submissions/:id/review — guide feedback
+export async function reviewSubmission(req, res) {
+  try {
+    const { feedback, status } = req.body;
+    const doc = await ProjectSubmission.findByIdAndUpdate(req.params.id, {
+      $set: {
+        feedback: feedback || '',
+        status: status === 'Reviewed' ? 'Reviewed' : 'Submitted',
+        reviewedBy: req.user.identifier,
+        reviewedAt: new Date()
+      }
+    }, { new: true, runValidators: true }).lean();
+    if (!doc) return res.status(404).json({ message: 'Submission not found' });
+    for (const rollno of doc.team || []) {
+      await Notification.create({
+        title: 'Project feedback received',
+        message: `Your guide gave feedback on ${doc.milestoneTitle}.`,
+        audience: 'student',
+        recipient: rollno,
+        category: 'request',
+        link: '/student/projects',
+        recordId: doc.projectId,
+        createdBy: req.user.identifier
+      });
+    }
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not review submission');
+  }
+}

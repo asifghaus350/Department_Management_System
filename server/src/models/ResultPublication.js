@@ -9,6 +9,27 @@ const resultPublicationSchema = new mongoose.Schema(
     scope: { type: String, enum: ['internal', 'final'], default: 'internal' },
     publishedBy: { type: String, trim: true },
     publishedAt: { type: Date, default: Date.now },
+    // Per-student published rows — the single source of truth for the result
+    // screen, PDF and reports. Read by myResults via 'rows.rollno'.
+    rows: [{
+      _id: false,
+      rollno: String,
+      name: String,
+      subjectId: String,
+      subjectName: String,
+      marks: Number,
+      max: Number,
+      percentage: Number,
+      grade: String,
+      passed: Boolean,
+      absent: Boolean,
+      // Internal / external / final breakdown (new scheme)
+      internalTotal: Number,
+      externalMarks: Number,
+      totalMarks: Number,
+      maxMarks: Number
+    }],
+    reason: { type: String, trim: true },
     // Internal marks snapshot (components + per-student totals)
     internalSnapshot: {
       type: Map,

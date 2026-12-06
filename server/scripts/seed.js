@@ -52,6 +52,10 @@ import ExamRegistration from '../src/models/ExamRegistration.js';
 import AdmitCard from '../src/models/AdmitCard.js';
 import AdmitCardCorrection from '../src/models/AdmitCardCorrection.js';
 import Setting from '../src/models/Setting.js';
+import PlacementDrive from '../src/models/PlacementDrive.js';
+import PlacementApplication from '../src/models/PlacementApplication.js';
+import Project from '../src/models/Project.js';
+import ProjectSubmission from '../src/models/ProjectSubmission.js';
 
 dotenv.config();
 
@@ -70,7 +74,8 @@ async function seed() {
     TeachingAllocation, AttendanceCorrection, AttendanceReminder, MarkSheetReview,
     HodPermission, AttendanceSession, ResultPublication,
     School, DeanPermission, SharedFacultyRequest, ResourceRequest, LabBooking, ResultApproval, AuditLog, DeanNotice,
-    ExamCell, ExamSession, ExamRegistration, AdmitCard, AdmitCardCorrection, Setting
+    ExamCell, ExamSession, ExamRegistration, AdmitCard, AdmitCardCorrection, Setting,
+    PlacementDrive, PlacementApplication, Project, ProjectSubmission
   ];
   await Promise.all(collections.map((model) => model.deleteMany({})));
   console.log('Cleared existing data');
@@ -85,7 +90,11 @@ async function seed() {
     examRegistrationEnabled: true,
     admitRequireFees: true,
     admitRequireAttendance: true,
-    admitReleaseDate: date('2026-12-01')
+    admitReleaseDate: date('2026-12-01'),
+    services: {
+      library: true, placements: true, projects: true,
+      certificates: true, hostel: false, transport: false
+    }
   });
   await Hod.create({
     hodId: 'HD1', password: await hash('hod123'), name: 'Dr. Nadia Rahman', schoolId: 'ENG',
@@ -249,9 +258,10 @@ async function seed() {
 
   // --- Announcements ---
   await Announcement.create([
-    { title: 'Mid semester test', content: 'Mid semester tests will begin from 15th December. Check the exam schedule.', courseId: 'CS', date: date('2026-11-20') },
-    { title: 'Assignment deadline', content: 'All pending assignments must be submitted before the end of this week.', courseId: 'CS', date: date('2026-11-18') },
-    { title: 'Guest lecture', content: 'Guest lecture on Artificial Intelligence by Dr. Khaleda Afroaz on Friday.', courseId: 'CS', date: date('2026-11-15') }
+    { title: 'Mid semester test', content: 'Mid semester tests will begin from 15th December. Check the exam schedule.', courseId: 'CS', programmeId: 'CS', audienceScope: 'programme', sender: 'Exam Cell', publishDate: date('2026-11-20'), date: date('2026-11-20'), published: true },
+    { title: 'Assignment deadline', content: 'All pending assignments must be submitted before the end of this week.', courseId: 'CS', audienceScope: 'batch', batch: 'BT1', sender: 'FT1', publishDate: date('2026-11-18'), date: date('2026-11-18'), published: true },
+    { title: 'Guest lecture', content: 'Guest lecture on Artificial Intelligence by Dr. Khaleda Afroaz on Friday.', courseId: 'CS', audienceScope: 'all', sender: 'Admin', publishDate: date('2026-11-15'), date: date('2026-11-15'), published: true, expiresAt: date('2026-12-31') },
+    { title: 'Fee verification drive', content: 'Students with pending fee verification must submit receipts to the Accounts Office by 10th December.', courseId: 'CS', category: 'fee-verification', audienceScope: 'department', departmentId: 'CS', sender: 'Accounts Office', publishDate: date('2026-12-01'), date: date('2026-12-01'), published: true }
   ]);
 
   // --- Assignment fan-out ---
@@ -384,6 +394,54 @@ async function seed() {
     { title: 'Database Management Systems', author: 'Raghu Ramakrishnan', isbn: '9780073375632', category: 'Computer Science', publisher: 'McGraw Hill', year: '2014', rack: 'B-04', copies: 4, available: 4 },
     { title: 'Engineering Mathematics', author: 'B. S. Grewal', isbn: '9788131808153', category: 'Mathematics', publisher: 'Khanna Publishers', year: '2018', rack: 'C-09', copies: 6, available: 6 }
   ]);
+
+  // --- Library issued book demo (one overdue) ---
+  await BookIssue.create({
+    bookId: (await Book.findOne({ title: 'Database Management Systems' }))._id,
+    title: 'Database Management Systems',
+    memberId: '2023CS001', memberName: studentNames[0], memberRole: 'student',
+    issueDate: date('2026-11-10'), dueDate: date('2026-11-24'), status: 'Issued'
+  });
+
+  // --- Placement demo data ---
+  await PlacementDrive.create([
+    {
+      driveId: 'PL-INFO-2026', company: 'Infosys', role: 'Systems Engineer', package: '₹8 LPA',
+      location: 'Hyderabad', description: 'Campus recruitment for final-year students.',
+      eligibility: { courseIds: ['CS'], minPercentage: 60, semesters: ['BT1'] },
+      applicationDeadline: date('2026-12-20'), driveDate: date('2026-12-28'),
+      status: 'Published', createdBy: 'admin'
+    },
+    {
+      driveId: 'PL-TCS-2026', company: 'TCS', role: 'Assistant System Engineer', package: '₹7 LPA',
+      location: 'Bangalore', description: 'National campus hire drive.',
+      eligibility: { courseIds: [], minPercentage: 50, semesters: [] },
+      applicationDeadline: date('2027-01-10'), driveDate: date('2027-01-20'),
+      status: 'Published', createdBy: 'admin'
+    }
+  ]);
+  await PlacementApplication.create({
+    driveId: 'PL-TCS-2026', rollno: '2023CS002', studentName: studentNames[1], status: 'Shortlisted'
+  });
+
+  // --- Project demo data ---
+  await Project.create({
+    projectId: 'PRJ-BT1-01', title: 'College Library Management System',
+    description: 'Build a web-based library catalogue and issue/return system.',
+    semesterId: 'BT1', courseId: 'CS',
+    team: ['2023CS001', '2023CS002'], guideId: 'FT1', guideName: 'Dr. Sarah Khan',
+    milestones: [
+      { title: 'Proposal', dueDate: date('2026-12-10'), description: 'Submit project proposal' },
+      { title: 'Mid review', dueDate: date('2027-01-15'), description: 'Demo of core features' },
+      { title: 'Final submission', dueDate: date('2027-03-01'), description: 'Final report and viva' }
+    ],
+    status: 'Active', createdBy: 'admin'
+  });
+  await ProjectSubmission.create({
+    projectId: 'PRJ-BT1-01', milestoneTitle: 'Proposal', team: ['2023CS001', '2023CS002'],
+    submittedBy: '2023CS001', note: 'Proposal covering scope and tech stack.',
+    status: 'Reviewed', feedback: 'Good scope. Add a timeline.', reviewedBy: 'FT1', reviewedAt: date('2026-12-11')
+  });
 
   // --- Hostel demo data ---
   const rooms = [];

@@ -1,11 +1,23 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/http';
 import useFetch from '../api/useFetch';
 import { useAuth } from '../context/AuthContext';
 import { Alert, Card, ConfirmDialog, ErrorBox, Loading, PageHeader } from '../components/UI';
 
+const CATEGORY_LABEL = {
+  general: 'Update',
+  'class-reschedule': 'Class reschedule',
+  'fee-verification': 'Fee verification',
+  'admit-card': 'Admit card',
+  result: 'Result',
+  request: 'Request decision',
+  notice: 'Notice'
+};
+
 export default function Notifications() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { data, setData, loading, error, reload } = useFetch('/api/notifications');
   const [deleting, setDeleting] = useState(null);
   const [message, setMessage] = useState('');
@@ -22,6 +34,17 @@ export default function Notifications() {
     setMessage('All notifications marked as read');
   };
 
+  const open = async (item) => {
+    if (!item.read) {
+      try {
+        await api.put(`/api/notifications/${item._id}/read`);
+        setData((current) => current.map((n) => (n._id === item._id ? { ...n, read: true } : n)));
+      } catch { /* ignore */ }
+    }
+    // Open the exact record the notification points to.
+    if (item.link) navigate(item.link);
+  };
+
   const remove = async () => {
     try {
       await api.delete(`/api/notifications/${deleting._id}`);
@@ -36,24 +59,40 @@ export default function Notifications() {
     <>
       <PageHeader
         title="Notifications"
-        subtitle={`${rows.filter((n) => !n.read).length} unread`}
+        subtitle={`${rows.filter((n) => !n.read).length} unread · click a notification to open its record`}
         action={rows.some((n) => !n.read) && <button className="btn ghost" onClick={markAll}>Mark all as read</button>}
       />
       <Alert message={message} onClose={() => setMessage('')} />
       {rows.length ? (
         <div className="notification-list">
           {rows.map((item) => (
-            <Card key={item._id} className={`notification-card ${item.read ? '' : 'unread'}`}>
+            <button
+              key={item._id}
+              className={`notification-card notification-clickable ${item.read ? '' : 'unread'}`}
+              onClick={() => open(item)}
+            >
               <div className="notification-top">
-                <strong>{item.title}</strong>
+                <span>
+                  <strong>{item.title}</strong>
+                  <span className="badge primary" style={{ marginLeft: 8 }}>{CATEGORY_LABEL[item.category] || 'Update'}</span>
+                </span>
                 <span className={`badge ${item.read ? '' : 'primary'}`}>{item.read ? 'Read' : 'New'}</span>
               </div>
               <p>{item.message}</p>
               <div className="notification-meta">
                 <small>{new Date(item.createdAt).toLocaleString()}</small>
-                {canManage && <button className="btn small danger-ghost" onClick={() => setDeleting(item)}>Delete</button>}
+                {item.link && <small className="sp-link">Open record →</small>}
+                {canManage && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className="btn small danger-ghost"
+                    onClick={(e) => { e.stopPropagation(); setDeleting(item); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); setDeleting(item); } }}
+                  >Delete</span>
+                )}
               </div>
-            </Card>
+            </button>
           ))}
         </div>
       ) : <Card><p className="muted">No notifications yet.</p></Card>}

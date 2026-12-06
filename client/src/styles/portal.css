@@ -148,6 +148,45 @@ tr.pt-absent td { opacity: .55; }
 .exam-instructions { font-size: 13px; line-height: 1.65; color: var(--text); }
 .card-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
+/* ---------- Notices, notifications, request threads ---------- */
+.notice-list { display: grid; gap: 14px; }
+.notice-card .notice-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.notice-content { font-size: 13px; line-height: 1.6; color: var(--text); margin: 10px 0; }
+.notice-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--muted); }
+.notice-meta strong { color: var(--text); }
+.notice-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.notification-clickable { width: 100%; text-align: left; cursor: pointer; background: var(--surface); border: 1px solid var(--border); }
+.notification-clickable:hover { border-color: var(--primary); }
+.request-focused { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.request-history { margin-top: 10px; }
+.request-history summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.request-history-item { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.request-history-item span { font-size: 12px; }
+.request-history-item small { color: var(--muted); font-size: 11px; }
+.request-thread { display: grid; gap: 6px; margin-top: 10px; }
+.request-thread-msg { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px; }
+.request-thread-msg.mine { background: var(--primary-soft); }
+.request-thread-msg small { color: var(--muted); font-size: 11px; }
+
+/* ---------- Student services ---------- */
+.certificate-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+.certificate-type { display: grid; gap: 4px; text-align: left; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.certificate-type.selected { border-color: var(--primary); background: var(--primary-soft); }
+.certificate-type small { color: var(--muted); font-size: 11px; }
+.certificate-type ul { margin: 4px 0 0; padding-left: 16px; font-size: 11px; color: var(--muted); }
+.milestone-list { display: grid; gap: 10px; }
+.milestone-row { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.milestone-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.milestone-info small { color: var(--muted); }
+.milestone-status { display: flex; align-items: center; gap: 10px; }
+.milestone-sub { display: grid; gap: 4px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px; }
+.milestone-sub a { color: var(--primary); }
+.service-toggles { display: grid; gap: 8px; }
+.service-toggle { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.service-toggle span { display: grid; gap: 2px; }
+.service-toggle small { color: var(--muted); font-size: 12px; }
+.service-toggle input { width: 18px; height: 18px; flex: none; }
+
 @media (max-width: 1100px) {
   .pt-two { grid-template-columns: 1fr; }
   .exam-grid { grid-template-columns: 1fr; }
