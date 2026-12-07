@@ -179,7 +179,12 @@ async function buildAccount(rollno, semesterId) {
       mode: p.mode,
       source: p.source || (p.razorpayOrderId ? 'online' : 'offline'),
       note: p.failureReason || p.note || '',
-      verifiedBy: p.verifiedBy || ''
+      verifiedBy: p.verifiedBy || '',
+      // The Accounts decision is visible next to the transaction it concerns.
+      complaint: (() => {
+        const c = complaints.find((row) => String(row.paymentId) === String(p._id));
+        return c ? { _id: c._id, reference: c.reference, status: c.status, response: c.response } : null;
+      })()
     })),
     ...ofSemester(adjustments).map((a) => ({
       _id: a._id,
@@ -744,6 +749,12 @@ export async function createComplaint(req, res) {
     const transactionRef = String(req.body.transactionRef || payment?.reference || payment?.attemptRef || '').trim();
     if (type === COMPLAINT_TYPES[0] && !payment && transactionRef.length < 4) {
       return res.status(400).json({ message: 'Select the transaction or enter its bank reference' });
+    }
+    if (!payment && transactionRef.length >= 4) {
+      const open = await FeeComplaint.findOne({
+        rollno: req.user.identifier, transactionRef, status: { $in: ['Open', 'In review'] }
+      }).lean();
+      if (open) return res.status(409).json({ message: `Complaint ${open.reference} is already open for this reference`, complaint: open });
     }
     const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId -_id').lean();
     const doc = await FeeComplaint.create({

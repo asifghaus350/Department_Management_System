@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import api, { apiMessage } from '../../api/http';
+import api, { apiMessage, downloadFile } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
   Alert, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard
@@ -219,7 +219,13 @@ export default function Exams() {
             </div>
             <div className="row-actions">
               {['Available', 'Reissued'].includes(admitStatus) && (
-                <button className="btn primary" onClick={() => setShowCard(true)}>Download / print card</button>
+                <>
+                  <button
+                    className="btn primary"
+                    onClick={() => downloadFile(`/api/admit/pdf?sessionId=${encodeURIComponent(d.session?.sessionId || '')}`, `admit-card-v${d.admit.version}.pdf`)}
+                  >Download PDF</button>
+                  <button className="btn ghost" onClick={() => setShowCard(true)}>Print / save as PDF</button>
+                </>
               )}
               <button className="btn ghost" onClick={() => switchTab('admit')}>Card details</button>
             </div>
@@ -360,7 +366,13 @@ export default function Exams() {
                 </dl>
                 <div className="card-foot">
                   {['Available', 'Reissued'].includes(admitStatus) && (
-                    <button className="btn primary" onClick={() => setShowCard(true)}>Download / print card</button>
+                    <>
+                      <button
+                        className="btn primary"
+                        onClick={() => downloadFile(`/api/admit/pdf?sessionId=${encodeURIComponent(d.session?.sessionId || '')}`, `admit-card-v${d.admit.version}.pdf`)}
+                      >Download PDF</button>
+                      <button className="btn ghost" onClick={() => setShowCard(true)}>Print / save as PDF</button>
+                    </>
                   )}
                   <button
                     className="btn ghost" disabled={!['Available', 'Reissued'].includes(admitStatus)}

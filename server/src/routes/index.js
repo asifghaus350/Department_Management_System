@@ -127,6 +127,10 @@ import {
   sessions, listSessionsWithMeta, createSessionRecord, updateSessionRecord,
   bulkStudents, bulkMarks, listMarks, promotionPreview, promoteStudents
 } from '../controllers/academicController.js';
+import {
+  actionable, assignSection, createInvitation, decideInvitation, acceptInvitation,
+  resolveImport, createActingAssignment, decideActingAssignment, auditTrail
+} from '../controllers/adminOperationsController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -157,6 +161,17 @@ router.put('/profile/preferences', student, updatePreferences);
 // New mobile number / alternate email are saved only after a one-time code check.
 router.post('/profile/verify/start', student, startVerification);
 router.post('/profile/verify/confirm', student, confirmVerification);
+
+// College Admin — actionable tasks, authorised assignments and audit trail.
+router.get('/admin/actionable', admin, actionable);
+router.put('/admin/enrolments/:rollno/section', admin, assignSection);
+router.post('/admin/invitations', admin, createInvitation);
+router.put('/admin/invitations/:id/decision', admin, decideInvitation);
+router.post('/invitations/:id/accept', acceptInvitation);
+router.put('/admin/imports/:id/resolve', admin, resolveImport);
+router.post('/admin/acting-assignments', admin, createActingAssignment);
+router.put('/admin/acting-assignments/:id/decision', admin, decideActingAssignment);
+router.get('/admin/audit', admin, auditTrail);
 
 // Profile change requests (approval workflow for sensitive fields)
 router.post('/profile-requests', createRequest);

@@ -27,4 +27,25 @@ api.interceptors.response.use(
 export const apiMessage = (error, fallback = 'Something went wrong') =>
   error.response?.data?.message || fallback;
 
+// Server-generated documents need the Bearer header, so plain <a href> links
+// cannot be used. Fetch the bytes with the axios client, then save / open them.
+export async function downloadFile(path, filename) {
+  const response = await api.get(path, { responseType: 'blob' });
+  const url = URL.createObjectURL(response.data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename || path.split('/').pop();
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function openBlob(path) {
+  const response = await api.get(path, { responseType: 'blob' });
+  const url = URL.createObjectURL(response.data);
+  window.open(url, '_blank', 'noopener,noreferrer');
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 export default api;

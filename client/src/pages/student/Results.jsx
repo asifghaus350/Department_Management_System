@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
+import { downloadFile } from '../../api/http';
 import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
 import '../../styles/portal.css';
@@ -34,7 +35,12 @@ export default function Results() {
       <PageHeader
         title="Results"
         subtitle="Marks, grades and SGPA / CGPA"
-        action={<button className="btn primary" onClick={() => setPrinting(true)}>Download marksheet</button>}
+        action={(
+          <div className="row-actions">
+            <button className="btn primary" onClick={() => downloadFile(`/api/results/me/${encodeURIComponent(active.semesterId)}/pdf`, `marksheet-${active.semesterId}.pdf`)}>Download marksheet PDF</button>
+            <button className="btn ghost" onClick={() => setPrinting(true)}>Print / save as PDF</button>
+          </div>
+        )}
       />
 
       <div className="stat-grid four">

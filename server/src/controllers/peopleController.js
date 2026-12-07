@@ -28,6 +28,8 @@ export async function createStudent(req, res) {
     }
     const doc = await Student.create({
       ...req.body,
+      collegeId: req.body.collegeId || req.user?.collegeId || 'MAIN',
+      createdBy: req.user?.identifier || '',
       password: await bcrypt.hash(password, 10)
     });
     const result = doc.toObject();

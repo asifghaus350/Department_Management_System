@@ -43,6 +43,8 @@ export async function adminDashboard(req, res) {
         Announcement.countDocuments(),
         Assignment.countDocuments()
       ]);
+    const admin = await Admin.findOne({ username: req.user.identifier })
+      .select('collegeId collegeName name -_id').lean();
     const [recentStudents, recentFaculty, recentAnnouncements] = await Promise.all([
       Student.find().select('rollno name courseId semesterId -_id').sort({ createdAt: -1 }).limit(5).lean(),
       Faculty.find().select('facultyId name qualification -_id').sort({ createdAt: -1 }).limit(5).lean(),
@@ -50,6 +52,11 @@ export async function adminDashboard(req, res) {
     ]);
     res.json({
       stats: { students, faculty, courses, semesters, subjects, slots, announcements, assignments },
+      college: {
+        id: admin?.collegeId || req.user.collegeId || 'MAIN',
+        name: admin?.collegeName || 'College',
+        admin: admin?.name || req.user.name || 'College Admin'
+      },
       recentStudents,
       recentFaculty,
       announcements: recentAnnouncements

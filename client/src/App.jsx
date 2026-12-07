@@ -7,6 +7,8 @@ import ForgotPassword from './pages/ForgotPassword';
 import ChangePassword from './pages/ChangePassword';
 
 import AdminDashboard from './pages/admin/Dashboard';
+import ActionableTasks from './pages/admin/ActionableTasks';
+import AdminAudit from './pages/admin/AdminAudit';
 import Students from './pages/admin/Students';
 import Faculty from './pages/admin/Faculty';
 import Courses from './pages/admin/Courses';
@@ -106,6 +108,10 @@ export default function App() {
 
       <Route path="/admin" element={<ProtectedRoute roles={['admin']}><Layout role="admin" /></ProtectedRoute>}>
         <Route index element={<AdminDashboard />} />
+        <Route path="actionable" element={<ActionableTasks />} />
+        <Route path="invitations" element={<ActionableTasks initialKind="staffInvitations" />} />
+        <Route path="acting-assignments" element={<ActionableTasks initialKind="actingExpiring" />} />
+        <Route path="audit" element={<AdminAudit />} />
         <Route path="students" element={<Students />} />
         <Route path="faculty" element={<Faculty />} />
         <Route path="courses" element={<Courses />} />

@@ -1,5 +1,6 @@
 import ResultScheme from '../models/ResultScheme.js';
-import Mark from '../models/Marks.js';
+import Marks from '../models/Marks.js';
+import MarkSheet from '../models/MarkSheet.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
 import Student from '../models/Student.js';
@@ -33,7 +34,7 @@ export async function internalForStudent(rollno, subjectId, semesterId, scheme) 
     Object.entries(stored).forEach(([key, value]) => { scores[key] = Number(value) || 0; });
     return { scores, total: Object.values(scores).reduce((n, v) => n + v, 0) };
   }
-  const sheet = await Marks.findOne({ subjectId, semesterId }).lean();
+  const sheet = await MarkSheet.findOne({ subjectId, semesterId }).lean();
   const entry = (sheet?.entries || []).find((e) => e.rollno === rollno);
   const all = asObject(entry?.scores);
   const scores = {};
@@ -93,7 +94,7 @@ export async function resultOverview(req, res) {
       schemeFor(semesterId),
       Subject.find({ semesterId }).sort({ subjectId: 1 }).lean(),
       Student.countDocuments({ semesterId }),
-      Marks.find({ semesterId }).lean()
+      MarkSheet.find({ semesterId }).lean()
     ]);
     const allotments = await FacultySubject.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).lean();
     const faculty = await Faculty.find({ facultyId: { $in: allotments.map((a) => a.facultyId) } })
@@ -182,7 +183,7 @@ export async function facultyMarkSubjects(req, res) {
     const ids = allotments.map((a) => a.subjectId);
     const [subjects, sheets] = await Promise.all([
       Subject.find({ subjectId: { $in: ids } }).lean(),
-      Marks.find({ subjectId: { $in: ids } }).select('subjectId status entries.rollno').lean()
+      MarkSheet.find({ subjectId: { $in: ids } }).select('subjectId status entries.rollno').lean()
     ]);
     const semesters = await Semester.find({ semesterId: { $in: subjects.map((s) => s.semesterId) } }).lean();
     const schemes = await ResultScheme.find({ semesterId: { $in: subjects.map((s) => s.semesterId) } }).lean();
@@ -213,7 +214,7 @@ export async function getMarkSheet(req, res) {
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const [scheme, sheet, students] = await Promise.all([
       schemeFor(subject.semesterId),
-      Marks.findOne({ subjectId }).lean(),
+      MarkSheet.findOne({ subjectId }).lean(),
       Student.find({ semesterId: subject.semesterId }).select('rollno name enroll -_id').sort({ rollno: 1 }).lean()
     ]);
     const byRoll = Object.fromEntries((sheet?.entries || []).map((e) => [e.rollno, e]));
@@ -241,7 +242,7 @@ export async function saveMarkSheet(req, res) {
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const scheme = await schemeFor(subject.semesterId);
-    const existing = await Marks.findOne({ subjectId });
+    const existing = await MarkSheet.findOne({ subjectId });
 
     const maxOf = Object.fromEntries(scheme.components.map((c) => [c.key, c.max]));
     const entries = [];
@@ -280,7 +281,7 @@ export async function saveMarkSheet(req, res) {
       }
     }
 
-    const doc = await Marks.findOneAndUpdate(
+    const doc = await MarkSheet.findOneAndUpdate(
       { subjectId },
       {
         $set: {
@@ -301,7 +302,7 @@ export async function saveMarkSheet(req, res) {
 /* POST /api/marks/:subjectId/unlock (admin) */
 export async function unlockMarkSheet(req, res) {
   try {
-    const doc = await Marks.findOneAndUpdate(
+    const doc = await MarkSheet.findOneAndUpdate(
       { subjectId: req.params.subjectId },
       { $set: { status: 'Draft', submittedAt: null } },
       { new: true }
@@ -379,7 +380,7 @@ export async function resultsPayload(rollno) {
         const total = Number(valueOr(r.totalMarks, valueOr(r.marks, 0)));
         const max = Number(valueOr(r.maxMarks, valueOr(r.max, 100)));
         const percentage = Number(valueOr(r.percentage, max ? Math.round((total / max) * 1000) / 10 : 0));
-        const pending = r.status === 'Pending External' || (r.totalMarks === null && r.marks === undefined);
+        const pending = r.status === 'Pending External' || r.totalMarks === null || r.percentage === null;
         const graded = r.absent ? { grade: 'AB', points: 0, pass: false } : gradeFor(percentage, passPercent);
         return {
           subjectId: r.subjectId,
@@ -566,10 +567,11 @@ export async function finalizeResults(req, res) {
     const finalTotals = {};
     let pendingCount = 0;
 
-    students.forEach((st) => {
-      subjects.forEach((sub) => {
+    for (const st of students) {
+      for (const sub of subjects) {
         const marks = markMap[`${st.rollno}|${sub.subjectId}`];
-        let internalTotal = 0;
+        const internal = await internalForStudent(st.rollno, sub.subjectId, semesterId, base);
+        const internalTotal = internal.total;
         let external = null;
         let absent = false;
         let status = 'Pending External';
@@ -579,10 +581,15 @@ export async function finalizeResults(req, res) {
         let passed = false;
 
         if (marks) {
-          internalTotal = numbers(marks.internal).reduce((n, v) => n + (Number(v) || 0), 0);
           external = marks.external === undefined || marks.external === null ? null : Number(marks.external);
           absent = Boolean(marks.absent);
-          if (absent) {
+          if (marks.revaluation?.status === 'Revised') {
+            total = Number(marks.revisedMarks ?? internalTotal + (external ?? 0));
+            percentage = Number(marks.revisedPercentage ?? 0);
+            grade = marks.revisedGrade || gradeFor(percentage, base.passPercent).grade;
+            passed = percentage >= (base.passPercent ?? 40);
+            status = total ? 'Published' : 'Pending External';
+          } else if (absent) {
             status = 'Absent';
             total = 0;
           } else if (external !== null) {
@@ -610,9 +617,15 @@ export async function finalizeResults(req, res) {
           grade,
           passed,
           absent,
-          status
+          status,
+          parts: (base.components || []).map((c) => ({
+            key: c.key,
+            name: c.name,
+            max: c.max,
+            score: /internal/i.test(c.key) ? internalTotal : external
+          }))
         });
-        internalSnapshot[st.rollno] = internalSnapshot[st.rollno] || { totalInternal: 0, maxInternal: internalMax, components: {} };
+        internalSnapshot[st.rollno] = internalSnapshot[st.rollno] || { totalInternal: 0, maxInternal: internalMax, components: internal.scores };
         internalSnapshot[st.rollno].totalInternal += internalTotal;
         externalMap[st.rollno] = externalMap[st.rollno] || { marks: 0, max: externalMax, status: 'Pending' };
         if (external !== null) {
@@ -621,8 +634,8 @@ export async function finalizeResults(req, res) {
         }
         finalTotals[st.rollno] = finalTotals[st.rollno] || { total: 0, percentage: 0, grade: '' };
         finalTotals[st.rollno].total += total ?? 0;
-      });
-    });
+      }
+    }
     Object.values(finalTotals).forEach((row) => {
       row.percentage = maxMarks ? Math.round((row.total / (maxMarks * subjects.length)) * 1000) / 10 : 0;
     });

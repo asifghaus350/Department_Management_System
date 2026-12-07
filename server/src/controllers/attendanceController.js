@@ -118,11 +118,11 @@ export async function submitAttendance(req, res) {
             semesterId: subject.semesterId,
             attendanceDate: day,
             status: present.has(student.rollno) ? 'Present' : 'Absent'
-          },
-          // First-time marking must actually create the row (it used to be a
-          // no-op update, so 10 sessions could never be recorded via the UI).
-          upsert: true
-        }
+          }
+        },
+        // First-time marking must actually create the row (it used to be a
+        // no-op update, so 10 sessions could never be recorded via the UI).
+        upsert: true
       }
     }));
 

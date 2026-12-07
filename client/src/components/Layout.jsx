@@ -7,36 +7,43 @@ import NotificationBell from './NotificationBell';
 const NAVIGATION = {
   admin: [
     { links: [{ to: '/admin', label: 'Dashboard', icon: '▦', end: true }] },
-    { label: 'People', links: [
-      { to: '/admin/students', label: 'Students', icon: '◉' },
-      { to: '/admin/faculty', label: 'Faculty', icon: '◈' },
-      { to: '/admin/management', label: 'Management', icon: '⚑' }
-    ] },
-    { label: 'Academics', links: [
+    { label: 'College Setup', links: [
       { to: '/admin/courses', label: 'Courses', icon: '▤' },
+      { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
+      { to: '/admin/services', label: 'Services Setup', icon: '⚙' }
+    ] },
+    { label: 'Users & Roles', links: [
+      { to: '/admin/faculty', label: 'Faculty', icon: '◈' },
+      { to: '/admin/management', label: 'Management', icon: '⚑' },
+      { to: '/admin/invitations', label: 'Invitations', icon: '✉' },
+      { to: '/admin/acting-assignments', label: 'Acting Assignments', icon: '⌛' }
+    ] },
+    { label: 'Students & Enrolments', links: [
+      { to: '/admin/students', label: 'Students', icon: '◉' },
+      { to: '/admin/profile-requests', label: 'Profile Corrections', icon: 'P' },
+      { to: '/admin/certificates', label: 'Certificates', icon: '▣' }
+    ] },
+    { label: 'Academic Operations', links: [
       { to: '/admin/timetable', label: 'Timetable', icon: '▦' },
       { to: '/admin/electives', label: 'Electives', icon: '◇' },
       { to: '/admin/exams', label: 'Exams', icon: '◷' },
       { to: '/admin/results', label: 'Results', icon: '★' },
-      { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
-      { to: '/admin/attendance-control', label: 'Attendance Control', icon: '✓' }
-    ] },
-    { label: 'Approvals', links: [
-      { to: '/admin/profile-requests', label: 'Profile Requests', icon: 'P' },
-      { to: '/admin/password-requests', label: 'Password Resets', icon: '⚿' },
-      { to: '/admin/certificates', label: 'Certificates', icon: '▣' }
-    ] },
-    { label: 'Operations', links: [
+      { to: '/admin/attendance-control', label: 'Attendance Control', icon: '✓' },
       { to: '/admin/fees', label: 'Fees', icon: '₹' },
       { to: '/admin/placements', label: 'Placements', icon: '◈' },
       { to: '/admin/projects', label: 'Projects', icon: '◇' },
-      { to: '/admin/services', label: 'Services Setup', icon: '⚙' },
-      { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
-      { to: '/admin/reports', label: 'Reports', icon: '◫' },
-      { to: '/admin/events', label: 'Events', icon: '▣' },
       { to: '/admin/library', label: 'Library', icon: '▤' },
       { to: '/admin/hostel', label: 'Hostel', icon: '⌂' },
       { to: '/admin/transport', label: 'Transport', icon: '▣' }
+    ] },
+    { label: 'Notices & Requests', links: [
+      { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
+      { to: '/admin/events', label: 'Events', icon: '▣' },
+      { to: '/admin/password-requests', label: 'Support / Password Resets', icon: '⚿' }
+    ] },
+    { label: 'Reports & Audit', links: [
+      { to: '/admin/reports', label: 'Reports', icon: '◫' },
+      { to: '/admin/audit', label: 'Audit Trail', icon: '✓' }
     ] }
   ],
   // Student portal: one login, grouped by what the student wants to do.

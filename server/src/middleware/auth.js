@@ -11,7 +11,8 @@ export function signToken(user) {
       identifier: user.identifier,
       name: user.name,
       departmentId: user.departmentId || '',
-      schoolId: user.schoolId || ''
+      schoolId: user.schoolId || '',
+      collegeId: user.collegeId || ''
     },
     secret(),
     { expiresIn: process.env.JWT_EXPIRES || '7d' }

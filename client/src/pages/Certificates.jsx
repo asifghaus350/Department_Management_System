@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import api, { apiMessage } from '../api/http';
+import api, { apiMessage, openBlob } from '../api/http';
 import useFetch from '../api/useFetch';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -65,7 +65,7 @@ export default function Certificates() {
       key: 'actions', label: 'Actions', render: (r) => (
         <div className="row-actions">
           {['Approved', 'Issued'].includes(r.status) && (
-            <a className="btn small primary" href={`/api/certificates/${r._id}/print`} target="_blank" rel="noreferrer">Download PDF</a>
+            <button className="btn small primary" onClick={() => openBlob(`/api/certificates/${r._id}/print`)}>Open certificate</button>
           )}
           {!isStudent && r.status !== 'Issued' && <button className="btn small ghost" onClick={() => setReviewing(r)}>Review</button>}
         </div>

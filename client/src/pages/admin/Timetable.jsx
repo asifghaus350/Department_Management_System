@@ -13,7 +13,10 @@ export default function AdminTimetable() {
   const courses = useFetch('/api/courses');
   const semesters = useFetch('/api/semesters');
   const subjects = useFetch('/api/subjects');
-  const [form, setForm] = useState({ semesterId: '', day: 'MONDAY', time: '09:00 AM', roomno: '', courseId: '', subjectId: '' });
+  const [form, setForm] = useState({
+    semesterId: '', day: 'MONDAY', time: '09:00 AM', startTime: '', endTime: '',
+    roomno: '', courseId: '', subjectId: '', section: '', labGroup: '', status: 'Pending'
+  });
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,7 +29,12 @@ export default function AdminTimetable() {
     setBusy(true);
     setError('');
     try {
-      await api.post('/api/timetable', form);
+      const payload = { ...form };
+      if (payload.startTime && payload.endTime) payload.time = `${payload.startTime} - ${payload.endTime}`;
+      if (!payload.courseId) {
+        payload.courseId = (semesters.data || []).find((s) => s.semesterId === payload.semesterId)?.courseId || '';
+      }
+      await api.post('/api/timetable', payload);
       timetable.reload();
     } catch (err) {
       setError(apiMessage(err, 'Could not add slot'));
@@ -51,6 +59,8 @@ export default function AdminTimetable() {
     { key: 'subjectId', label: 'Subject' },
     { key: 'semesterId', label: 'Semester' },
     { key: 'roomno', label: 'Room' },
+    { key: 'section', label: 'Section' },
+    { key: 'labGroup', label: 'Lab group' },
     { key: 'courseId', label: 'Course' },
     {
       key: 'actions', label: '', render: (row) => (
@@ -80,7 +90,11 @@ export default function AdminTimetable() {
             {TIMES.map((time) => <option key={time}>{time}</option>)}
           </select>
         </Field>
-        <Field label="Room"><input value={form.roomno} onChange={(e) => setForm({ ...form, roomno: e.target.value })} placeholder="F24" /></Field>
+        <Field label="Start time"><input value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} placeholder="10:00 AM" /></Field>
+        <Field label="End time"><input value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} placeholder="11:00 AM" /></Field>
+        <Field label="Room"><input value={form.roomno} onChange={(e) => setForm({ ...form, roomno: e.target.value })} placeholder="204" /></Field>
+        <Field label="Section"><input value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} placeholder="A (blank = all)" /></Field>
+        <Field label="Lab group"><input value={form.labGroup} onChange={(e) => setForm({ ...form, labGroup: e.target.value })} placeholder="A2 (blank = all)" /></Field>
         <Field label="Course">
           <select value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })}>
             <option value="">Select course</option>
