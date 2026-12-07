@@ -2,13 +2,22 @@ import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
+const ACTION_LINKS = [
+  { key: 'sectionPending', label: 'Section not assigned', hint: 'Click to assign a section', tone: 'rose' },
+  { key: 'staffInvitations', label: 'Staff invitations', hint: 'Pending acceptance', tone: 'violet' },
+  { key: 'importRejections', label: 'Import rejected rows', hint: 'Files needing review', tone: 'amber' },
+  { key: 'profileCorrections', label: 'Profile corrections', hint: 'Awaiting your decision', tone: 'primary' },
+  { key: 'actingExpiring', label: 'Acting roles expiring', hint: 'Within 30 days', tone: 'teal' }
+];
+
 export default function AdminDashboard() {
   const { data, loading, error, reload } = useFetch('/api/dashboard/admin');
+  const tasks = useFetch('/api/admin/actionable');
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
-  const { stats = {}, recentStudents = [], recentFaculty = [], announcements = [] } = data || {};
+  const { stats = {}, recentStudents = [], recentFaculty = [], announcements = [], college = {} } = data || {};
   const cards = [
     { label: 'Students', value: stats.students, hint: 'Enrolled', tone: 'primary' },
     { label: 'Faculty', value: stats.faculty, hint: 'Teaching staff', tone: 'violet' },
@@ -21,8 +30,8 @@ export default function AdminDashboard() {
   return (
     <>
       <PageHeader
-        title="Admin dashboard"
-        subtitle="Overview of your department"
+        title="College Admin dashboard"
+        subtitle={`${college.name || 'College'} · ${college.admin || 'Administrator'} · scope ${college.id || 'MAIN'}`}
         action={(
           <div className="dashboard-actions">
             <Link className="btn primary" to="/admin/students?new=1">Add student</Link>
@@ -31,7 +40,19 @@ export default function AdminDashboard() {
           </div>
         )}
       />
-      <div className="stat-grid">
+      <Card>
+        <div className="card-title"><h2>Actionable tasks</h2><span>Decision authority: College Admin · entries are attributed to the logged-in user</span></div>
+        <div className="stat-grid">
+          {ACTION_LINKS.map((item) => (
+            <Link key={item.key} to={`/admin/actionable?kind=${item.key}`} style={{ textDecoration: 'none', display: 'block' }}>
+              <StatCard label={item.label} value={tasks.data?.counts?.[item.key] ?? 0} hint={item.hint} tone={item.tone} />
+            </Link>
+          ))}
+        </div>
+        {tasks.error && <p className="muted-sm">Actionable counts could not be loaded.</p>}
+      </Card>
+
+      <div className="stat-grid" style={{ marginTop: 16 }}>
         {cards.map((card) => <StatCard key={card.label} {...card} />)}
       </div>
       <div className="grid-2">

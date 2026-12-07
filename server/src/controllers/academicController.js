@@ -1,4 +1,6 @@
 import bcrypt from 'bcryptjs';
+import ImportBatch from '../models/ImportBatch.js';
+import { reference, collegeOf } from '../utils/authority.js';
 import Student from '../models/Student.js';
 import Semester from '../models/Semester.js';
 import Subject from '../models/Subject.js';
@@ -90,6 +92,8 @@ export async function bulkStudents(req, res) {
       const dob = text(row.dob);
       toCreate.push({
         rollno,
+        collegeId: collegeOf(req),
+        createdBy: req.user?.identifier || '',
         enroll: text(row.enroll),
         password: text(row.password) ? await bcrypt.hash(text(row.password), 10) : defaultPassword,
         name: text(row.name),
@@ -114,6 +118,22 @@ export async function bulkStudents(req, res) {
         created = error.insertedDocs?.length || 0;
         errors.push(error.message);
       }
+    }
+    if (skipped.length) {
+      await ImportBatch.create({
+        reference: reference('IMP'),
+        collegeId: collegeOf(req),
+        kind: 'students',
+        fileName: String(req.body.fileName || ''),
+        totalRows: rows.length,
+        acceptedRows: created,
+        rejectedRows: skipped.map((row, index) => ({
+          row: index + 1,
+          values: JSON.stringify(rows[index] || {}).slice(0, 500),
+          reason: row.reason || 'Rejected by import validation'
+        })),
+        uploadedBy: req.user?.identifier || ''
+      });
     }
     res.status(201).json({ created, skipped: skipped.length, skippedDetails: skipped.slice(0, 20), errors });
   } catch (error) {
@@ -197,6 +217,23 @@ export async function bulkMarks(req, res) {
 
     for (const sheet of dirtySheets.values()) await sheet.save();
 
+    if (skipped.length) {
+      await ImportBatch.create({
+        reference: reference('IMP'),
+        collegeId: collegeOf(req),
+        kind: 'marks',
+        fileName: String(req.body.fileName || ''),
+        totalRows: rows.length,
+        acceptedRows: updated,
+        rejectedRows: skipped.map((row, index) => ({
+          row: index + 1,
+          values: JSON.stringify(rows[index] || {}).slice(0, 500),
+          reason: row.reason || 'Rejected by import validation'
+        })),
+        uploadedBy: req.user?.identifier || ''
+      });
+    }
+
     res.status(201).json({
       updated,
       skipped: skipped.length,
@@ -241,24 +278,40 @@ export async function promotionPreview(req, res) {
 
 export async function promoteStudents(req, res) {
   try {
-    const { fromSemesterId, toSemesterId, session, section } = req.body;
+    const { fromSemesterId, toSemesterId, session, section, targetSection, targetLabGroup } = req.body;
     if (!fromSemesterId || !toSemesterId) {
       return res.status(400).json({ message: 'fromSemesterId and toSemesterId are required' });
     }
     if (fromSemesterId === toSemesterId) {
       return res.status(400).json({ message: 'Select a different target class' });
     }
+    const [fromSemester, toSemester] = await Promise.all([
+      Semester.findOne({ semesterId: fromSemesterId }).lean(),
+      Semester.findOne({ semesterId: toSemesterId }).lean()
+    ]);
+    if (!fromSemester || !toSemester) return res.status(404).json({ message: 'Source or target semester not found' });
+    if (fromSemester.courseId && toSemester.courseId && fromSemester.courseId !== toSemester.courseId) {
+      return res.status(400).json({ message: 'Target semester belongs to a different programme' });
+    }
     const query = { semesterId: fromSemesterId };
     if (section) query.section = section;
     const update = { semesterId: toSemesterId };
     if (session) update.session = session;
+    if (targetSection) update.section = targetSection;
+    if (targetLabGroup) update.labGroup = targetLabGroup;
     // Remember where each student was, so the earlier record stays reachable.
     const result = await Student.updateMany(query, [
       {
         $set: {
           semesterHistory: {
             $concatArrays: [
-              { $ifNull: ['$semesterHistory', []] },
+              {
+                $filter: {
+                  input: { $ifNull: ['$semesterHistory', []] },
+                  as: 'entry',
+                  cond: { $ne: ['$$entry.semesterId', fromSemesterId] }
+                }
+              },
               [{ semesterId: '$semesterId', section: '$section', labGroup: '$labGroup', academicYear: '$academicYear', until: '$$NOW' }]
             ]
           },

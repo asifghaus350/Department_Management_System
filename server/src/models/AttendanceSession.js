@@ -6,6 +6,7 @@ const attendanceSessionSchema = new mongoose.Schema(
     subjectId: { type: String, required: true, trim: true },
     semesterId: { type: String, trim: true },
     section: { type: String, trim: true },
+    labGroup: { type: String, trim: true, default: '' },
     batch: { type: String, trim: true },
     facultyId: { type: String, trim: true },
     attendanceDate: { type: Date, required: true },
@@ -22,7 +23,7 @@ const attendanceSessionSchema = new mongoose.Schema(
 );
 
 attendanceSessionSchema.index(
-  { subjectId: 1, attendanceDate: 1, section: 1 },
+  { subjectId: 1, attendanceDate: 1, section: 1, labGroup: 1 },
   { unique: true }
 );
 

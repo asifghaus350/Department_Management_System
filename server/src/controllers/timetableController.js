@@ -8,14 +8,19 @@ import { sendError } from '../utils/crud.js';
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 
 export async function listTimetable(req, res) {
+  let studentSection = '';
+  let studentLabGroup = '';
   try {
     const query = req.query.semesterId ? { semesterId: req.query.semesterId } : {};
     if (req.user.role === 'student') {
       // Students only ever see the published timetable of their own semester.
-      const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId -_id').lean();
+      const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId section labGroup -_id').lean();
       query.semesterId = student?.semesterId || '__none__';
       query.status = 'Approved';
       query.publishedAt = { $ne: null };
+      // The raw list must obey the same section/lab-group rules as the portal.
+      studentSection = student?.section || '';
+      studentLabGroup = student?.labGroup || '';
     }
     if (req.user.role === 'hod') {
       const semesters = await Semester.find({ courseId: req.user.departmentId })
@@ -23,7 +28,14 @@ export async function listTimetable(req, res) {
         .lean();
       query.semesterId = { $in: semesters.map((s) => s.semesterId) };
     }
-    const rows = await Timetable.find(query).lean();
+    let rows = await Timetable.find(query).lean();
+    if (req.user.role === 'student' && (studentSection || studentLabGroup)) {
+      const same = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+      rows = rows.filter((slot) => (
+        (!slot.section || same(slot.section, studentSection))
+        && (!slot.labGroup || same(slot.labGroup, studentLabGroup))
+      ));
+    }
     rows.sort(
       (a, b) =>
         DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || a.time.localeCompare(b.time)

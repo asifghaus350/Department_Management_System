@@ -67,7 +67,7 @@ import {
 } from '../controllers/feeController.js';
 import {
   getScheme, saveScheme, resultOverview, publishResults, facultyMarkSubjects, getMarkSheet,
-  saveMarkSheet, unlockMarkSheet, myResults
+  saveMarkSheet, unlockMarkSheet, myResults, resultMarksheetPdf
 } from '../controllers/resultController.js';
 import {
   enterExternalMarks, finalizeResults, applyRevaluation, listRevaluationRequests, reviewRevaluation
@@ -81,7 +81,7 @@ import {
 import {
   listSessions as listExamSessions, saveSession as saveExamSession, removeSession as removeExamSession,
   listSchedule, savePaper, removePaper, registrationList, reviewRegistration,
-  admitQueue, issueAdmit, reissueAdmit, holdAdmit,
+  admitQueue, issueAdmit, reissueAdmit, holdAdmit, admitCardPdf,
   correctionList as examCorrectionList, reviewCorrection as examReviewCorrection
 } from '../controllers/examCellController.js';
 import { uploadDocuments } from '../config/upload.js';
@@ -127,6 +127,10 @@ import {
   sessions, listSessionsWithMeta, createSessionRecord, updateSessionRecord,
   bulkStudents, bulkMarks, listMarks, promotionPreview, promoteStudents
 } from '../controllers/academicController.js';
+import {
+  actionable, assignSection, createInvitation, decideInvitation, acceptInvitation,
+  resolveImport, createActingAssignment, decideActingAssignment, auditTrail
+} from '../controllers/adminOperationsController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -157,6 +161,17 @@ router.put('/profile/preferences', student, updatePreferences);
 // New mobile number / alternate email are saved only after a one-time code check.
 router.post('/profile/verify/start', student, startVerification);
 router.post('/profile/verify/confirm', student, confirmVerification);
+
+// College Admin — actionable tasks, authorised assignments and audit trail.
+router.get('/admin/actionable', admin, actionable);
+router.put('/admin/enrolments/:rollno/section', admin, assignSection);
+router.post('/admin/invitations', admin, createInvitation);
+router.put('/admin/invitations/:id/decision', admin, decideInvitation);
+router.post('/invitations/:id/accept', acceptInvitation);
+router.put('/admin/imports/:id/resolve', admin, resolveImport);
+router.post('/admin/acting-assignments', admin, createActingAssignment);
+router.put('/admin/acting-assignments/:id/decision', admin, decideActingAssignment);
+router.get('/admin/audit', admin, auditTrail);
 
 // Profile change requests (approval workflow for sensitive fields)
 router.post('/profile-requests', createRequest);
@@ -349,6 +364,7 @@ router.put('/fees/complaints/:id', admin, respondFeeComplaint);
 
 // Results & marks
 router.get('/results/me', student, myResults);
+router.get('/results/me/:semesterId/pdf', student, resultMarksheetPdf);
 router.get('/results/overview', admin, resultOverview);
 router.get('/results/scheme/:semesterId', requireRole('admin', 'faculty'), getScheme);
 router.put('/results/scheme/:semesterId', admin, saveScheme);
@@ -425,7 +441,8 @@ router.post('/hod/notices', ...hodAssign, createHodNotice);
 router.get('/hod/requests', ...hodView, hodRequests);
 router.get('/hod/reports/export', ...hodExport, exportHodReport);
 
-// Admit card
+// Admit card — PDF is the latest issued card only; student role is scoped to self.
+router.get('/admit/pdf', requireRole('student', 'examCell', 'admin'), admitCardPdf);
 router.get('/admit/me', student, myAdmitCard);
 router.get('/admit/settings', admin, getAdmitSettings);
 router.put('/admit/settings', admin, saveAdmitSettings);

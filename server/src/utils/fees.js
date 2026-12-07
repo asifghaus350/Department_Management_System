@@ -1,14 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import FeeStructure from '../models/FeeStructure.js';
 import FeePayment from '../models/FeePayment.js';
 import FeeAdjustment from '../models/FeeAdjustment.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const sum = (rows, key = 'amount') => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
-const rand = () => Math.floor(Math.random() * 90 + 10);
+// Collision-free enough for unique indexes: time order + 8 random hex chars.
+const suffix = () => `${Date.now().toString(36).toUpperCase()}${randomBytes(4).toString('hex').toUpperCase()}`;
 
-export const newReceiptNo = () =>
-  `RC-${new Date().getFullYear()}-${Date.now().toString(36).toUpperCase()}${rand()}`;
-export const newAttemptRef = () => `PAY-${Date.now().toString(36).toUpperCase()}${rand()}`;
+export const newReceiptNo = () => `RC-${new Date().getFullYear()}-${suffix()}`;
+export const newAttemptRef = () => `PAY-${suffix()}`;
 
 /**
  * Pure calculation: what a student owes for one semester.

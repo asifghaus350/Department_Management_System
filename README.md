@@ -197,6 +197,7 @@ Everything else requires `Authorization: Bearer <token>`.
 - HOD governance workflow tests: **19/19 passed**
 - Dean end-to-end scenario (cross-department request → ECE HOD recommendation → Dean approval → faculty class; access denial, lab clash, resubmission, Finance-forward): **20/20 passed**
 - Browser checks: all role dashboards and pages render with zero console errors; signup → login → dashboard verified for both student and faculty.
+- End-to-end acceptance suite: **16/16 passed** (`npm run test:acceptance`) across the nine delivery flows; all integration tests **112/112 passed** (including the 7 College Admin tests); unit tests **5/5 passed**. See [ACCEPTANCE.md](ACCEPTANCE.md) for the nine-flow delivery and [COLLEGE_ADMIN.md](COLLEGE_ADMIN.md) for the admin dashboard, authorised assignments and audit trail.
 
 ---
 

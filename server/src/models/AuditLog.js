@@ -4,8 +4,12 @@ const auditLogSchema = new mongoose.Schema(
   {
     schoolId: { type: String, trim: true },
     departmentId: { type: String, trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     actor: { type: String, required: true, trim: true },
     role: { type: String, required: true, trim: true },
+    // Who had the authority to decide, and who physically entered the change.
+    decisionBy: { type: String, trim: true, default: '' },
+    enteredBy: { type: String, trim: true, default: '' },
     action: { type: String, required: true, trim: true },
     entityType: { type: String, trim: true },
     entityId: { type: String, trim: true },

@@ -6,9 +6,14 @@ import Student from '../models/Student.js';
 import Assignment from '../models/Assignment.js';
 import StudyMaterial from '../models/StudyMaterial.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
+import ProjectSubmission from '../models/ProjectSubmission.js';
+import Project from '../models/Project.js';
+import Announcement from '../models/Announcement.js';
+import FacultySubject from '../models/FacultySubject.js';
 import { studentMaterialQuery } from './materialController.js';
+import { audienceFilter } from './announcementController.js';
 
-const STAFF = ['admin', 'hod', 'dean', 'faculty'];
 const REVIEWERS = ['admin', 'hod', 'dean'];
 
 // <img> and <a href> cannot send an Authorization header, so the client
@@ -31,7 +36,12 @@ async function canReviewerSee(user, request) {
   return false;
 }
 
+const ownsAssignment = (url) => ({
+  $or: [{ submissionFile: url }, { draftFile: url }, { 'submissionHistory.file': url }]
+});
+
 // Decides whether `user` may download `url` (/uploads/<name>).
+// Every branch is tied to a concrete record; there is no blanket staff allow.
 export async function canAccessFile(user, url) {
   // Correction-request evidence is visible only to its owner and the reviewing office.
   const request = await ProfileChangeRequest.findOne({
@@ -42,20 +52,57 @@ export async function canAccessFile(user, url) {
     return REVIEWERS.includes(user.role) && canReviewerSee(user, request);
   }
 
-  if (user.role === 'student') {
-    const student = await Student.findById(user.id).select('rollno photo semesterId courseId').lean();
-    if (!student) return false;
-    if (student.photo === url) return true;
-    if (await Assignment.exists({
-      rollno: student.rollno,
-      $or: [{ submissionFile: url }, { draftFile: url }, { 'submissionHistory.file': url }]
-    })) return true;
-    // Same rule as the material list: enrolled subjects, published, own section.
-    const material = await StudyMaterial.exists({ fileUrl: url, ...(await studentMaterialQuery(student.rollno)) });
-    return !!material;
+  // Exam-cell evidence: the owner and the Exam Cell / admin may open it.
+  const admitCorrection = await AdmitCardCorrection.findOne({ document: url }).select('rollno -_id').lean();
+  if (admitCorrection) {
+    if (user.role === 'student') return admitCorrection.rollno === user.identifier;
+    return ['admin', 'examCell'].includes(user.role);
   }
 
-  return STAFF.includes(user.role);
+  // Project files: the team, its guide and the academic leadership.
+  const projectFile = await ProjectSubmission.findOne({ file: url }).select('team submittedBy projectId -_id').lean();
+  if (projectFile) {
+    if (user.role === 'student') {
+      return (projectFile.team || []).includes(user.identifier) || projectFile.submittedBy === user.identifier;
+    }
+    if (user.role === 'faculty') {
+      const project = await Project.findOne({ projectId: projectFile.projectId }).select('guideId -_id').lean();
+      return project?.guideId === user.identifier;
+    }
+    return ['admin', 'hod', 'dean'].includes(user.role);
+  }
+
+  // Notices: only recipients of the audience-targeted notice can read attachments.
+  const notice = await Announcement.findOne({ 'attachments.file': url, ...(await audienceFilter(user)) }).select('_id -_id').lean();
+  if (notice) return true;
+
+  const assignment = await Assignment.findOne(ownsAssignment(url)).select('rollno subjectId -_id').lean();
+  if (assignment) {
+    if (user.role === 'student') return assignment.rollno === user.identifier;
+    if (user.role === 'faculty') return Boolean(await FacultySubject.exists({ facultyId: user.identifier, subjectId: assignment.subjectId }));
+    if (user.role === 'hod') {
+      const student = await Student.findOne({ rollno: assignment.rollno }).select('courseId -_id').lean();
+      return student?.courseId === user.departmentId;
+    }
+    return ['admin', 'dean'].includes(user.role);
+  }
+
+  const material = await StudyMaterial.findOne({ fileUrl: url }).select('facultyId courseId subjectId -_id').lean();
+  if (material) {
+    if (user.role === 'student') {
+      return Boolean(await StudyMaterial.exists({ fileUrl: url, ...(await studentMaterialQuery(user.identifier)) }));
+    }
+    if (user.role === 'faculty') return material.facultyId === user.identifier;
+    if (user.role === 'hod') return material.courseId === user.departmentId;
+    return ['admin', 'dean'].includes(user.role);
+  }
+
+  if (user.role === 'student') {
+    const student = await Student.findById(user.id).select('rollno photo -_id').lean();
+    return Boolean(student && student.photo === url);
+  }
+  // A named file with no owning record is never served to staff either.
+  return false;
 }
 
 export async function serveUpload(req, res) {

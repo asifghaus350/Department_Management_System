@@ -10,6 +10,8 @@ const studentSchema = new mongoose.Schema(
     phone: { type: String, trim: true },
     courseId: { type: String, trim: true },
     schoolId: { type: String, trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
+    createdBy: { type: String, trim: true, default: '' },
     semesterId: { type: String, trim: true },
     section: { type: String, trim: true },
     labGroup: { type: String, trim: true },

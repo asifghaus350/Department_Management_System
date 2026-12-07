@@ -20,7 +20,12 @@ const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
 const isId = (id) => mongoose.isValidObjectId(id);
 
 async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '') {
-  await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId });
+  // A notification failure must never undo a successful money movement.
+  try {
+    await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId });
+  } catch (error) {
+    console.error('Fee notification could not be saved:', error.message);
+  }
 }
 
 // How a payment row is shown to the student.
@@ -174,7 +179,12 @@ async function buildAccount(rollno, semesterId) {
       mode: p.mode,
       source: p.source || (p.razorpayOrderId ? 'online' : 'offline'),
       note: p.failureReason || p.note || '',
-      verifiedBy: p.verifiedBy || ''
+      verifiedBy: p.verifiedBy || '',
+      // The Accounts decision is visible next to the transaction it concerns.
+      complaint: (() => {
+        const c = complaints.find((row) => String(row.paymentId) === String(p._id));
+        return c ? { _id: c._id, reference: c.reference, status: c.status, response: c.response } : null;
+      })()
     })),
     ...ofSemester(adjustments).map((a) => ({
       _id: a._id,
@@ -249,9 +259,18 @@ export async function recordPayment(req, res) {
     const target = semesterId || student.semesterId;
     if (!target) return res.status(400).json({ message: 'Student has no semester set' });
 
+    // Re-posting the same counter entry (double click / retry) must not create
+    // a second Success row, receipt or balance change.
+    const cleanRef = String(reference).trim();
+    if (cleanRef) {
+      const duplicate = await FeePayment.findOne({ rollno, reference: cleanRef, status: 'Success', source: 'offline' }).lean();
+      if (duplicate) return res.status(409).json({ message: 'This payment reference is already recorded', payment: duplicate });
+    }
+
     const doc = await FeePayment.create({
       rollno,
       semesterId: target,
+      reference: cleanRef,
       courseId: student.courseId,
       amount: Number(amount),
       mode,
@@ -730,6 +749,12 @@ export async function createComplaint(req, res) {
     const transactionRef = String(req.body.transactionRef || payment?.reference || payment?.attemptRef || '').trim();
     if (type === COMPLAINT_TYPES[0] && !payment && transactionRef.length < 4) {
       return res.status(400).json({ message: 'Select the transaction or enter its bank reference' });
+    }
+    if (!payment && transactionRef.length >= 4) {
+      const open = await FeeComplaint.findOne({
+        rollno: req.user.identifier, transactionRef, status: { $in: ['Open', 'In review'] }
+      }).lean();
+      if (open) return res.status(409).json({ message: `Complaint ${open.reference} is already open for this reference`, complaint: open });
     }
     const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId -_id').lean();
     const doc = await FeeComplaint.create({

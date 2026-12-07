@@ -49,7 +49,13 @@ export async function createNotification(req, res) {
 
 export async function markRead(req, res) {
   try {
-    const doc = await Notification.findById(req.params.id);
+    const visibleToUser = {
+      $and: [
+        { $or: [{ audience: 'all' }, { audience: req.user.role }] },
+        { $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }] }
+      ]
+    };
+    const doc = await Notification.findOne({ _id: req.params.id, ...visibleToUser });
     if (!doc) return res.status(404).json({ message: 'Notification not found' });
     const exists = doc.reads.some((r) => r.user === req.user.identifier && r.role === req.user.role);
     if (!exists) {

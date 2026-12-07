@@ -1,3 +1,14 @@
+/* ---------- College Admin actionable tasks ---------- */
+.action-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }
+.action-tabs .pt-chip strong { margin-left: 6px; }
+.action-tools {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;
+  padding: 14px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1);
+}
+.action-tools .field { margin-bottom: 0; min-width: 160px; }
+.create-tools { border-style: dashed; }
+.stat-card-link { text-decoration: none; display: block; }
+
 /* ---------- Shared styles: subjects, attendance, fees, results, admit card ---------- */
 .badge.danger { background: rgba(220, 38, 38, .12); color: var(--danger); }
 .badge.neutral { background: var(--surface-2); color: var(--muted); }

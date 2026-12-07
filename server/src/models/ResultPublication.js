@@ -23,11 +23,13 @@ const resultPublicationSchema = new mongoose.Schema(
       grade: String,
       passed: Boolean,
       absent: Boolean,
+      status: String,
       // Internal / external / final breakdown (new scheme)
       internalTotal: Number,
       externalMarks: Number,
       totalMarks: Number,
-      maxMarks: Number
+      maxMarks: Number,
+      parts: [{ _id: false, key: String, name: String, max: Number, score: Number }]
     }],
     reason: { type: String, trim: true },
     // Internal marks snapshot (components + per-student totals)

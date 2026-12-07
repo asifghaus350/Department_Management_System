@@ -37,7 +37,8 @@ export async function login(req, res) {
       identifier: user[config.key],
       name: user.name || user[config.key],
       departmentId: user.departmentId || '',
-      schoolId: user.schoolId || ''
+      schoolId: user.schoolId || '',
+      collegeId: user.collegeId || ''
     };
 
     res.json({ token: signToken(payload), user: payload, redirect: config.redirect });

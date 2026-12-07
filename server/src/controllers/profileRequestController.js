@@ -8,6 +8,7 @@ import Dean from '../models/Dean.js';
 import Course from '../models/Course.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import { sendError } from '../utils/crud.js';
+import { recordAuthority } from '../utils/authority.js';
 import { uploadDir, uploadDocuments } from '../config/upload.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
@@ -216,6 +217,16 @@ export async function reviewRequest(req, res) {
     request.reviewNote = reviewNote;
     request.reviewedAt = new Date();
     await request.save();
+    await recordAuthority(req, {
+      action: `profile-correction-${status}`,
+      entityType: 'ProfileChangeRequest',
+      entityId: request.reference || request._id,
+      decisionBy: req.body.authority || req.user.identifier,
+      fromStatus: 'pending',
+      toStatus: status,
+      comment: reviewNote,
+      departmentId: request.departmentId
+    });
 
     res.json(request);
   } catch (error) {
