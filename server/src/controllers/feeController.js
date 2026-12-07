@@ -20,7 +20,12 @@ const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
 const isId = (id) => mongoose.isValidObjectId(id);
 
 async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '') {
-  await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId });
+  // A notification failure must never undo a successful money movement.
+  try {
+    await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId });
+  } catch (error) {
+    console.error('Fee notification could not be saved:', error.message);
+  }
 }
 
 // How a payment row is shown to the student.
@@ -249,9 +254,18 @@ export async function recordPayment(req, res) {
     const target = semesterId || student.semesterId;
     if (!target) return res.status(400).json({ message: 'Student has no semester set' });
 
+    // Re-posting the same counter entry (double click / retry) must not create
+    // a second Success row, receipt or balance change.
+    const cleanRef = String(reference).trim();
+    if (cleanRef) {
+      const duplicate = await FeePayment.findOne({ rollno, reference: cleanRef, status: 'Success', source: 'offline' }).lean();
+      if (duplicate) return res.status(409).json({ message: 'This payment reference is already recorded', payment: duplicate });
+    }
+
     const doc = await FeePayment.create({
       rollno,
       semesterId: target,
+      reference: cleanRef,
       courseId: student.courseId,
       amount: Number(amount),
       mode,

@@ -19,9 +19,10 @@ async function teaches(facultyId, subjectId) {
 
 // Students on a subject's register: the semester (and section), and for an
 // elective only the students whose choice was approved.
-async function registerStudents(subject, section) {
+async function registerStudents(subject, section, labGroup) {
   const query = { semesterId: subject.semesterId };
   if (section) query.section = section;
+  if (labGroup) query.labGroup = labGroup;
   if (subject.type === 'Elective') {
     query.rollno = { $in: await ElectiveRegistration.distinct('rollno', { subjectId: subject.subjectId, status: 'Approved' }) };
   }
@@ -51,7 +52,7 @@ export async function studentsForSubject(req, res) {
     if (req.user.role === 'faculty' && !(await teaches(req.user.identifier, subjectId))) {
       return res.status(403).json({ message: 'You are not assigned to this subject' });
     }
-    const students = await registerStudents(subject, req.query.section);
+    const students = await registerStudents(subject, req.query.section, req.query.labGroup);
 
     let existing = [];
     if (date) {
@@ -78,7 +79,7 @@ export async function studentsForSubject(req, res) {
 
 export async function submitAttendance(req, res) {
   try {
-    const { subjectId, attendanceDate, presentRollnos, section } = req.body;
+    const { subjectId, attendanceDate, presentRollnos, section, labGroup } = req.body;
     if (!subjectId || !attendanceDate || !Array.isArray(presentRollnos)) {
       return res.status(400).json({ message: 'subjectId, attendanceDate and presentRollnos are required' });
     }
@@ -100,7 +101,7 @@ export async function submitAttendance(req, res) {
     }
 
     // The student query already applies the section (and elective) filter.
-    const filteredStudents = await registerStudents(subject, section);
+    const filteredStudents = await registerStudents(subject, section, labGroup);
     const ops = filteredStudents.map((student) => ({
       updateOne: {
         filter: {
@@ -117,7 +118,10 @@ export async function submitAttendance(req, res) {
             semesterId: subject.semesterId,
             attendanceDate: day,
             status: present.has(student.rollno) ? 'Present' : 'Absent'
-          }
+          },
+          // First-time marking must actually create the row (it used to be a
+          // no-op update, so 10 sessions could never be recorded via the UI).
+          upsert: true
         }
       }
     }));
@@ -125,12 +129,14 @@ export async function submitAttendance(req, res) {
     if (ops.length) await Attendance.bulkWrite(ops);
     const { default: AttendanceSession } = await import('../models/AttendanceSession.js');
     await AttendanceSession.findOneAndUpdate(
-      { subjectId, attendanceDate: day, section: section || '' },
+      // Rows saved before lab groups existed have no labGroup field at all.
+      { subjectId, attendanceDate: day, section: section || '', labGroup: labGroup || { $in: ['', null] } },
       {
         $set: {
           subjectId,
           semesterId: subject.semesterId,
           section: section || '',
+          labGroup: labGroup || '',
           facultyId: req.user.identifier,
           attendanceDate: day,
           status: 'Submitted'

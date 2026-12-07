@@ -9,6 +9,7 @@ import { loadStudent } from './studentPortalController.js';
 import { eligibilityFor } from './admitController.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
+import { buildPdf, pdfFilename } from '../utils/pdf.js';
 
 function asDate(value) {
   return value === '' || value === null || value === undefined ? null : new Date(value);
@@ -369,6 +370,59 @@ export async function holdAdmit(req, res) {
     res.json(card.toObject());
   } catch (error) {
     sendError(res, error, 'Could not place admit card on hold');
+  }
+}
+
+// GET /api/admit/pdf?sessionId=&rollno= — the latest issued card as a real PDF.
+// Students can only download their own card; the Exam Cell may download any.
+export async function admitCardPdf(req, res) {
+  try {
+    const sessionId = String(req.query.sessionId || '').trim();
+    if (!sessionId) return res.status(400).json({ message: 'sessionId is required' });
+    const rollno = req.user.role === 'student' ? req.user.identifier : String(req.query.rollno || '').trim();
+    if (!rollno) return res.status(400).json({ message: 'rollno is required' });
+
+    const card = await AdmitCard.findOne({ rollno, sessionId, status: { $in: ['Available', 'Reissued'] } })
+      .sort({ version: -1 }).lean();
+    if (!card) {
+      const held = await AdmitCard.findOne({ rollno, sessionId, status: 'On hold' }).sort({ version: -1 }).lean();
+      return res.status(held ? 409 : 404).json({
+        message: held ? `Admit card is on hold: ${held.holdReason || 'contact the Exam Cell'}` : 'No issued admit card is available'
+      });
+    }
+
+    const [session, settings] = await Promise.all([
+      ExamSession.findOne({ sessionId }).lean(),
+      getSettings()
+    ]);
+    const snap = card.snapshot || {};
+    const lines = [
+      { text: snap.institutionName || settings.institutionName || 'Institution', bold: true, size: 15, gap: 22 },
+      { text: `${snap.examTitle || settings.examTitle || 'Examination'} — admit card`, gap: 16 },
+      { text: String(snap.session || session?.name || sessionId), bold: true, gap: 20 },
+      { text: `Name: ${snap.name || card.name}    Roll number: ${rollno}`, bold: true, gap: 16 },
+      { text: `Enrolment: ${snap.enrollmentNo || '-'}    Programme: ${snap.programme || '-'}`, gap: 16 },
+      { text: `Semester: ${snap.semester || '-'}    Centre: ${snap.centre || '-'}`, gap: 16 },
+      { text: `Version: ${card.version}${card.status === 'Reissued' ? ' (revised / latest)' : ''}`, bold: true, gap: 20 },
+      { rule: true, gap: 10 },
+      { text: 'Papers', bold: true, size: 12, gap: 18 }
+    ];
+    if (!card.papers.length) lines.push({ text: 'No papers are attached to this card.', gap: 16 });
+    card.papers.forEach((paper) => {
+      lines.push({
+        text: `${paper.paperCode || paper.subjectId} - ${paper.subjectName || paper.subjectId}  |  ${paper.date ? new Date(paper.date).toLocaleDateString('en-IN') : '-'}  |  ${paper.time || '-'}  |  ${paper.venue || '-'}`,
+        gap: 16
+      });
+    });
+    lines.push({ rule: true, gap: 10 });
+    lines.push({ text: snap.instructions || 'Carry a valid ID and reach the centre before the reporting time.', size: 9, gap: 14 });
+    lines.push({ text: `Issued by ${card.issuedBy || 'Exam Cell'} on ${card.issuedAt ? new Date(card.issuedAt).toLocaleDateString('en-IN') : '-'}.`, size: 9, gap: 14 });
+
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `attachment; filename="${pdfFilename(`admit-card-${sessionId}-${rollno}-v${card.version}`)}"`);
+    res.send(buildPdf(lines, { title: `Admit card ${sessionId} ${rollno} v${card.version}`, author: settings.institutionName || 'DMS' }));
+  } catch (error) {
+    sendError(res, error, 'Could not generate admit card PDF');
   }
 }
 

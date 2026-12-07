@@ -241,24 +241,40 @@ export async function promotionPreview(req, res) {
 
 export async function promoteStudents(req, res) {
   try {
-    const { fromSemesterId, toSemesterId, session, section } = req.body;
+    const { fromSemesterId, toSemesterId, session, section, targetSection, targetLabGroup } = req.body;
     if (!fromSemesterId || !toSemesterId) {
       return res.status(400).json({ message: 'fromSemesterId and toSemesterId are required' });
     }
     if (fromSemesterId === toSemesterId) {
       return res.status(400).json({ message: 'Select a different target class' });
     }
+    const [fromSemester, toSemester] = await Promise.all([
+      Semester.findOne({ semesterId: fromSemesterId }).lean(),
+      Semester.findOne({ semesterId: toSemesterId }).lean()
+    ]);
+    if (!fromSemester || !toSemester) return res.status(404).json({ message: 'Source or target semester not found' });
+    if (fromSemester.courseId && toSemester.courseId && fromSemester.courseId !== toSemester.courseId) {
+      return res.status(400).json({ message: 'Target semester belongs to a different programme' });
+    }
     const query = { semesterId: fromSemesterId };
     if (section) query.section = section;
     const update = { semesterId: toSemesterId };
     if (session) update.session = session;
+    if (targetSection) update.section = targetSection;
+    if (targetLabGroup) update.labGroup = targetLabGroup;
     // Remember where each student was, so the earlier record stays reachable.
     const result = await Student.updateMany(query, [
       {
         $set: {
           semesterHistory: {
             $concatArrays: [
-              { $ifNull: ['$semesterHistory', []] },
+              {
+                $filter: {
+                  input: { $ifNull: ['$semesterHistory', []] },
+                  as: 'entry',
+                  cond: { $ne: ['$$entry.semesterId', fromSemesterId] }
+                }
+              },
               [{ semesterId: '$semesterId', section: '$section', labGroup: '$labGroup', academicYear: '$academicYear', until: '$$NOW' }]
             ]
           },

@@ -67,7 +67,7 @@ import {
 } from '../controllers/feeController.js';
 import {
   getScheme, saveScheme, resultOverview, publishResults, facultyMarkSubjects, getMarkSheet,
-  saveMarkSheet, unlockMarkSheet, myResults
+  saveMarkSheet, unlockMarkSheet, myResults, resultMarksheetPdf
 } from '../controllers/resultController.js';
 import {
   enterExternalMarks, finalizeResults, applyRevaluation, listRevaluationRequests, reviewRevaluation
@@ -81,7 +81,7 @@ import {
 import {
   listSessions as listExamSessions, saveSession as saveExamSession, removeSession as removeExamSession,
   listSchedule, savePaper, removePaper, registrationList, reviewRegistration,
-  admitQueue, issueAdmit, reissueAdmit, holdAdmit,
+  admitQueue, issueAdmit, reissueAdmit, holdAdmit, admitCardPdf,
   correctionList as examCorrectionList, reviewCorrection as examReviewCorrection
 } from '../controllers/examCellController.js';
 import { uploadDocuments } from '../config/upload.js';
@@ -349,6 +349,7 @@ router.put('/fees/complaints/:id', admin, respondFeeComplaint);
 
 // Results & marks
 router.get('/results/me', student, myResults);
+router.get('/results/me/:semesterId/pdf', student, resultMarksheetPdf);
 router.get('/results/overview', admin, resultOverview);
 router.get('/results/scheme/:semesterId', requireRole('admin', 'faculty'), getScheme);
 router.put('/results/scheme/:semesterId', admin, saveScheme);
@@ -425,7 +426,8 @@ router.post('/hod/notices', ...hodAssign, createHodNotice);
 router.get('/hod/requests', ...hodView, hodRequests);
 router.get('/hod/reports/export', ...hodExport, exportHodReport);
 
-// Admit card
+// Admit card — PDF is the latest issued card only; student role is scoped to self.
+router.get('/admit/pdf', requireRole('student', 'examCell', 'admin'), admitCardPdf);
 router.get('/admit/me', student, myAdmitCard);
 router.get('/admit/settings', admin, getAdmitSettings);
 router.put('/admit/settings', admin, saveAdmitSettings);
