@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { protect, requireRole } from '../middleware/auth.js';
+import { protect, requireRole, preferRole } from '../middleware/auth.js';
 import { applyScope } from '../middleware/scope.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
 import { requireDeanPermission } from '../middleware/deanAccess.js';
 
-import { login, me, changePassword } from '../controllers/authController.js';
+import { login, me, changePassword, myRoles, setActiveRole } from '../controllers/authController.js';
 import {
   deanDashboard as deanSchoolDashboard, deanDepartments, deanDepartmentDetail, listSharedRequests, getSharedRequest,
   sharedRequestContext,
@@ -135,6 +135,10 @@ import {
   overview as setupOverview, getCollege, saveCollege, listSetup, createSetup,
   archiveSetup, removeSetup, snapshot as setupSnapshot
 } from '../controllers/academicSetupController.js';
+import {
+  listUsers, createUser, importUsers, inviteUser, initiateRecovery, setStatus,
+  transferUser, exitUser, assignRole, endRole, listRoles, delegation, grantDelegation
+} from '../controllers/userAccountsController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -157,6 +161,8 @@ router.use(applyScope);
 
 // Profile & auth
 router.get('/auth/me', me);
+router.get('/auth/roles', myRoles);
+router.post('/auth/active-role', setActiveRole);
 router.post('/auth/change-password', changePassword);
 router.get('/profile', getProfile);
 router.put('/profile', updateProfile);
@@ -177,6 +183,22 @@ router.get('/admin/setup/:type', admin, listSetup);
 router.post('/admin/setup/:type', admin, createSetup);
 router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
+
+// User accounts & role assignments: create/import, invitations, activation,
+// password recovery, transfer vs exit, delegated and sensitive role grants.
+router.get('/admin/users', admin, listUsers);
+router.post('/admin/users', admin, createUser);
+router.post('/admin/users/import', admin, importUsers);
+router.post('/admin/users/invite', admin, inviteUser);
+router.post('/admin/users/recovery', admin, initiateRecovery);
+router.get('/admin/users/roles', admin, listRoles);
+router.post('/admin/users/roles', admin, assignRole);
+router.put('/admin/users/roles/:id/end', admin, endRole);
+router.get('/admin/users/delegation', admin, delegation);
+router.post('/admin/users/delegation', admin, grantDelegation);
+router.put('/admin/users/:identifier/status', admin, setStatus);
+router.post('/admin/users/:identifier/transfer', admin, transferUser);
+router.post('/admin/users/:identifier/exit', admin, exitUser);
 
 // College Admin — actionable tasks, authorised assignments and audit trail.
 router.get('/admin/actionable', admin, actionable);
@@ -384,7 +406,7 @@ router.get('/results/me/:semesterId/pdf', student, resultMarksheetPdf);
 router.get('/results/overview', admin, resultOverview);
 router.get('/results/scheme/:semesterId', requireRole('admin', 'faculty'), getScheme);
 router.put('/results/scheme/:semesterId', admin, saveScheme);
-router.post('/results/publish/:semesterId', admin, publishResults);
+router.post('/results/publish/:semesterId', preferRole('examCell'), requireRole('admin', 'examCell'), publishResults);
 router.get('/marks/subjects', faculty, facultyMarkSubjects);
 router.get('/marks/:subjectId', requireRole('admin', 'faculty'), getMarkSheet);
 router.put('/marks/:subjectId', requireRole('admin', 'faculty'), saveMarkSheet);
@@ -584,7 +606,9 @@ router.put('/dean/results/:id/decision', ...deanPublish, decideResultApproval);
 
 // Exam Cell — external marks entry and final result publication
 router.post('/exam-cell/results/external-marks', examOffice, enterExternalMarks);
-router.post('/exam-cell/results/finalize/:semesterId', examOffice, finalizeResults);
+// Acting role matters here: an employee holding both College Admin and Exam Cell
+// must publish through the Exam Cell authority, and the audit records that role.
+router.post('/exam-cell/results/finalize/:semesterId', preferRole('examCell'), examOffice, finalizeResults);
 
 // Student — revaluation requests
 router.post('/student/results/revaluation-request', student, applyRevaluation);

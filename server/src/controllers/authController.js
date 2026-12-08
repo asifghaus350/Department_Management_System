@@ -6,6 +6,7 @@ import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
 import ExamCell from '../models/ExamCell.js';
 import { signToken } from '../middleware/auth.js';
+import RoleAssignment from '../models/RoleAssignment.js';
 import { sendError } from '../utils/crud.js';
 
 const ROLE_CONFIG = {
@@ -16,6 +17,38 @@ const ROLE_CONFIG = {
   dean: { model: Dean, key: 'deanId', redirect: '/dean' },
   examCell: { model: ExamCell, key: 'examCellId', redirect: '/exam-cell' }
 };
+
+const scopeForRole = (role, payload) => {
+  if (role === 'dean') return { scopeType: 'school', scopeId: payload.schoolId || '' };
+  if (role === 'hod') return { scopeType: 'department', scopeId: payload.departmentId || '' };
+  if (role === 'admin') return { scopeType: 'college', scopeId: payload.collegeId || '' };
+  return { scopeType: 'self', scopeId: '' };
+};
+
+async function activeAssignments(payload, usertype) {
+  const rows = await RoleAssignment.find({
+    identifier: payload.identifier,
+    status: 'Active',
+    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }]
+  }).sort({ startDate: 1 }).lean();
+  if (rows.length) {
+    const list = rows.map((row) => ({
+      role: row.role,
+      scopeType: row.scopeType,
+      scopeId: row.scopeId,
+      reference: row.appointmentRef || '',
+      isPrimary: Boolean(row.isPrimary)
+    }));
+    // The account's own login role is always authorised, even if it predates
+    // the role-assignment table (e.g. seeded faculty accounts).
+    if (!list.some((entry) => entry.role === usertype)) {
+      list.push({ role: usertype, ...scopeForRole(usertype, payload), isPrimary: rows.every((r) => !r.isPrimary) });
+    }
+    return list;
+  }
+  // Legacy accounts keep working even before any assignment has been recorded.
+  return [{ role: usertype, ...scopeForRole(usertype, payload), isPrimary: true }];
+}
 
 export async function login(req, res) {
   const { username, password, usertype } = req.body;
@@ -31,6 +64,10 @@ export async function login(req, res) {
     const ok = user && (await bcrypt.compare(password, user.password));
     if (!ok) return res.status(401).json({ message: 'Invalid username or password' });
 
+    if (user.accountStatus === 'Inactive' || user.active === false) {
+      return res.status(403).json({ message: 'This account is inactive. Contact the College Admin.' });
+    }
+
     const payload = {
       id: user._id.toString(),
       role: usertype,
@@ -40,6 +77,10 @@ export async function login(req, res) {
       schoolId: user.schoolId || '',
       collegeId: user.collegeId || ''
     };
+    const roles = await activeAssignments(payload, usertype);
+    payload.roles = roles;
+    payload.activeRole = (roles.find((r) => r.isPrimary) || roles[0]).role;
+    payload.role = payload.activeRole;
 
     res.json({ token: signToken(payload), user: payload, redirect: config.redirect });
   } catch (error) {
@@ -49,6 +90,37 @@ export async function login(req, res) {
 
 export function me(req, res) {
   res.json({ user: req.user });
+}
+
+export async function myRoles(req, res) {
+  try {
+    const rows = await RoleAssignment.find({ identifier: req.user.identifier })
+      .sort({ startDate: -1 }).lean();
+    const assignments = rows.map((row) => ({ ...row, source: 'roleAssignment' }));
+    (req.user.roles || []).forEach((entry) => {
+      if (!assignments.some((row) => row.role === entry.role)) {
+        assignments.push({ ...entry, status: 'Active', source: 'account' });
+      }
+    });
+    res.json({
+      activeRole: req.user.activeRole || req.user.role,
+      assignments,
+      // The active role is the one shown in the portal header.
+      roles: req.user.roles || [{ role: req.user.role, scopeType: 'self', scopeId: '' }]
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load role assignments');
+  }
+}
+
+export function setActiveRole(req, res) {
+  const role = String(req.body.role || '').trim();
+  const authorised = req.user.roles || [{ role: req.user.role }];
+  if (!authorised.some((entry) => entry.role === role)) {
+    return res.status(403).json({ message: 'You are not authorised for this role' });
+  }
+  const user = { ...req.user, activeRole: role, role };
+  res.json({ token: signToken(user), user });
 }
 
 export async function changePassword(req, res) {

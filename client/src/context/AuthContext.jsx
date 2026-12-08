@@ -28,6 +28,14 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
+  const switchRole = async (role) => {
+    const { data } = await api.post('/api/auth/active-role', { role });
+    localStorage.setItem(TOKEN_KEY, data.token);
+    localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+    setUser(data.user);
+    return data.user;
+  };
+
   const changePassword = async (payload) => {
     const { data } = await api.post('/api/auth/change-password', payload);
     return data;
@@ -40,7 +48,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, changePassword, updateLocalUser }}>
+    <AuthContext.Provider value={{ user, login, logout, changePassword, updateLocalUser, switchRole }}>
       {children}
     </AuthContext.Provider>
   );

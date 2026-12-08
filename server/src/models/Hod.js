@@ -12,7 +12,10 @@ const hodSchema = new mongoose.Schema(
     schoolId: { type: String, trim: true },
     qualification: { type: String, trim: true },
     address: { type: String, trim: true },
-    photo: { type: String, trim: true }
+    photo: { type: String, trim: true },
+    accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
+    activatedAt: { type: Date, default: Date.now },
+    createdBy: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

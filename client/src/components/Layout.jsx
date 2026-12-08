@@ -16,6 +16,7 @@ const NAVIGATION = {
     { label: 'Users & Roles', links: [
       { to: '/admin/faculty', label: 'Faculty', icon: '◈' },
       { to: '/admin/management', label: 'Management', icon: '⚑' },
+      { to: '/admin/user-accounts', label: 'User Accounts & Roles', icon: '⚿' },
       { to: '/admin/invitations', label: 'Invitations', icon: '✉' },
       { to: '/admin/acting-assignments', label: 'Acting Assignments', icon: '⌛' }
     ] },
@@ -149,7 +150,7 @@ const ROLE_BASE = {
 };
 
 export default function Layout({ role }) {
-  const { user, logout } = useAuth();
+  const { user, logout, switchRole } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
@@ -277,6 +278,21 @@ export default function Layout({ role }) {
             ☰
           </button>
           <div className="topbar-right">
+            {Array.isArray(user?.roles) && user.roles.length > 1 && (
+              <label className="role-switch" title="Active role for this login">
+                <span>Acting as</span>
+                <select
+                  value={user.activeRole || user.role}
+                  onChange={(event) => switchRole(event.target.value)}
+                >
+                  {user.roles.map((entry, index) => (
+                    <option key={`${entry.role}-${index}`} value={entry.role}>
+                      {entry.role}{entry.scopeId ? ` · ${entry.scopeId}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <NotificationBell />
             <button className="icon-btn" onClick={() => setDark((value) => !value)} aria-label="Toggle theme">
               {dark ? '☀' : '☾'}
