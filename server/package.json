@@ -15,7 +15,8 @@
     "migrate:fees": "node scripts/migrate-fee-payments.js",
     "test:integration": "node --test tests/integration/*.int.mjs",
     "test:acceptance": "node --test tests/integration/acceptance.int.mjs",
-    "seed:acceptance": "node scripts/seed-acceptance.js"
+    "seed:acceptance": "node scripts/seed-acceptance.js",
+    "seed:departments": "node scripts/seed-department-data.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

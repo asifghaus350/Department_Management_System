@@ -15,7 +15,8 @@
     "install:all": "npm install && npm --prefix server install && npm --prefix client install",
     "test:integration": "npm --prefix server run test:integration",
     "test:acceptance": "npm --prefix server run test:acceptance",
-    "seed:acceptance": "npm --prefix server run seed:acceptance"
+    "seed:acceptance": "npm --prefix server run seed:acceptance",
+    "seed:departments": "npm --prefix server run seed:departments"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
