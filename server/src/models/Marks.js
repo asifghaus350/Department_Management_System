@@ -9,6 +9,9 @@ const marksSchema = new mongoose.Schema(
     session: { type: String, trim: true },
     // Semester this mark belongs to (the exam `session` id can be different).
     semesterId: { type: String, trim: true, index: true },
+    batchId: { type: String, trim: true, default: '' },
+    programmeApprovalId: { type: String, trim: true, default: '' },
+    syllabusVersion: { type: String, trim: true, default: '' },
     examType: { type: String, default: 'Final', trim: true },
     // Internal marks split per component (internal test, assignment, viva, practical etc.)
     internal: {

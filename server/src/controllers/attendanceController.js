@@ -7,6 +7,7 @@ import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { sendError } from '../utils/crud.js';
 import { getSettings } from '../utils/settings.js';
 import { isRegisterLocked, todayKey } from '../utils/attendancePolicy.js';
+import { setupSnapshotFor } from '../utils/authority.js';
 
 // Faculty may only open registers of subjects they are assigned to.
 async function teaches(facultyId, subjectId) {
@@ -102,6 +103,7 @@ export async function submitAttendance(req, res) {
 
     // The student query already applies the section (and elective) filter.
     const filteredStudents = await registerStudents(subject, section, labGroup);
+    const setup = await setupSnapshotFor(subjectId);
     const ops = filteredStudents.map((student) => ({
       updateOne: {
         filter: {
@@ -117,7 +119,8 @@ export async function submitAttendance(req, res) {
             subjectId,
             semesterId: subject.semesterId,
             attendanceDate: day,
-            status: present.has(student.rollno) ? 'Present' : 'Absent'
+            status: present.has(student.rollno) ? 'Present' : 'Absent',
+            ...setup
           }
         },
         // First-time marking must actually create the row (it used to be a

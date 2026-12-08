@@ -11,6 +11,7 @@ import RevaluationRequest from '../models/RevaluationRequest.js';
 import Notification from '../models/Notification.js';
 import { defaultScheme, evaluateEntry, gpa, gradeFor, GRADE_SCALE } from '../utils/grades.js';
 import { buildPdf, pdfFilename } from '../utils/pdf.js';
+import { setupSnapshotFor } from '../utils/authority.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
@@ -281,6 +282,7 @@ export async function saveMarkSheet(req, res) {
       }
     }
 
+    const setup = await setupSnapshotFor(subjectId);
     const doc = await MarkSheet.findOneAndUpdate(
       { subjectId },
       {
@@ -288,6 +290,7 @@ export async function saveMarkSheet(req, res) {
           semesterId: subject.semesterId,
           entries,
           updatedBy: req.user.identifier,
+          ...setup,
           ...(submit ? { status: 'Submitted', submittedAt: new Date() } : {})
         }
       },
@@ -525,7 +528,8 @@ export async function enterExternalMarks(req, res) {
           maxMarks: maxPossible,
           percentage,
           grade: graded.grade,
-          status: 'Complete'
+          status: 'Complete',
+          ...(await setupSnapshotFor(subjectId))
         }
       },
       { new: true, upsert: true, runValidators: true }
@@ -641,6 +645,7 @@ export async function finalizeResults(req, res) {
     });
 
     const version = (previous?.version || 0) + 1;
+    const setup = subjects.length ? await setupSnapshotFor(subjects[0].subjectId) : { batchId: '', programmeApprovalId: '', syllabusVersion: '' };
     const publication = await ResultPublication.findOneAndUpdate(
       { semesterId },
       {
@@ -656,7 +661,8 @@ export async function finalizeResults(req, res) {
           externalMarks: externalMap,
           finalTotals,
           previousVersion: previous?.version || null,
-          revisedAt: previous ? new Date() : null
+          revisedAt: previous ? new Date() : null,
+          ...setup
         },
         $inc: { version: 1 }
       },

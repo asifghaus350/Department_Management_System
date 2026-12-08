@@ -12,6 +12,10 @@ const studentSchema = new mongoose.Schema(
     schoolId: { type: String, trim: true },
     collegeId: { type: String, trim: true, default: 'MAIN' },
     createdBy: { type: String, trim: true, default: '' },
+    // Enrolment snapshot: which approved batch/version this student joined with.
+    batchId: { type: String, trim: true, default: '' },
+    programmeApprovalId: { type: String, trim: true, default: '' },
+    syllabusVersion: { type: String, trim: true, default: '' },
     semesterId: { type: String, trim: true },
     section: { type: String, trim: true },
     labGroup: { type: String, trim: true },

@@ -131,6 +131,10 @@ import {
   actionable, assignSection, createInvitation, decideInvitation, acceptInvitation,
   resolveImport, createActingAssignment, decideActingAssignment, auditTrail
 } from '../controllers/adminOperationsController.js';
+import {
+  overview as setupOverview, getCollege, saveCollege, listSetup, createSetup,
+  archiveSetup, removeSetup, snapshot as setupSnapshot
+} from '../controllers/academicSetupController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -161,6 +165,18 @@ router.put('/profile/preferences', student, updatePreferences);
 // New mobile number / alternate email are saved only after a one-time code check.
 router.post('/profile/verify/start', student, startVerification);
 router.post('/profile/verify/confirm', student, confirmVerification);
+
+// College & Academic Setup — profile, schools, departments, programmes,
+// academic years/semesters (existing endpoints), batches, sections, lab groups,
+// rooms/labs, subject catalogue versions and historical snapshots.
+router.get('/admin/setup/overview', admin, setupOverview);
+router.get('/admin/setup/college', admin, getCollege);
+router.put('/admin/setup/college', admin, saveCollege);
+router.get('/admin/setup/snapshot', admin, setupSnapshot);
+router.get('/admin/setup/:type', admin, listSetup);
+router.post('/admin/setup/:type', admin, createSetup);
+router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
+router.delete('/admin/setup/:type/:id', admin, removeSetup);
 
 // College Admin — actionable tasks, authorised assignments and audit trail.
 router.get('/admin/actionable', admin, actionable);
