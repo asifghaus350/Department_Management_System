@@ -69,6 +69,31 @@ Extended (optional fields, legacy-safe defaults): `School`, `Course`, `Subject`,
 
 No destructive migration required.
 
+## Bulk department demo data (50 students + faculty + all subjects)
+
+```bash
+npm run seed:departments
+```
+
+Idempotent and non-destructive (`$setOnInsert` everywhere). For **every department**
+found in `Course` (School-type courses skipped by default; `INCLUDE_SCHOOL=1` to include):
+
+- **50 students** — rollno `<DEPT>-2025-001 … 050`, spread across semesters BT1–BT8,
+  sections A/B/C and lab groups A1/A2/B1/B2, linked to the department's approved
+  programme, batch and syllabus version.
+- **6 faculty** — `FT-<DEPT>-01 … 06`, each assigned to the full subject catalogue.
+- **Full subject catalogue** — 6 subjects × 8 semesters = **48 subjects per department**
+  (Theory / Lab / Elective / Project, with credits, syllabus version and effective term).
+- Approved programme, batch `<DEPT>-2025-29`, sections and lab-group setup records.
+
+Default password: **`dept123`** (override with `PASSWORD=...`).
+
+Actually executed on the local DB after `npm run seed`:
+**4 departments × 50 = 200 students, 24 faculty, 192 subjects** added; totals afterwards:
+220 students, 30 faculty, 202 subjects, 1159 faculty-subject allotments,
+4 programme approvals, 4 batches, 12 sections, 16 lab groups. Re-running the script
+kept the counts unchanged (idempotent).
+
 ## Verification actually run
 
 - `node --test tests/integration/collegeSetup.int.mjs` — **7/7 passed**
