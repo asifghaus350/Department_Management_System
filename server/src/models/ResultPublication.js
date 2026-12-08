@@ -5,6 +5,9 @@ import mongoose from 'mongoose';
 const resultPublicationSchema = new mongoose.Schema(
   {
     semesterId: { type: String, required: true, unique: true, trim: true },
+    batchId: { type: String, trim: true, default: '' },
+    programmeApprovalId: { type: String, trim: true, default: '' },
+    syllabusVersion: { type: String, trim: true, default: '' },
     version: { type: Number, default: 1 },
     scope: { type: String, enum: ['internal', 'final'], default: 'internal' },
     publishedBy: { type: String, trim: true },

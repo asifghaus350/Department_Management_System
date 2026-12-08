@@ -8,6 +8,7 @@ const NAVIGATION = {
   admin: [
     { links: [{ to: '/admin', label: 'Dashboard', icon: '▦', end: true }] },
     { label: 'College Setup', links: [
+      { to: '/admin/college-setup', label: 'College & Academic Setup', icon: '⚙' },
       { to: '/admin/courses', label: 'Courses', icon: '▤' },
       { to: '/admin/academic', label: 'Academic Setup', icon: '▤' },
       { to: '/admin/services', label: 'Services Setup', icon: '⚙' }

@@ -1,4 +1,5 @@
 import AuditLog from '../models/AuditLog.js';
+import Subject from '../models/Subject.js';
 
 export const collegeOf = (req) => req.user?.collegeId || 'MAIN';
 
@@ -36,6 +37,18 @@ export async function recordAuthority(req, {
   } catch (error) {
     console.error('Audit entry could not be saved:', error.message);
   }
+}
+
+// Snapshot of the approved setup that was in force for a subject. Stored on
+// marks/attendance/publications so old batches keep their original context.
+export async function setupSnapshotFor(subjectId) {
+  const subject = await Subject.findOne({ subjectId })
+    .select('batchId programmeApprovalId syllabusVersion -_id').lean();
+  return {
+    batchId: subject?.batchId || '',
+    programmeApprovalId: subject?.programmeApprovalId || '',
+    syllabusVersion: subject?.syllabusVersion || ''
+  };
 }
 
 export const reference = (prefix) =>

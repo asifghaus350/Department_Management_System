@@ -15,7 +15,12 @@ const markSheetSchema = new mongoose.Schema(
       }
     ],
     updatedBy: { type: String, trim: true, default: '' },
-    submittedAt: { type: Date, default: null }
+    submittedAt: { type: Date, default: null },
+    // Setup snapshot at the time of entry, so old batches stay linked to the
+    // syllabus and enrolment that were in force when the marks were recorded.
+    batchId: { type: String, trim: true, default: '' },
+    programmeApprovalId: { type: String, trim: true, default: '' },
+    syllabusVersion: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );
