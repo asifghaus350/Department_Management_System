@@ -7,6 +7,9 @@ const adminSchema = new mongoose.Schema(
     name: { type: String, default: 'Administrator' },
     collegeId: { type: String, trim: true, default: 'MAIN' },
     collegeName: { type: String, trim: true, default: 'College' },
+    accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
+    activatedAt: { type: Date, default: Date.now },
+    createdBy: { type: String, trim: true, default: '' },
     phone: { type: String, trim: true },
     photo: { type: String, trim: true }
   },

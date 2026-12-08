@@ -11,7 +11,7 @@ import RevaluationRequest from '../models/RevaluationRequest.js';
 import Notification from '../models/Notification.js';
 import { defaultScheme, evaluateEntry, gpa, gradeFor, GRADE_SCALE } from '../utils/grades.js';
 import { buildPdf, pdfFilename } from '../utils/pdf.js';
-import { setupSnapshotFor } from '../utils/authority.js';
+import { setupSnapshotFor, recordAuthority } from '../utils/authority.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
@@ -162,6 +162,13 @@ export async function publishResults(req, res) {
         })));
       }
     }
+    await recordAuthority(req, {
+      action: published ? 'publish-results' : 'unpublish-results',
+      entityType: 'ResultScheme', entityId: semesterId,
+      decisionBy: req.body.approvedBy || req.user.identifier,
+      fromStatus: published ? 'Unpublished' : 'Published',
+      toStatus: published ? 'Published' : 'Unpublished'
+    });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update publishing');
@@ -669,6 +676,12 @@ export async function finalizeResults(req, res) {
       { new: true, upsert: true, runValidators: true }
     ).lean();
 
+    await recordAuthority(req, {
+      action: 'finalize-results', entityType: 'ResultPublication', entityId: semesterId,
+      decisionBy: req.body.approvedBy || req.user.identifier,
+      toStatus: 'Published',
+      comment: pendingCount ? `${pendingCount} subject(s) pending external marks` : ''
+    });
     res.json({
       message: pendingCount ? `Final results published with ${pendingCount} subject(s) pending external marks` : 'Final results published',
       publication: { semesterId, version: publication.version, scope: 'final', pending: pendingCount > 0 },

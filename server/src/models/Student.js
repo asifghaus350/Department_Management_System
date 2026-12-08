@@ -36,6 +36,8 @@ const studentSchema = new mongoose.Schema(
       enum: ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'],
       default: 'Active'
     },
+    accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
+    activatedAt: { type: Date, default: Date.now },
     // Earlier placements (semester / section / lab group), kept on promotion or transfer
     // so the old academic record stays reachable.
     semesterHistory: [{

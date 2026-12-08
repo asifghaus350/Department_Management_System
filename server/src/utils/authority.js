@@ -24,6 +24,7 @@ export async function recordAuthority(req, {
       collegeId: collegeOf(req),
       actor: req.user.identifier,
       role: req.user.role,
+      actingRole: req.actingRole || req.user.role || '',
       decisionBy: decisionBy || req.user.identifier,
       enteredBy: req.user.identifier,
       action,

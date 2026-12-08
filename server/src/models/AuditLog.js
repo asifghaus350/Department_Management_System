@@ -7,6 +7,7 @@ const auditLogSchema = new mongoose.Schema(
     collegeId: { type: String, trim: true, default: 'MAIN' },
     actor: { type: String, required: true, trim: true },
     role: { type: String, required: true, trim: true },
+    actingRole: { type: String, trim: true, default: '' },
     // Who had the authority to decide, and who physically entered the change.
     decisionBy: { type: String, trim: true, default: '' },
     enteredBy: { type: String, trim: true, default: '' },

@@ -10,6 +10,7 @@ import AdminDashboard from './pages/admin/Dashboard';
 import ActionableTasks from './pages/admin/ActionableTasks';
 import AdminAudit from './pages/admin/AdminAudit';
 import CollegeSetup from './pages/admin/CollegeSetup';
+import UserAccounts from './pages/admin/UserAccounts';
 import Students from './pages/admin/Students';
 import Faculty from './pages/admin/Faculty';
 import Courses from './pages/admin/Courses';
@@ -110,6 +111,7 @@ export default function App() {
       <Route path="/admin" element={<ProtectedRoute roles={['admin']}><Layout role="admin" /></ProtectedRoute>}>
         <Route index element={<AdminDashboard />} />
         <Route path="college-setup" element={<CollegeSetup />} />
+        <Route path="user-accounts" element={<UserAccounts />} />
         <Route path="actionable" element={<ActionableTasks />} />
         <Route path="invitations" element={<ActionableTasks initialKind="staffInvitations" />} />
         <Route path="acting-assignments" element={<ActionableTasks initialKind="actingExpiring" />} />
