@@ -46,7 +46,10 @@ const studentSchema = new mongoose.Schema(
       section: String,
       labGroup: String,
       academicYear: String,
-      until: Date
+      until: Date,
+      effectiveDate: Date,
+      decisionRef: String,
+      decidedBy: String
     }],
     // Self-service settings.
     phoneVerifiedAt: { type: Date, default: null },
