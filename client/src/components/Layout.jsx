@@ -22,6 +22,7 @@ const NAVIGATION = {
     ] },
     { label: 'Students & Enrolments', links: [
       { to: '/admin/students', label: 'Students', icon: '◉' },
+      { to: '/admin/enrolment', label: 'Enrolment & Records', icon: '▣' },
       { to: '/admin/profile-requests', label: 'Profile Corrections', icon: 'P' },
       { to: '/admin/certificates', label: 'Certificates', icon: '▣' }
     ] },

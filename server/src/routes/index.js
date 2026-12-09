@@ -139,6 +139,11 @@ import {
   listUsers, createUser, importUsers, inviteUser, initiateRecovery, setStatus,
   transferUser, exitUser, assignRole, endRole, listRoles, delegation, grantDelegation
 } from '../controllers/userAccountsController.js';
+import {
+  previewImport, importEnrolments, verifyRollNumber, listEnrolments, setPlacement,
+  transferEnrolment, promotionDecision, listPromotionDecisions, applyPromotion, recordHistory,
+  profileCorrections, verifyProfileCorrection
+} from '../controllers/enrolmentController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -183,6 +188,20 @@ router.get('/admin/setup/:type', admin, listSetup);
 router.post('/admin/setup/:type', admin, createSetup);
 router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
+
+// Student enrolment & record management.
+router.get('/admin/enrolments', admin, listEnrolments);
+router.post('/admin/enrolments/preview', admin, previewImport);
+router.post('/admin/enrolments/import', admin, importEnrolments);
+router.get('/admin/enrolments/verify/:rollno', admin, verifyRollNumber);
+router.put('/admin/enrolments/:rollno/placement', admin, setPlacement);
+router.post('/admin/enrolments/:rollno/transfer', admin, transferEnrolment);
+router.get('/admin/enrolments/history/:rollno', admin, recordHistory);
+router.get('/admin/enrolments/profile-corrections', admin, profileCorrections);
+router.post('/admin/enrolments/profile-corrections/:id/verify', admin, verifyProfileCorrection);
+router.get('/admin/enrolments/promotion-decisions', admin, listPromotionDecisions);
+router.post('/admin/enrolments/promotion-decision', admin, promotionDecision);
+router.post('/admin/enrolments/promotion-apply', admin, applyPromotion);
 
 // User accounts & role assignments: create/import, invitations, activation,
 // password recovery, transfer vs exit, delegated and sensitive role grants.

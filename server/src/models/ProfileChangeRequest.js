@@ -26,6 +26,9 @@ const profileChangeRequestSchema = new mongoose.Schema(
     reason: { type: String, default: '' },
     documents: { type: [documentSchema], default: [] },
     status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+    verifiedBy: { type: String, default: '' },
+    verifiedAt: { type: Date, default: null },
+    verificationNote: { type: String, default: '' },
     reviewedBy: { type: String, default: '' },
     reviewNote: { type: String, default: '' },
     reviewedAt: { type: Date }
