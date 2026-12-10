@@ -11,7 +11,7 @@ const roleAssignmentSchema = new mongoose.Schema(
     role: {
       type: String,
       required: true,
-      enum: ['admin', 'student', 'faculty', 'hod', 'dean', 'examCell']
+      enum: ['admin', 'student', 'faculty', 'hod', 'dean', 'examCell', 'accounts']
     },
     scopeType: {
       type: String,

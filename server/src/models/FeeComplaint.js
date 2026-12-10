@@ -12,6 +12,9 @@ const feeComplaintSchema = new mongoose.Schema(
     type: { type: String, enum: COMPLAINT_TYPES, required: true },
     description: { type: String, required: true, trim: true },
     status: { type: String, enum: ['Open', 'In review', 'Resolved', 'Rejected'], default: 'Open' },
+    queue: { type: String, enum: ['Accounts', 'Examination', 'Technical', 'Unassigned'], default: 'Unassigned' },
+    verificationStatus: { type: String, enum: ['Not checked', 'In verification', 'Verified', 'Rejected'], default: 'Not checked' },
+    routedBy: { type: String, trim: true, default: '' },
     response: { type: String, trim: true, default: '' },
     handledBy: { type: String, trim: true, default: '' },
     handledAt: { type: Date, default: null }

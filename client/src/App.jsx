@@ -13,6 +13,7 @@ import CollegeSetup from './pages/admin/CollegeSetup';
 import UserAccounts from './pages/admin/UserAccounts';
 import StudentEnrolment from './pages/admin/StudentEnrolment';
 import AdminAcademicOps from './pages/admin/AdminAcademicOps';
+import FeesExamsAuthority from './pages/admin/FeesExamsAuthority';
 import Students from './pages/admin/Students';
 import Faculty from './pages/admin/Faculty';
 import Courses from './pages/admin/Courses';
@@ -116,6 +117,7 @@ export default function App() {
         <Route path="user-accounts" element={<UserAccounts />} />
         <Route path="enrolment" element={<StudentEnrolment />} />
         <Route path="academic-operations" element={<AdminAcademicOps />} />
+        <Route path="service-authority" element={<FeesExamsAuthority />} />
         <Route path="actionable" element={<ActionableTasks />} />
         <Route path="invitations" element={<ActionableTasks initialKind="staffInvitations" />} />
         <Route path="acting-assignments" element={<ActionableTasks initialKind="actingExpiring" />} />
@@ -165,6 +167,7 @@ export default function App() {
         <Route path="transport" element={<Transport />} />
         <Route path="profile" element={<StudentProfile />} />
         <Route path="requests" element={<StudentRequests />} />
+        <Route path="service-authority" element={<FeesExamsAuthority />} />
         <Route path="notices" element={<StudentNotices />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="placements" element={<StudentPlacements />} />
@@ -210,6 +213,7 @@ export default function App() {
 
       <Route path="/exam-cell" element={<ProtectedRoute roles={['examCell']}><Layout role="examCell" /></ProtectedRoute>}>
         <Route index element={<ExamCellExams />} />
+        <Route path="service-authority" element={<FeesExamsAuthority />} />
       </Route>
 
       <Route path="/dean" element={<ProtectedRoute roles={['dean']}><Layout role="dean" /></ProtectedRoute>}>

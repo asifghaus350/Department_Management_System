@@ -20,7 +20,7 @@ const MODELS = {
   dean: { model: Dean, key: 'deanId' },
   examCell: { model: ExamCell, key: 'examCellId' }
 };
-const SENSITIVE = ['admin', 'dean', 'hod', 'examCell'];
+const SENSITIVE = ['admin', 'dean', 'hod', 'examCell', 'accounts'];
 const DEFAULT_ALLOWED = ['student', 'faculty'];
 
 async function delegationFor(req) {
@@ -48,7 +48,9 @@ function guard(req, role, identifier, appointmentRef) {
   if (String(identifier || '').trim() === req.user.identifier) {
     return { status: 403, message: 'You cannot grant or change roles on your own account' };
   }
-  if (!MODELS[role]) return { status: 400, message: 'Invalid role' };
+  // 'accounts' is a service role attached to an existing account, so it has no
+  // separate login model of its own.
+  if (!MODELS[role] && role !== 'accounts') return { status: 400, message: 'Invalid role' };
   if (SENSITIVE.includes(role) && String(appointmentRef || '').trim().length < 4) {
     return { status: 400, message: `Role ${role} needs an authorised appointment / approval reference` };
   }

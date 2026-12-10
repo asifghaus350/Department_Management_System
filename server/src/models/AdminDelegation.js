@@ -8,7 +8,7 @@ const adminDelegationSchema = new mongoose.Schema(
     identifier: { type: String, required: true, trim: true },
     allowedRoles: {
       type: [String],
-      enum: ['admin', 'student', 'faculty', 'hod', 'dean', 'examCell'],
+      enum: ['admin', 'student', 'faculty', 'hod', 'dean', 'examCell', 'accounts'],
       default: ['student', 'faculty']
     },
     reference: { type: String, trim: true, default: '' },
