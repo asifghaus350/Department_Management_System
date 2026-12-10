@@ -22,6 +22,11 @@ const teachingAllocationSchema = new mongoose.Schema(
     sourceRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'SharedFacultyRequest' },
     remark: { type: String, trim: true },
     createdBy: { type: String, trim: true },
+    // Decision vs. entry: HOD decisions approve, admin may enter an already
+    // approved allocation on behalf of the authority.
+    decisionBy: { type: String, trim: true, default: '' },
+    enteredBy: { type: String, trim: true, default: '' },
+    authorityRef: { type: String, trim: true, default: '' },
     approvedBy: { type: String, trim: true },
     approvedAt: { type: Date }
   },

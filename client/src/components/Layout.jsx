@@ -27,6 +27,7 @@ const NAVIGATION = {
       { to: '/admin/certificates', label: 'Certificates', icon: '▣' }
     ] },
     { label: 'Academic Operations', links: [
+      { to: '/admin/academic-operations', label: 'Academic Operations', icon: '▦' },
       { to: '/admin/timetable', label: 'Timetable', icon: '▦' },
       { to: '/admin/electives', label: 'Electives', icon: '◇' },
       { to: '/admin/exams', label: 'Exams', icon: '◷' },
