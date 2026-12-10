@@ -12,6 +12,7 @@ import AdminAudit from './pages/admin/AdminAudit';
 import CollegeSetup from './pages/admin/CollegeSetup';
 import UserAccounts from './pages/admin/UserAccounts';
 import StudentEnrolment from './pages/admin/StudentEnrolment';
+import AdminAcademicOps from './pages/admin/AdminAcademicOps';
 import Students from './pages/admin/Students';
 import Faculty from './pages/admin/Faculty';
 import Courses from './pages/admin/Courses';
@@ -114,6 +115,7 @@ export default function App() {
         <Route path="college-setup" element={<CollegeSetup />} />
         <Route path="user-accounts" element={<UserAccounts />} />
         <Route path="enrolment" element={<StudentEnrolment />} />
+        <Route path="academic-operations" element={<AdminAcademicOps />} />
         <Route path="actionable" element={<ActionableTasks />} />
         <Route path="invitations" element={<ActionableTasks initialKind="staffInvitations" />} />
         <Route path="acting-assignments" element={<ActionableTasks initialKind="actingExpiring" />} />

@@ -140,6 +140,10 @@ import {
   transferUser, exitUser, assignRole, endRole, listRoles, delegation, grantDelegation
 } from '../controllers/userAccountsController.js';
 import {
+  classList, rooms as academicRooms, approvedSubjects, createAllocation as adminCreateAllocation, draftTimetable,
+  sharedOperations, allocationOverview
+} from '../controllers/adminAcademicController.js';
+import {
   previewImport, importEnrolments, verifyRollNumber, listEnrolments, setPlacement,
   transferEnrolment, promotionDecision, listPromotionDecisions, applyPromotion, recordHistory,
   profileCorrections, verifyProfileCorrection
@@ -188,6 +192,18 @@ router.get('/admin/setup/:type', admin, listSetup);
 router.post('/admin/setup/:type', admin, createSetup);
 router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
+
+// Admin academic operations: class lists, rooms, approved subjects/catalogue,
+// draft timetable and approved allocation entry (decision + entry recorded).
+router.get('/admin/academic/class-list', admin, classList);
+router.get('/admin/academic/rooms', admin, academicRooms);
+router.post('/admin/academic/rooms', admin, academicRooms);
+router.get('/admin/academic/subjects', admin, approvedSubjects);
+router.get('/admin/academic/allocations', admin, allocationOverview);
+router.post('/admin/academic/allocations', admin, adminCreateAllocation);
+router.post('/admin/academic/timetable/draft', admin, draftTimetable);
+router.put('/admin/academic/timetable/draft/:id', admin, draftTimetable);
+router.get('/admin/academic/shared-requests', admin, sharedOperations);
 
 // Student enrolment & record management.
 router.get('/admin/enrolments', admin, listEnrolments);

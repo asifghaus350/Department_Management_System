@@ -24,6 +24,7 @@ import DeanPermission from '../models/DeanPermission.js';
 import ResultApproval from '../models/ResultApproval.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
+import { findClash, rangeOf } from '../utils/clash.js';
 
 const todayStart = () => {
   const d = new Date();
@@ -491,21 +492,8 @@ export async function publishTimetableSlot(req, res) {
     }).lean();
     const facultyFor = (subjectId) => allocations.filter((a) => a.subjectId === subjectId).map((a) => a.facultyId);
 
-    const overlaps = (other) => {
-      const otherRange = parseRange(other.startTime && other.endTime ? `${other.startTime} - ${other.endTime}` : other.time);
-      const otherStart = otherRange.start;
-      const otherEnd = otherRange.end;
-      if (otherStart === null || other.day !== slot.day) return false;
-      return start < otherEnd && otherStart < end;
-    };
-    const clash = published.find((other) => {
-      if (!overlaps(other)) return false;
-      const sameRoom = slot.roomno && other.roomno && String(slot.roomno) === String(other.roomno);
-      const sameSection = slot.section && other.section && String(slot.section).toUpperCase() === String(other.section).toUpperCase();
-      const sameLab = slot.labGroup && other.labGroup && String(slot.labGroup).toUpperCase() === String(other.labGroup).toUpperCase();
-      const sameFaculty = facultyFor(slot.subjectId).some((id) => facultyFor(other.subjectId).includes(id));
-      return sameRoom || sameSection || sameLab || sameFaculty;
-    });
+    // Same teacher / room / section rules as admin draft saves.
+    const clash = findClash(slot, published, facultyFor);
     if (clash) {
       return res.status(409).json({
         message: 'Cannot publish: overlapping slot with another published class',

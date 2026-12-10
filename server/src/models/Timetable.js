@@ -25,7 +25,8 @@ const timetableSchema = new mongoose.Schema(
     approvedBy: { type: String, trim: true },
     approvedAt: { type: Date },
     publishedBy: { type: String, trim: true },
-    publishedAt: { type: Date }
+    publishedAt: { type: Date },
+    createdBy: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

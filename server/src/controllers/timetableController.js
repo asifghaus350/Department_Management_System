@@ -1,5 +1,6 @@
 import Timetable from '../models/Timetable.js';
 import FacultySubject from '../models/FacultySubject.js';
+import TeachingAllocation from '../models/TeachingAllocation.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
 import Student from '../models/Student.js';
@@ -48,10 +49,13 @@ export async function listTimetable(req, res) {
 
 export async function listFacultyTimetable(req, res) {
   try {
-    const allotments = await FacultySubject.find({ facultyId: req.user.identifier })
-      .select('subjectId -_id')
-      .lean();
-    const subjectIds = allotments.map((a) => a.subjectId);
+    const [allotments, allocations] = await Promise.all([
+      FacultySubject.find({ facultyId: req.user.identifier }).select('subjectId -_id').lean(),
+      TeachingAllocation.find({ facultyId: req.user.identifier, status: 'Approved' }).select('subjectId -_id').lean()
+    ]);
+    // HOD-approved allocations and plain allotments both resolve to the same
+    // published Timetable records that students see.
+    const subjectIds = [...new Set([...allotments, ...allocations].map((a) => a.subjectId))];
     const rows = await Timetable.find({
       subjectId: { $in: subjectIds },
       status: 'Approved',
