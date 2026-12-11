@@ -42,6 +42,8 @@ export async function audienceFilter(user) {
   }
 
   const clauses = [{ audienceScope: 'all' }];
+  // Staff-only notices are visible to every non-staff-role login.
+  if (user.role !== 'student') clauses.push({ audienceScope: 'staff' });
   if (school) clauses.push({ audienceScope: 'school', schoolId: school });
   if (dept) clauses.push({ audienceScope: 'department', departmentId: dept });
   if (programme) clauses.push({ audienceScope: 'programme', $or: [{ programmeId: programme }, { courseId: programme }] });

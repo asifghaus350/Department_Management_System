@@ -42,6 +42,7 @@ const NAVIGATION = {
       { to: '/admin/transport', label: 'Transport', icon: '▣' }
     ] },
     { label: 'Notices & Requests', links: [
+      { to: '/admin/notices-support', label: 'Notices & Support Queue', icon: '✦' },
       { to: '/admin/announcements', label: 'Announcements', icon: '✦' },
       { to: '/admin/events', label: 'Events', icon: '▣' },
       { to: '/admin/password-requests', label: 'Support / Password Resets', icon: '⚿' }
@@ -74,6 +75,7 @@ const NAVIGATION = {
       { to: '/student/notices', label: 'Notices', icon: '▤' },
       { to: '/student/requests', label: 'My Requests', icon: '⇄' },
       { to: '/student/service-authority', label: 'Download Help', icon: '⚖' },
+      { to: '/student/notices-support', label: 'Support Requests', icon: '⇄' },
       { to: '/student/leave', label: 'Leave / OD', icon: '✉' },
       { to: '/student/events', label: 'Events', icon: '▣' },
       { to: '/student/feedback', label: 'Feedback', icon: '☆' }

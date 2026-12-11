@@ -146,6 +146,9 @@ import {
   sharedOperations, allocationOverview
 } from '../controllers/adminAcademicController.js';
 import {
+  syncSupport, queue, mine as mySupport, assign, forward, decide, createNotice as publishNotice
+} from '../controllers/supportController.js';
+import {
   feeAuthority, updateFeeSettings, feeComplaintQueue, routeFeeComplaint,
   examSessionApproval, examCellAccess, createDocumentComplaint, documentComplaints,
   decideDocumentComplaint, examAuthorityOverview
@@ -199,6 +202,15 @@ router.get('/admin/setup/:type', admin, listSetup);
 router.post('/admin/setup/:type', admin, createSetup);
 router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
+
+// Notices & support requests: routing, forwarding and responsible-office decisions.
+router.post('/admin/notices', admin, uploadDocuments.single('file'), publishNotice);
+router.get('/support/queue', admin, queue);
+router.post('/support/sync', admin, syncSupport);
+router.get('/support/mine', protect, mySupport);
+router.post('/support/:id/assign', admin, assign);
+router.post('/support/:id/forward', admin, forward);
+router.post('/support/:id/decide', protect, decide);
 
 // Service authority: College Admin grants access, Accounts / Exam Cell decide.
 router.get('/admin/authority/fees', admin, feeAuthority);

@@ -14,6 +14,7 @@ import UserAccounts from './pages/admin/UserAccounts';
 import StudentEnrolment from './pages/admin/StudentEnrolment';
 import AdminAcademicOps from './pages/admin/AdminAcademicOps';
 import FeesExamsAuthority from './pages/admin/FeesExamsAuthority';
+import NoticesSupport from './pages/admin/NoticesSupport';
 import Students from './pages/admin/Students';
 import Faculty from './pages/admin/Faculty';
 import Courses from './pages/admin/Courses';
@@ -118,6 +119,7 @@ export default function App() {
         <Route path="enrolment" element={<StudentEnrolment />} />
         <Route path="academic-operations" element={<AdminAcademicOps />} />
         <Route path="service-authority" element={<FeesExamsAuthority />} />
+        <Route path="notices-support" element={<NoticesSupport />} />
         <Route path="actionable" element={<ActionableTasks />} />
         <Route path="invitations" element={<ActionableTasks initialKind="staffInvitations" />} />
         <Route path="acting-assignments" element={<ActionableTasks initialKind="actingExpiring" />} />
@@ -168,6 +170,7 @@ export default function App() {
         <Route path="profile" element={<StudentProfile />} />
         <Route path="requests" element={<StudentRequests />} />
         <Route path="service-authority" element={<FeesExamsAuthority />} />
+        <Route path="notices-support" element={<NoticesSupport />} />
         <Route path="notices" element={<StudentNotices />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="placements" element={<StudentPlacements />} />
