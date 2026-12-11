@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { protect, requireRole, preferRole } from '../middleware/auth.js';
+import { requireDesignated } from '../middleware/designated.js';
+import { getSettings } from '../utils/settings.js';
 import { applyScope } from '../middleware/scope.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
 import { requireDeanPermission } from '../middleware/deanAccess.js';
@@ -144,6 +146,14 @@ import {
   sharedOperations, allocationOverview
 } from '../controllers/adminAcademicController.js';
 import {
+  syncSupport, queue, mine as mySupport, assign, forward, decide, createNotice as publishNotice
+} from '../controllers/supportController.js';
+import {
+  feeAuthority, updateFeeSettings, feeComplaintQueue, routeFeeComplaint,
+  examSessionApproval, examCellAccess, createDocumentComplaint, documentComplaints,
+  decideDocumentComplaint, examAuthorityOverview
+} from '../controllers/serviceAuthorityController.js';
+import {
   previewImport, importEnrolments, verifyRollNumber, listEnrolments, setPlacement,
   transferEnrolment, promotionDecision, listPromotionDecisions, applyPromotion, recordHistory,
   profileCorrections, verifyProfileCorrection
@@ -192,6 +202,44 @@ router.get('/admin/setup/:type', admin, listSetup);
 router.post('/admin/setup/:type', admin, createSetup);
 router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
+
+// Notices & support requests: routing, forwarding and responsible-office decisions.
+router.post('/admin/notices', admin, uploadDocuments.single('file'), publishNotice);
+router.get('/support/queue', admin, queue);
+router.post('/support/sync', admin, syncSupport);
+router.get('/support/mine', protect, mySupport);
+router.post('/support/:id/assign', admin, assign);
+router.post('/support/:id/forward', admin, forward);
+router.post('/support/:id/decide', protect, decide);
+
+// Service authority: College Admin grants access, Accounts / Exam Cell decide.
+router.get('/admin/authority/fees', admin, feeAuthority);
+router.post('/admin/authority/fees', admin, feeAuthority);
+router.get('/admin/authority/exam-overview', admin, examAuthorityOverview);
+router.post('/admin/authority/exam-sessions', admin, examSessionApproval);
+router.post('/admin/authority/exam-cell-access', admin, examCellAccess);
+
+// Accounts service actions — College Admin alone is refused by the API.
+router.get('/accounts/settings', requireDesignated('accounts'), (req, res) => res.json(getSettings()));
+router.put('/accounts/settings', requireDesignated('accounts'), updateFeeSettings);
+router.get('/accounts/complaints', requireDesignated('accounts'), feeComplaintQueue);
+router.put('/accounts/complaints/:id/route', requireDesignated('accounts'), routeFeeComplaint);
+router.post('/accounts/payments', requireDesignated('accounts'), recordPayment);
+router.put('/accounts/payments/:id/verify', requireDesignated('accounts'), verifyPayment);
+router.post('/accounts/adjustments', requireDesignated('accounts'), createAdjustment);
+router.put('/accounts/adjustments/:id/cancel', requireDesignated('accounts'), cancelAdjustment);
+
+// Exam Cell service actions — same rule for admission, marks and results.
+// Internal marks belong to the assigned faculty role (designated endpoint).
+router.put('/faculty-authority/marks/:subjectId', requireDesignated('faculty'), saveMarkSheet);
+router.post('/exam-authority/results/external-marks', requireDesignated('examCell'), enterExternalMarks);
+router.post('/exam-authority/results/finalize/:semesterId', requireDesignated('examCell'), finalizeResults);
+router.post('/exam-authority/results/publish/:semesterId', requireDesignated('examCell'), publishResults);
+router.post('/exam-authority/admit/issue', requireDesignated('examCell'), issueAdmit);
+router.post('/exam-authority/admit/reissue', requireDesignated('examCell'), reissueAdmit);
+router.post('/student/document-complaints', student, createDocumentComplaint);
+router.get('/document-complaints', protect, documentComplaints);
+router.put('/document-complaints/:id/decide', requireDesignated('examCell'), decideDocumentComplaint);
 
 // Admin academic operations: class lists, rooms, approved subjects/catalogue,
 // draft timetable and approved allocation entry (decision + entry recorded).

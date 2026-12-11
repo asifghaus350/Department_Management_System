@@ -18,7 +18,7 @@ const announcementSchema = new mongoose.Schema(
     courseId: { type: String, trim: true }, // programme
     audienceScope: {
       type: String,
-      enum: ['all', 'school', 'department', 'programme', 'batch', 'section', 'subject'],
+      enum: ['all', 'school', 'department', 'programme', 'batch', 'section', 'subject', 'staff'],
       default: 'all'
     },
     schoolId: { type: String, trim: true, default: '' },
