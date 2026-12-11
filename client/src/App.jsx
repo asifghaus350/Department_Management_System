@@ -15,6 +15,7 @@ import StudentEnrolment from './pages/admin/StudentEnrolment';
 import AdminAcademicOps from './pages/admin/AdminAcademicOps';
 import FeesExamsAuthority from './pages/admin/FeesExamsAuthority';
 import NoticesSupport from './pages/admin/NoticesSupport';
+import ReportsAudit from './pages/admin/ReportsAudit';
 import Students from './pages/admin/Students';
 import Faculty from './pages/admin/Faculty';
 import Courses from './pages/admin/Courses';
@@ -120,6 +121,7 @@ export default function App() {
         <Route path="academic-operations" element={<AdminAcademicOps />} />
         <Route path="service-authority" element={<FeesExamsAuthority />} />
         <Route path="notices-support" element={<NoticesSupport />} />
+        <Route path="reports-audit" element={<ReportsAudit />} />
         <Route path="actionable" element={<ActionableTasks />} />
         <Route path="invitations" element={<ActionableTasks initialKind="staffInvitations" />} />
         <Route path="acting-assignments" element={<ActionableTasks initialKind="actingExpiring" />} />

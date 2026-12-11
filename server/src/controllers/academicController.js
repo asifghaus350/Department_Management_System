@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import ImportBatch from '../models/ImportBatch.js';
-import { reference, collegeOf } from '../utils/authority.js';
+import { reference, collegeOf, recordAuthority } from '../utils/authority.js';
 import Student from '../models/Student.js';
 import Semester from '../models/Semester.js';
 import Subject from '../models/Subject.js';
@@ -135,6 +135,11 @@ export async function bulkStudents(req, res) {
         uploadedBy: req.user?.identifier || ''
       });
     }
+    await recordAuthority(req, {
+      action: 'bulk-import-students', entityType: 'ImportBatch', entityId: String(req.body.fileName || 'students'),
+      decisionBy: req.user.identifier, toStatus: 'Imported',
+      comment: `${created} created, ${skipped.length} rejected`
+    });
     res.status(201).json({ created, skipped: skipped.length, skippedDetails: skipped.slice(0, 20), errors });
   } catch (error) {
     sendError(res, error, 'Could not import students');
@@ -234,6 +239,11 @@ export async function bulkMarks(req, res) {
       });
     }
 
+    await recordAuthority(req, {
+      action: 'bulk-import-marks', entityType: 'ImportBatch', entityId: String(req.body.fileName || 'marks'),
+      decisionBy: req.user.identifier, toStatus: 'Imported',
+      comment: `${updated} updated, ${skipped.length} rejected`
+    });
     res.status(201).json({
       updated,
       skipped: skipped.length,

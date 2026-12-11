@@ -1,4 +1,13 @@
 import jwt from 'jsonwebtoken';
+import Admin from '../models/Admin.js';
+import Student from '../models/Student.js';
+import Faculty from '../models/Faculty.js';
+import Hod from '../models/Hod.js';
+import Dean from '../models/Dean.js';
+import ExamCell from '../models/ExamCell.js';
+import RoleAssignment from '../models/RoleAssignment.js';
+
+const ACCOUNT_MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean, examCell: ExamCell };
 
 const secret = () => process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -25,16 +34,54 @@ export function verifyToken(token) {
   return jwt.verify(token, secret());
 }
 
-export function protect(req, res, next) {
+export async function protect(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return res.status(401).json({ message: 'Authentication required' });
 
+  let decoded;
   try {
-    req.user = jwt.verify(token, secret());
-    next();
+    decoded = jwt.verify(token, secret());
   } catch {
     return res.status(401).json({ message: 'Invalid or expired token' });
+  }
+  req.user = decoded;
+
+  try {
+    // An already-issued token must not keep permissions that were revoked or
+    // expired after login. Enforcement happens on the next protected request.
+    const Model = ACCOUNT_MODELS[decoded.role];
+    if (Model) {
+      const account = await Model.findById(decoded.id).select('accountStatus active -_id').lean();
+      if (account && (account.accountStatus === 'Inactive' || account.active === false)) {
+        return res.status(403).json({ message: 'This account has been deactivated' });
+      }
+    }
+    const assignments = await RoleAssignment.find({ identifier: decoded.identifier }).lean();
+    if (assignments.length) {
+      const now = Date.now();
+      const live = assignments.filter((row) => row.status === 'Active' && (!row.endDate || new Date(row.endDate).getTime() > now));
+      if (!live.length) {
+        return res.status(403).json({ message: 'Your role assignment has expired or been revoked' });
+      }
+      const fresh = live.map((row) => ({
+        role: row.role, scopeType: row.scopeType, scopeId: row.scopeId,
+        reference: row.appointmentRef || ''
+      }));
+      // The account's own login role stays authorised even when it predates
+      // the role-assignment table (same rule as login).
+      (decoded.roles || [{ role: decoded.role }]).forEach((entry) => {
+        if (!fresh.some((row) => row.role === entry.role)) fresh.push(entry);
+      });
+      req.user.roles = fresh;
+      if (!fresh.some((row) => row.role === decoded.activeRole)) {
+        req.user.activeRole = fresh[0].role;
+        req.user.role = fresh[0].role;
+      }
+    }
+    next();
+  } catch (error) {
+    return res.status(500).json({ message: 'Could not verify current access' });
   }
 }
 
