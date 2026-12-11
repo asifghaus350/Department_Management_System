@@ -149,6 +149,9 @@ import {
   syncSupport, queue, mine as mySupport, assign, forward, decide, createNotice as publishNotice
 } from '../controllers/supportController.js';
 import {
+  collegeReport, exportReport, exportPermission, auditHistory as collegeAudit
+} from '../controllers/collegeReportsController.js';
+import {
   feeAuthority, updateFeeSettings, feeComplaintQueue, routeFeeComplaint,
   examSessionApproval, examCellAccess, createDocumentComplaint, documentComplaints,
   decideDocumentComplaint, examAuthorityOverview
@@ -202,6 +205,13 @@ router.get('/admin/setup/:type', admin, listSetup);
 router.post('/admin/setup/:type', admin, createSetup);
 router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
+
+// Reports, exports and read-only audit history.
+router.get('/admin/reports/college', admin, collegeReport);
+router.get('/admin/reports/export', admin, exportReport);
+router.get('/admin/reports/export-permission', admin, exportPermission);
+router.post('/admin/reports/export-permission', admin, exportPermission);
+router.get('/audit', requireRole('admin', 'hod', 'dean', 'examCell', 'accounts'), collegeAudit);
 
 // Notices & support requests: routing, forwarding and responsible-office decisions.
 router.post('/admin/notices', admin, uploadDocuments.single('file'), publishNotice);

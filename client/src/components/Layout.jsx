@@ -49,6 +49,7 @@ const NAVIGATION = {
     ] },
     { label: 'Reports & Audit', links: [
       { to: '/admin/reports', label: 'Reports', icon: '◫' },
+      { to: '/admin/reports-audit', label: 'Reports & Audit History', icon: '◫' },
       { to: '/admin/audit', label: 'Audit Trail', icon: '✓' }
     ] }
   ],
