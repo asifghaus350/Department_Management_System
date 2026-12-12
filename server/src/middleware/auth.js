@@ -60,7 +60,9 @@ export async function protect(req, res, next) {
     const assignments = await RoleAssignment.find({ identifier: decoded.identifier }).lean();
     if (assignments.length) {
       const now = Date.now();
-      const live = assignments.filter((row) => row.status === 'Active' && (!row.endDate || new Date(row.endDate).getTime() > now));
+      const live = assignments.filter((row) => row.status === 'Active'
+        && (!row.startDate || new Date(row.startDate).getTime() <= now)
+        && (!row.endDate || new Date(row.endDate).getTime() > now));
       if (!live.length) {
         return res.status(403).json({ message: 'Your role assignment has expired or been revoked' });
       }
@@ -71,7 +73,8 @@ export async function protect(req, res, next) {
       // The account's own login role stays authorised even when it predates
       // the role-assignment table (same rule as login).
       (decoded.roles || [{ role: decoded.role }]).forEach((entry) => {
-        if (!fresh.some((row) => row.role === entry.role)) fresh.push(entry);
+        const explicitlyClosed = assignments.some((row) => row.role === entry.role && row.status !== 'Active');
+        if (!explicitlyClosed && !fresh.some((row) => row.role === entry.role)) fresh.push(entry);
       });
       req.user.roles = fresh;
       if (!fresh.some((row) => row.role === decoded.activeRole)) {

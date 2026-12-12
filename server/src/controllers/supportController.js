@@ -3,6 +3,7 @@ import Announcement from '../models/Announcement.js';
 import SupportRequest from '../models/SupportRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import FeeComplaint from '../models/FeeComplaint.js';
+import FeeAdjustment from '../models/FeeAdjustment.js';
 import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import RevaluationRequest from '../models/RevaluationRequest.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
@@ -95,6 +96,7 @@ export async function mine(req, res) {
     const rows = await SupportRequest.find({ rollno: req.user.identifier }).sort({ createdAt: -1 }).lean();
     res.json(rows.map((row) => ({
       ...view(row),
+      displayStatus: row.status === 'Forwarded' && row.currentOwner === 'Accounts' ? 'Pending with Accounts' : row.status,
       finalResponse: ['Resolved', 'Rejected'].includes(row.status) ? row.response : ''
     })));
   } catch (error) {
@@ -172,6 +174,19 @@ async function applyDecisionToSource(row, decision, req) {
       byRef,
       { $set: { status, response: text(req.body.response), handledBy: req.user.identifier, handledAt: new Date() } }
     );
+    // A verified decision may also change the financial record (refund/concession).
+    const amount = Number(req.body.amount) || 0;
+    if (decision === 'Approved' && amount > 0) {
+      const complaint = await FeeComplaint.findOne(byRef).select('semesterId -_id').lean();
+      await FeeAdjustment.create({
+        rollno: row.rollno,
+        semesterId: text(req.body.semesterId) || complaint?.semesterId || '-',
+        type: ['Refund', 'Concession', 'Scholarship', 'Waiver', 'Adjustment'].includes(req.body.adjustmentType) ? req.body.adjustmentType : 'Adjustment',
+        amount,
+        reason: text(req.body.response) || 'Approved fee complaint',
+        approvedBy: req.user.identifier
+      });
+    }
   } else if (row.kind === 'admitCard') {
     await AdmitCardCorrection.updateOne(
       byRef,

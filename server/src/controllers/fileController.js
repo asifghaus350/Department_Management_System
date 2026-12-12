@@ -43,6 +43,11 @@ const ownsAssignment = (url) => ({
 // Decides whether `user` may download `url` (/uploads/<name>).
 // Every branch is tied to a concrete record; there is no blanket staff allow.
 export async function canAccessFile(user, url) {
+  // A college-scoped login never opens an attachment owned by another college.
+  if (user.collegeId && user.collegeId !== 'MAIN') {
+    const foreign = await Student.exists({ photo: url, collegeId: { $nin: [user.collegeId, '', null] } });
+    if (foreign) return false;
+  }
   // Correction-request evidence is visible only to its owner and the reviewing office.
   const request = await ProfileChangeRequest.findOne({
     $or: [{ 'documents.file': url }, { field: 'photo', requestedValue: url }]

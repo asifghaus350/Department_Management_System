@@ -3,6 +3,7 @@ import { protect, requireRole, preferRole } from '../middleware/auth.js';
 import { requireDesignated } from '../middleware/designated.js';
 import { getSettings } from '../utils/settings.js';
 import { applyScope } from '../middleware/scope.js';
+import { collegeScope } from '../middleware/collegeScope.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
 import { requireDeanPermission } from '../middleware/deanAccess.js';
 
@@ -45,7 +46,7 @@ import {
 } from '../controllers/dashboardController.js';
 import {
   hods, deans, examCells, createHod, updateHod, createDean, updateDean,
-  createExamCell, updateExamCell, listDepartments
+  createExamCell, updateExamCell, listDepartments, changeHod, approvalRules
 } from '../controllers/managementController.js';
 import {
   listNotifications, createNotification, markRead, removeNotification
@@ -139,7 +140,7 @@ import {
 } from '../controllers/academicSetupController.js';
 import {
   listUsers, createUser, importUsers, inviteUser, initiateRecovery, setStatus,
-  transferUser, exitUser, assignRole, endRole, listRoles, delegation, grantDelegation
+  transferUser, exitUser, assignRole, endRole, listRoles, delegation, grantDelegation, setCollegeScope
 } from '../controllers/userAccountsController.js';
 import {
   classList, rooms as academicRooms, approvedSubjects, createAllocation as adminCreateAllocation, draftTimetable,
@@ -180,6 +181,7 @@ router.post('/fees/razorpay/webhook', razorpayWebhook);
 
 router.use(protect);
 router.use(applyScope);
+router.use(collegeScope);
 
 // Profile & auth
 router.get('/auth/me', me);
@@ -290,6 +292,7 @@ router.put('/admin/users/roles/:id/end', admin, endRole);
 router.get('/admin/users/delegation', admin, delegation);
 router.post('/admin/users/delegation', admin, grantDelegation);
 router.put('/admin/users/:identifier/status', admin, setStatus);
+router.put('/admin/users/:identifier/college', admin, setCollegeScope);
 router.post('/admin/users/:identifier/transfer', admin, transferUser);
 router.post('/admin/users/:identifier/exit', admin, exitUser);
 
@@ -373,6 +376,9 @@ router.delete('/faculty/:id', admin, removeFaculty);
 // Management
 router.get('/departments', requireRole('admin', 'dean'), listDepartments);
 router.get('/hods', requireRole('admin', 'dean'), hods.list);
+router.get('/admin/approval-rules', admin, approvalRules);
+router.post('/admin/approval-rules', admin, approvalRules);
+router.post('/admin/hod-change', admin, changeHod);
 router.post('/hods', admin, createHod);
 router.put('/hods/:id', admin, updateHod);
 router.delete('/hods/:id', admin, hods.remove);

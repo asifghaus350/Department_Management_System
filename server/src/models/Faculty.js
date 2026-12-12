@@ -10,6 +10,7 @@ const facultySchema = new mongoose.Schema(
     dob: { type: Date },
     departmentId: { type: String, trim: true },
     schoolId: { type: String, trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     qualification: { type: String, trim: true },
     address: { type: String, trim: true },
     researchInterest: { type: String, trim: true },

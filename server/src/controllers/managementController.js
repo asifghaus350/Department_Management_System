@@ -7,6 +7,9 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Subject from '../models/Subject.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
+import RoleAssignment from '../models/RoleAssignment.js';
+import ApprovalRule from '../models/ApprovalRule.js';
+import { collegeOf, recordAuthority } from '../utils/authority.js';
 
 export const hods = crudHandlers(Hod, 'hodId');
 export const deans = crudHandlers(Dean, 'deanId');
@@ -40,6 +43,115 @@ export async function updateHod(req, res) {
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update HOD');
+  }
+}
+
+/**
+ * HOD handover with an effective date. The outgoing HOD loses departmental
+ * approval access from that date, but earlier approvals keep their recorded
+ * name and any teaching assignment they hold as faculty stays untouched.
+ */
+export async function changeHod(req, res) {
+  try {
+    const { departmentId, outgoingHodId, incomingHodId, effectiveDate, authorityRef, approvedBy, note } = req.body;
+    if (!departmentId || !outgoingHodId || !incomingHodId || !effectiveDate) {
+      return res.status(400).json({ message: 'departmentId, outgoingHodId, incomingHodId and effectiveDate are required' });
+    }
+    const rule = await ApprovalRule.findOne({ collegeId: collegeOf(req), action: 'hodChange' }).lean();
+    const needsRef = rule ? rule.enabled && rule.requireReference : true;
+    if (needsRef && !String(authorityRef || '').trim()) {
+      return res.status(400).json({ message: 'A college approval reference is required for an HOD change' });
+    }
+    const date = new Date(effectiveDate);
+    if (Number.isNaN(date.getTime())) return res.status(400).json({ message: 'Invalid effectiveDate' });
+    const [outgoing, incoming, course] = await Promise.all([
+      Hod.findOne({ hodId: outgoingHodId }).lean(),
+      Hod.findOne({ hodId: incomingHodId }).lean(),
+      Course.findOne({ courseId: departmentId }).select('schoolId -_id').lean()
+    ]);
+    if (!outgoing || !incoming) return res.status(404).json({ message: 'HOD account not found' });
+
+    await RoleAssignment.updateMany(
+      { identifier: outgoingHodId, role: 'hod', status: 'Active' },
+      { $set: { status: 'Inactive', endDate: date, reason: `Superseded by ${incomingHodId} from ${date.toISOString().slice(0, 10)}` } }
+    );
+    // Legacy HODs had no assignment row; write an explicit closure so their
+    // already-issued token is rejected on the next protected request.
+    if (!await RoleAssignment.exists({ identifier: outgoingHodId, role: 'hod' })) {
+      await RoleAssignment.create({
+        collegeId: collegeOf(req), identifier: outgoingHodId, name: outgoing.name, role: 'hod',
+        scopeType: 'department', scopeId: departmentId, status: 'Inactive',
+        startDate: outgoing.createdAt || new Date(Date.now() - 365 * 864e5), endDate: date,
+        reason: `Superseded by ${incomingHodId}`, createdBy: req.user.identifier
+      });
+    }
+    if (outgoing.departmentId === departmentId) {
+      await Hod.updateOne({ hodId: outgoingHodId }, { $set: { departmentId: 'UNASSIGNED' } });
+    }
+    await Hod.updateOne({ hodId: incomingHodId }, {
+      $set: { departmentId, schoolId: course?.schoolId || incoming.schoolId || '' }
+    });
+    await RoleAssignment.updateMany(
+      { identifier: incomingHodId, role: 'hod', status: 'Active', endDate: { $lte: date } },
+      { $set: { status: 'Inactive', endDate: date } }
+    );
+    const assignment = await RoleAssignment.create({
+      collegeId: collegeOf(req), identifier: incomingHodId, name: incoming.name, role: 'hod',
+      scopeType: 'department', scopeId: departmentId, startDate: date,
+      endDate: req.body.until ? new Date(req.body.until) : null,
+      status: 'Active', appointmentRef: String(authorityRef || ''),
+      grantedBy: String(approvedBy || req.user.identifier),
+      reason: note || `HOD handover effective ${date.toISOString().slice(0, 10)}`,
+      createdBy: req.user.identifier
+    });
+    await recordAuthority(req, {
+      action: 'hod-change', entityType: 'Hod', entityId: departmentId,
+      decisionBy: approvedBy || req.user.identifier,
+      fromStatus: outgoingHodId, toStatus: incomingHodId,
+      comment: `Effective ${date.toISOString().slice(0, 10)} · ${authorityRef || ''} · ${note || ''}`
+    });
+    res.json({
+      message: 'HOD changed from the effective date',
+      outgoing: outgoingHodId, incoming: incomingHodId,
+      effectiveDate: date, assignment,
+      note: 'Earlier approvals keep their recorded name; outgoing faculty assignments are unchanged'
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not change HOD');
+  }
+}
+
+/** Configurable, college-specific approval rules. */
+export async function approvalRules(req, res) {
+  try {
+    if (req.method === 'GET') {
+      return res.json(await ApprovalRule.find({ collegeId: collegeOf(req) }).lean());
+    }
+    const action = String(req.body.action || '').trim();
+    if (!['hodChange', 'resultPublish', 'refund', 'admitIssue', 'marksEdit'].includes(action)) {
+      return res.status(400).json({ message: 'Invalid approval action' });
+    }
+    const doc = await ApprovalRule.findOneAndUpdate(
+      { collegeId: collegeOf(req), action },
+      {
+        $set: {
+          requiredRole: req.body.requiredRole || 'admin',
+          requireReference: req.body.requireReference !== false,
+          enabled: req.body.enabled !== false,
+          effectiveFrom: req.body.effectiveFrom ? new Date(req.body.effectiveFrom) : new Date(),
+          note: req.body.note || '', updatedBy: req.user.identifier
+        }
+      },
+      { new: true, upsert: true, runValidators: true }
+    ).lean();
+    await recordAuthority(req, {
+      action: 'approval-rule-update', entityType: 'ApprovalRule', entityId: action,
+      decisionBy: req.user.identifier, toStatus: doc.enabled ? 'Enabled' : 'Disabled',
+      comment: req.body.note || ''
+    });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not manage approval rules');
   }
 }
 

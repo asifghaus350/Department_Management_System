@@ -15,17 +15,24 @@ export function sendError(res, error, fallback = 'Operation failed') {
 }
 
 export function crudHandlers(Model, naturalKey) {
+  const scoped = (req) => {
+    const query = { ...(req.scopeFilter || {}) };
+    if (Model.schema.path('collegeId') && req.collegeId) {
+      query.collegeId = req.collegeId === 'MAIN' ? { $in: ['MAIN', ''] } : req.collegeId;
+    }
+    return query;
+  };
   return {
     list: async (req, res) => {
       try {
-        res.json(await Model.find(req.scopeFilter || {}).sort({ createdAt: -1 }).lean());
+        res.json(await Model.find(scoped(req)).sort({ createdAt: -1 }).lean());
       } catch (error) {
         sendError(res, error, 'Could not fetch records');
       }
     },
     get: async (req, res) => {
       try {
-        const doc = await Model.findById(req.params.id).lean();
+        const doc = await Model.findOne({ _id: req.params.id, ...scoped(req) }).lean();
         if (!doc) return res.status(404).json({ message: 'Record not found' });
         res.json(doc);
       } catch (error) {

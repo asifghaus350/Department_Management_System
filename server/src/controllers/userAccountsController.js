@@ -321,6 +321,29 @@ export async function exitUser(req, res) {
   }
 }
 
+/** Give an existing admin/staff account a college scope (non-self service). */
+export async function setCollegeScope(req, res) {
+  try {
+    const identifier = String(req.params.identifier || '').trim();
+    const collegeId = String(req.body.collegeId || '').trim();
+    if (!collegeId) return res.status(400).json({ message: 'collegeId is required' });
+    if (identifier === req.user.identifier) return res.status(403).json({ message: 'You cannot change your own college scope' });
+    const config = MODELS[req.body.role || 'admin'] || MODELS.admin;
+    const user = await config.model.findOneAndUpdate(
+      { [config.key]: identifier }, { $set: { collegeId } }, { new: true }
+    ).select('-password').lean();
+    if (!user) return res.status(404).json({ message: 'Account not found' });
+    await recordAuthority(req, {
+      action: 'set-college-scope', entityType: 'UserAccount', entityId: identifier,
+      decisionBy: req.body.approvedBy || req.user.identifier, toStatus: collegeId,
+      comment: req.body.note || 'College scope assigned'
+    });
+    res.json({ message: 'College scope updated', identifier, collegeId });
+  } catch (error) {
+    sendError(res, error, 'Could not set college scope');
+  }
+}
+
 export async function assignRole(req, res) {
   try {
     const role = String(req.body.role || '').trim();
