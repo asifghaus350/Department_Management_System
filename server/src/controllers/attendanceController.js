@@ -118,6 +118,7 @@ export async function submitAttendance(req, res) {
             rollno: student.rollno,
             subjectId,
             semesterId: subject.semesterId,
+            section: section || '',
             attendanceDate: day,
             status: present.has(student.rollno) ? 'Present' : 'Absent',
             ...setup

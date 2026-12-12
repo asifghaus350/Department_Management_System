@@ -4,6 +4,7 @@ const deanSchema = new mongoose.Schema(
   {
     deanId: { type: String, required: true, unique: true, trim: true },
     schoolId: { type: String, trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     password: { type: String, required: true },
     name: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true },

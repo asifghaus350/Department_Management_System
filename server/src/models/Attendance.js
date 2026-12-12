@@ -5,6 +5,7 @@ const attendanceSchema = new mongoose.Schema(
     facultyId: { type: String, required: true, trim: true },
     rollno: { type: String, required: true, trim: true },
     semesterId: { type: String, trim: true },
+    section: { type: String, trim: true, default: '' },
     subjectId: { type: String, required: true, trim: true },
     attendanceDate: { type: Date, required: true },
     status: { type: String, enum: ['Present', 'Absent'], required: true },

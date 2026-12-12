@@ -10,6 +10,7 @@ const hodSchema = new mongoose.Schema(
     dob: { type: Date },
     departmentId: { type: String, required: true, trim: true },
     schoolId: { type: String, trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     qualification: { type: String, trim: true },
     address: { type: String, trim: true },
     photo: { type: String, trim: true },

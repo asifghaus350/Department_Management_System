@@ -10,6 +10,7 @@ const examCellSchema = new mongoose.Schema(
     email: { type: String, trim: true, default: '' },
     phone: { type: String, trim: true, default: '' },
     departmentId: { type: String, trim: true, default: '' },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     active: { type: Boolean, default: true },
     accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
     activatedAt: { type: Date, default: Date.now },
