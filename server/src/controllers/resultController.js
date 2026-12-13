@@ -24,24 +24,85 @@ const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 
 const asObject = (value) => (value instanceof Map ? Object.fromEntries(value) : (value || {}));
 
+// --- Defensive normalisers -------------------------------------------------
+// Persisted results can come from several schema generations. A Mongoose Map,
+// a plain object, an array of {key,...} rows, or nothing at all are all valid
+// shapes we have actually stored. These helpers ALWAYS return a predictable
+// type so a renderer can never call .map() on an object again.
+export const asArray = (value) => {
+  if (Array.isArray(value)) return value.filter(Boolean);
+  if (value instanceof Map) {
+    return [...value.entries()].map(([key, v]) => ({
+      key,
+      ...(v && typeof v === 'object' && !Array.isArray(v) ? v : { value: v })
+    }));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value).map(([key, v]) => ({
+      key,
+      ...(v && typeof v === 'object' && !Array.isArray(v) ? v : { value: v })
+    }));
+  }
+  return [];
+};
+
+const entriesOf = (value) => {
+  if (value instanceof Map) return Object.fromEntries(value);
+  if (Array.isArray(value)) {
+    return Object.fromEntries(value.filter(Boolean).map((row) => [
+      String(row.key ?? row.name ?? ''),
+      row.score ?? row.value ?? row
+    ]));
+  }
+  return value && typeof value === 'object' ? value : {};
+};
+
+const numeric = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+};
+
+// A subject row's own component scores (never the per-student snapshot, which
+// can contain a different subject's marks).
+const publishedMapForRow = (row, pattern) => {
+  const part = asArray(row?.parts).find((p) => pattern.test(String(p?.key || '')));
+  if (!part) return null;
+  const raw = part.score ?? part.value;
+  return numeric(raw && typeof raw === 'object' ? (raw.score ?? raw.value) : raw);
+};
+
+// Component definitions for the table header: [{key, name, max}, ...]
+export const componentDefs = (scheme) => asArray(scheme?.components)
+  .filter((c) => c && c.name)
+  .map((c) => ({
+    key: String(c.key || slug(String(c.name))),
+    name: String(c.name),
+    max: numeric(c.max) ?? 0
+  }));
+
 // Internal marks are entered on the faculty mark sheet (one Marks document per
 // subject with `entries[].scores`). The exam-cell flow keeps one Marks document
 // per student. Read both so the 24/30 entered by faculty is never lost.
 export async function internalForStudent(rollno, subjectId, semesterId, scheme) {
   const own = await Marks.findOne({ rollno, subjectId, semesterId, examType: 'Final' }).lean();
-  const stored = asObject(own?.internal);
+  const stored = entriesOf(own?.internal);
   if (Object.keys(stored).length) {
     const scores = {};
-    Object.entries(stored).forEach(([key, value]) => { scores[key] = Number(value) || 0; });
+    Object.entries(stored).forEach(([key, value]) => {
+      const n = numeric(value);
+      if (n !== null) scores[key] = n; // 0 is a valid score
+    });
     return { scores, total: Object.values(scores).reduce((n, v) => n + v, 0) };
   }
   const sheet = await MarkSheet.findOne({ subjectId, semesterId }).lean();
   const entry = (sheet?.entries || []).find((e) => e.rollno === rollno);
-  const all = asObject(entry?.scores);
+  const all = entriesOf(entry?.scores);
   const scores = {};
   (scheme.components || []).forEach((c) => {
     if (!/external|end/i.test(c.key) && all[c.key] !== undefined && all[c.key] !== null && all[c.key] !== '') {
-      scores[c.key] = Number(all[c.key]) || 0;
+      const n = numeric(all[c.key]);
+      if (n !== null) scores[c.key] = n;
     }
   });
   return { scores, total: Object.values(scores).reduce((n, v) => n + v, 0) };
@@ -337,28 +398,49 @@ function externalOf(row) {
   return Number(valueOr(row?.external, 0));
 }
 
+// Build an ARRAY of {key, name, max, score} for one published subject row.
+// Pending / withheld marks become `null` (never zero), every stored score is
+// preserved, and both legacy (marks/max) and new (internal/external) rows work.
 function partsFor(row, publication, scheme, rollno) {
-  if (publication.scope !== 'final') {
-    const snapshot = publication.internalSnapshot?.[rollno];
-    const stored = snapshot?.components;
-    if (stored) {
-      const entries = stored instanceof Map ? [...stored.entries()] : Object.entries(stored);
-      return entries.map(([key, score]) => ({
-        key,
-        name: scheme.components.find((c) => c.key === key)?.name || key,
-        max: scheme.components.find((c) => c.key === key)?.max || 0,
-        score
-      }));
-    }
-    return [];
-  }
-  if (row.internalTotal === undefined && row.externalMarks === undefined) return [];
-  return (scheme.components || []).map((c) => ({
-    key: c.key,
-    name: c.name,
-    max: c.max,
-    score: /internal/i.test(c.key) ? valueOr(row.internalTotal, 0) : externalOf(row)
+  const defs = componentDefs(scheme);
+  const snapshot = entriesOf(publication.internalSnapshot?.[rollno]);
+  const internalScores = entriesOf(snapshot.components);
+  const published = asArray(row?.parts);
+  const publishedMap = entriesOf(published);
+  const internalTotal = numeric(row?.internalTotal);
+  const external = numeric(row?.externalMarks ?? row?.external);
+  const withheld = /withheld/i.test(String(row?.status || ''));
+  const pending = row?.status === 'Pending External'
+    || (external === null && !row?.absent && publication.scope === 'final');
+
+  // Component names/max from the scheme; fall back to whatever the row stored.
+  const keys = defs.length ? defs : published.map((p) => ({
+    key: String(p.key || p.name || ''), name: String(p.name || p.key || ''), max: numeric(p.max) ?? 0
   }));
+
+  return keys.map((c) => {
+    let score = null;
+    if (!withheld) {
+      if (/external|end|final exam/i.test(c.key)) {
+        score = pending ? null : external;
+      } else if (publishedMap[c.key] !== undefined) {
+        // Row parts are per subject — always prefer them over the per-student
+        // snapshot, which can hold another subject's component scores.
+        const raw = publishedMap[c.key];
+        score = numeric(raw && typeof raw === 'object' ? (raw.score ?? raw.value) : raw);
+      } else if (internalScores[c.key] !== undefined) {
+        score = numeric(internalScores[c.key]);
+      } else if (/internal|test|assignment|viva|practical|lab/i.test(c.key)) {
+        score = internalTotal === null && Object.keys(internalScores).length
+          ? (numeric(internalScores[c.key]) ?? null)
+          : internalTotal;
+      } else if (keys.length === 2) {
+        // Two components: internal + external (the common 30/70 scheme).
+        score = pending ? null : external;
+      }
+    }
+    return { key: c.key, name: c.name, max: c.max, score };
+  });
 }
 
 /** The one payload used by the result screen and the marksheet PDF. */
@@ -371,63 +453,137 @@ export async function resultsPayload(rollno) {
     getSettings()
   ]);
   const semesterIds = publications.map((p) => p.semesterId);
-  const mine = publications.flatMap((p) => p.rows.filter((r) => r.rollno === rollno));
+  const mine = publications.flatMap((p) => asArray(p.rows).filter((r) => r?.rollno === rollno));
   const [semesters, subjects, schemes] = await Promise.all([
-    Semester.find({ semesterId: { $in: semesterIds } }).select('semesterId name -_id').lean(),
-    Subject.find({ subjectId: { $in: mine.map((r) => r.subjectId) } }).select('subjectId credits type -_id').lean(),
+    Semester.find({ semesterId: { $in: semesterIds } }).lean(),
+    Subject.find({ subjectId: { $in: mine.map((r) => r.subjectId) } }).select('subjectId name credits type -_id').lean(),
     ResultScheme.find({ semesterId: { $in: semesterIds } }).lean()
   ]);
-  const semName = Object.fromEntries(semesters.map((s) => [s.semesterId, s.name]));
+  const semMap = Object.fromEntries(semesters.map((s) => [s.semesterId, s]));
   const subMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
   const schemeMap = Object.fromEntries(schemes.map((s) => [s.semesterId, s]));
+  const examTitle = settings.examTitle || 'Examination';
 
   const results = publications.map((publication) => {
     const scheme = schemeMap[publication.semesterId] || defaultScheme(publication.semesterId);
-    const passPercent = scheme.passPercent ?? 40;
-    const rows = publication.rows
-      .filter((r) => r.rollno === rollno)
+    const passPercent = numeric(scheme.passPercent) ?? 40;
+    const defs = componentDefs(scheme);
+    const snapshot = entriesOf(publication.internalSnapshot?.[rollno]);
+
+    const rows = asArray(publication.rows)
+      .filter((r) => r?.rollno === rollno)
       .map((r) => {
-        const total = Number(valueOr(r.totalMarks, valueOr(r.marks, 0)));
-        const max = Number(valueOr(r.maxMarks, valueOr(r.max, 100)));
-        const percentage = Number(valueOr(r.percentage, max ? Math.round((total / max) * 1000) / 10 : 0));
-        const pending = r.status === 'Pending External' || r.totalMarks === null || r.percentage === null;
-        const graded = r.absent ? { grade: 'AB', points: 0, pass: false } : gradeFor(percentage, passPercent);
+        const parts = partsFor(r, publication, scheme, rollno);
+        const internalScores = entriesOf(snapshot.components);
+        const withheld = /withheld/i.test(String(r.status || ''));
+        const absent = Boolean(r.absent);
+        const external = numeric(r.externalMarks ?? r.external);
+        // A legacy row (marks/max only) is a complete published value, never
+        // "pending" just because it has no separate external field.
+        const legacy = r.totalMarks === undefined && numeric(r.marks) !== null;
+        const pending = r.status === 'Pending External'
+          || (!legacy && publication.scope === 'final' && external === null && !absent);
+
+        // Internal total: prefer the stored value; otherwise sum the component
+        // scores. Never invent a zero when nothing was published.
+        let internal = numeric(r.internalTotal);
+        if (internal === null) {
+          // Prefer this subject's own published part over the per-student snapshot.
+          const ownPart = publishedMapForRow(r, /internal/i);
+          if (ownPart !== null) internal = ownPart;
+        }
+        const max = numeric(r.maxMarks ?? r.max)
+          ?? defs.reduce((n, c) => n + c.max, 0)
+          ?? 100;
+        const total = withheld || pending ? (absent ? 0 : null) : numeric(r.totalMarks ?? r.marks);
+        const percentage = withheld || pending
+          ? null
+          : numeric(r.percentage) ?? (max ? Math.round(((total ?? 0) / max) * 1000) / 10 : 0);
+        const graded = absent ? { grade: 'AB', points: 0, pass: false }
+          : (percentage === null ? { grade: '', points: 0, pass: false } : gradeFor(percentage, passPercent));
+        const pass = !withheld && !pending && !absent && Boolean(r.passed ?? graded.pass);
+        const practical = parts.find((p) => /practical|lab/i.test(p.key)) || null;
+
         return {
           subjectId: r.subjectId,
-          name: r.subjectName || r.subjectId,
-          credits: subMap[r.subjectId]?.credits || 0,
+          subjectCode: r.subjectId,
+          name: r.subjectName || subMap[r.subjectId]?.name || r.subjectId,
+          subjectName: r.subjectName || subMap[r.subjectId]?.name || r.subjectId,
+          credits: numeric(subMap[r.subjectId]?.credits) ?? 0,
           type: subMap[r.subjectId]?.type || 'Theory',
-          status: r.status || (pending ? 'Pending External' : ''),
+          status: withheld ? 'Withheld' : pending ? 'Result Awaited'
+            : absent ? 'Absent' : pass ? 'Pass' : 'Fail',
           pending,
-          parts: partsFor(r, publication, scheme, rollno),
+          withheld,
+          absent,
+          parts,
+          internal: withheld ? null : internal,
+          external: withheld || pending ? null : external,
+          practical: withheld ? null : (practical ? practical.score : null),
           total,
           max,
+          obtained: total,
           percentage,
-          grade: r.grade || graded.grade,
+          grade: withheld || pending ? '' : (r.grade || graded.grade),
           points: graded.points,
-          pass: Boolean(r.passed) && !r.absent && !pending,
-          absent: Boolean(r.absent),
-          internal: valueOr(r.internalTotal, undefined),
-          external: externalOf(r)
+          pass,
+          passed: pass
         };
       });
+
     const credits = rows.reduce((n, r) => n + r.credits, 0);
-    const finalPending = rows.some((r) => r.pending) || rows.every((r) => !r.total);
+    const pending = rows.some((r) => r.pending);
+    const withheld = rows.some((r) => r.withheld);
+    const publishedAt = publication.publishedAt || null;
+    // Only published, non-withheld subjects contribute to the overall percentage.
+    const counted = rows.filter((r) => !r.pending && !r.withheld && r.percentage !== null);
+    const overallPercentage = counted.length
+      ? Math.round((counted.reduce((n, r) => n + r.percentage, 0) / counted.length) * 10) / 10
+      : null;
+    const sgpa = gpa(rows.filter((r) => !r.pending && !r.withheld));
+    const status = withheld ? 'Withheld' : pending ? 'Pending' : 'Published';
+    const resultStatus = withheld ? 'Withheld' : pending ? 'Pending'
+      : rows.length && rows.every((r) => r.pass) ? 'Pass' : 'Backlog';
+
     return {
       semesterId: publication.semesterId,
-      semesterName: semName[publication.semesterId] || publication.semesterId,
+      semesterName: semMap[publication.semesterId]?.name || publication.semesterId,
+      academicYear: semMap[publication.semesterId]?.session || student.session || '',
+      batch: student.session || '',
+      department: student.courseName || student.courseId || '',
+      programme: student.courseName || student.courseId || '',
+      examinationName: examTitle,
+      examinationType: publication.scope === 'final' ? 'Final examination' : 'Internal assessment',
       current: publication.semesterId === student.semesterId,
       published: true,
       scope: publication.scope,
-      finalStatus: publication.scope === 'final' && !finalPending ? 'Published' : 'Pending',
-      pending: finalPending,
-      publishedAt: publication.publishedAt,
-      version: publication.version,
-      components: publication.scope === 'final' ? publication.internalSnapshot?.[rollno] || [] : [],
+      finalStatus: status,
+      overallStatus: status,
+      resultStatus,
+      status,
+      pending,
+      publishedAt,
+      version: publication.version || 1,
+      previousVersion: publication.previousVersion ?? null,
+      revised: Boolean(publication.previousVersion),
+      revisedAt: publication.revisedAt || null,
+      revisionReason: publication.revisionReason || '',
+      // ALWAYS an array of {key, name, max} for table headers.
+      components: defs,
+      // Per-student internal component breakdown as an array.
+      internalParts: asArray(snapshot.components).map((p) => ({
+        key: String(p.key || ''),
+        name: defs.find((c) => c.key === p.key)?.name || String(p.key || ''),
+        max: defs.find((c) => c.key === p.key)?.max ?? 0,
+        score: numeric(p.score ?? p.value)
+      })),
       subjects: rows,
       credits,
       earnedCredits: rows.filter((r) => r.pass).reduce((n, r) => n + r.credits, 0),
-      sgpa: gpa(rows),
+      overallPercentage,
+      sgpa,
+      backlogs: rows.filter((r) => !r.pass && !r.pending && !r.withheld)
+        .map((r) => ({ subjectId: r.subjectId, name: r.name, grade: r.grade })),
       passed: rows.length > 0 && rows.every((r) => r.pass)
     };
   });
@@ -437,12 +593,16 @@ export async function resultsPayload(rollno) {
       rollno: student.rollno,
       name: student.name,
       enroll: student.enroll,
+      courseId: student.courseId,
       courseName: student.courseName,
-      semesterName: student.semesterName
+      semesterName: student.semesterName,
+      session: student.session || '',
+      department: student.courseName || student.courseId || ''
     },
     institutionName: settings.institutionName,
+    examTitle,
     results,
-    cgpa: gpa(results.flatMap((r) => r.subjects)),
+    cgpa: gpa(results.flatMap((r) => r.subjects).filter((s) => !s.pending && !s.withheld)),
     gradeScale: GRADE_SCALE
   };
 }
@@ -469,29 +629,36 @@ export async function resultMarksheetPdf(req, res) {
     const result = payload.results.find((r) => r.semesterId === semesterId);
     if (!result) return res.status(404).json({ message: 'No published result for this semester' });
 
+    const cell = (text, width) => String(text ?? '').padEnd(width, ' ');
+    const show = (value) => (value === null || value === undefined || value === '' || Number.isNaN(value) ? '-' : value);
+    const maxOf = (pattern) => result.components.find((c) => pattern.test(c.key))?.max ?? '-';
+    const finalText = result.finalStatus === 'Withheld' ? 'WITHHELD'
+      : result.finalStatus === 'Published' ? 'Published'
+        : 'PENDING (external marks awaited)';
+
     const lines = [
       { text: payload.institutionName || 'Institution', bold: true, size: 15, gap: 22 },
-      { text: payload.student.courseName || '', gap: 16 },
-      { text: `Statement of marks - ${result.semesterName}`, bold: true, size: 12, gap: 20 },
+      { text: `${payload.student.department || payload.student.courseName || ''}${result.academicYear ? `    Academic year: ${result.academicYear}` : ''}`, gap: 16 },
+      { text: `${result.examinationName} - ${result.semesterName}`, bold: true, size: 12, gap: 20 },
       { text: `Name: ${payload.student.name}    Roll number: ${payload.student.rollno}`, gap: 16 },
-      { text: `Enrolment: ${payload.student.enroll || '-'}    Semester: ${result.semesterName}`, gap: 16 },
-      { text: `Final result: ${result.finalStatus === 'Published' ? 'Published' : 'PENDING (external marks awaited)'}`, bold: true, gap: 20 },
+      { text: `Enrolment: ${show(payload.student.enroll)}    Batch: ${show(result.batch)}    Semester: ${result.semesterName}`, gap: 16 },
+      { text: `Final result: ${finalText}`, bold: true, gap: 20 },
       { rule: true, gap: 10 },
-      { text: 'Subject          Internal      External     Total       Grade   Result', bold: true, gap: 18 }
+      { text: `${cell('Subject', 28)}${cell('Internal', 13)}${cell('External', 13)}${cell('Total', 12)}${cell('Grade', 8)}Result`, bold: true, gap: 18 }
     ];
     result.subjects.forEach((s) => {
-      const internal = s.parts.find((p) => /internal/i.test(p.key));
-      const external = s.parts.find((p) => /external|end/i.test(p.key));
-      const internalText = s.internal === undefined ? '-' : `${s.internal}/${internal?.max ?? '-'}`;
-      const externalText = s.pending || s.external === undefined ? 'pending' : `${s.external}/${external?.max ?? '-'}`;
-      const totalText = s.pending ? 'pending' : `${s.total}/${s.max}`;
-      const outcome = s.pending ? 'PENDING' : s.pass ? 'PASS' : 'FAIL';
-      const cell = (text, width) => String(text).padEnd(width, ' ');
-      lines.push({ text: `${cell(`${s.subjectId} ${s.name}`.slice(0, 28), 29)}${cell(internalText, 13)}${cell(externalText, 13)}${cell(totalText, 12)}${cell(s.absent ? 'AB' : s.grade, 8)}${outcome}`, gap: 16 });
+      const internalText = s.withheld || s.internal === null ? '-' : `${show(s.internal)}/${maxOf(/internal|test|assignment|viva|practical|lab/i)}`;
+      const externalText = s.withheld || s.pending || s.external === null ? 'pending' : `${show(s.external)}/${maxOf(/external|end/i)}`;
+      const totalText = s.withheld ? 'withheld' : s.pending ? 'pending' : `${show(s.total)}/${show(s.max)}`;
+      const outcome = s.withheld ? 'WITHHELD' : s.pending ? 'PENDING' : s.absent ? 'AB' : s.pass ? 'PASS' : 'FAIL';
+      const grade = s.withheld || s.pending ? '-' : show(s.absent ? 'AB' : s.grade);
+      lines.push({ text: `${cell(`${s.subjectCode} ${s.name}`.slice(0, 27), 28)}${cell(internalText, 13)}${cell(externalText, 13)}${cell(totalText, 12)}${cell(grade, 8)}${outcome}`, gap: 16 });
     });
     lines.push({ rule: true, gap: 10 });
-    lines.push({ text: `Total marks: ${result.subjects.reduce((n, s) => n + (s.total || 0), 0)}    SGPA: ${result.sgpa ?? '-'}    CGPA: ${payload.cgpa ?? '-'}`, bold: true, gap: 18 });
-    lines.push({ text: `Published: ${result.publishedAt ? new Date(result.publishedAt).toLocaleDateString('en-IN') : '-'}    Version: ${result.version || 1}`, gap: 16 });
+    const earned = result.subjects.reduce((n, s) => n + (s.total || 0), 0);
+    lines.push({ text: ` marks obtained: ${show(earned)}    Overall %: ${show(result.overallPercentage)}    SGPA: ${show(result.sgpa)}    CGPA: ${show(payload.cgpa)}`, bold: true, gap: 18 });
+    lines.push({ text: `Credits: ${result.credits} (earned ${result.earnedCredits})    Status: ${result.resultStatus || '-'}    Backlogs: ${result.backlogs?.length || 0}`, gap: 16 });
+    lines.push({ text: `Published: ${result.publishedAt ? new Date(result.publishedAt).toLocaleDateString('en-IN') : '-'}    Version: ${show(result.version)}${result.revised ? ` (revised, previous v${show(result.previousVersion)})` : ''}`, gap: 16 });
     lines.push({ text: 'Computer-generated statement from the published result snapshot. Controller of Examinations.', size: 9, gap: 14 });
 
     res.set('Content-Type', 'application/pdf');
@@ -582,7 +749,8 @@ export async function finalizeResults(req, res) {
       for (const sub of subjects) {
         const marks = markMap[`${st.rollno}|${sub.subjectId}`];
         const internal = await internalForStudent(st.rollno, sub.subjectId, semesterId, base);
-        const internalTotal = internal.total;
+        // No published component scores means "not published", never zero.
+        const internalTotal = Object.keys(internal.scores).length ? internal.total : null;
         let external = null;
         let absent = false;
         let status = 'Pending External';
@@ -637,7 +805,7 @@ export async function finalizeResults(req, res) {
           }))
         });
         internalSnapshot[st.rollno] = internalSnapshot[st.rollno] || { totalInternal: 0, maxInternal: internalMax, components: internal.scores };
-        internalSnapshot[st.rollno].totalInternal += internalTotal;
+        internalSnapshot[st.rollno].totalInternal += internalTotal ?? 0;
         externalMap[st.rollno] = externalMap[st.rollno] || { marks: 0, max: externalMax, status: 'Pending' };
         if (external !== null) {
           externalMap[st.rollno].marks += external;
