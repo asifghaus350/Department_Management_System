@@ -38,7 +38,7 @@ import {
 import {
   listAssignments, listMasterAssignments, createAssignment, updateAssignment, removeAssignment,
   submitAssignmentFile, uploadDraftAttachment, removeDraftAttachment, assignmentReceipt,
-  masterSubmissions, gradeSubmission, publishAssignmentMarks
+  masterSubmissions, gradeSubmission, publishAssignmentMarks, previewAssignment, assignmentScope
 } from '../controllers/assignmentController.js';
 import { studentRequestCorrection, facultyVerifyCorrection } from '../controllers/attendanceCorrectionController.js';
 import {
@@ -315,6 +315,7 @@ router.put('/profile-requests/:id/review', leadership, reviewRequest);
 
 // Faculty self-service (must precede /faculty/:id)
 router.get('/faculty/allocations', faculty, facultyAllocations);
+router.get('/faculty/assignment-scope', faculty, assignmentScope);
 router.get('/faculty/corrections', faculty, myCorrections);
 router.post('/faculty/corrections', faculty, requestCorrection);
 router.put('/faculty/corrections/:id/verify', faculty, facultyVerifyCorrection);
@@ -425,6 +426,7 @@ router.put('/attendance/:id', requireRole('admin', 'hod'), updateAttendanceRecor
 router.delete('/attendance/:id', requireRole('admin', 'hod'), deleteAttendanceRecord);
 
 // Assignments
+router.post('/assignments/preview', faculty, previewAssignment);
 router.get('/assignments/master', listMasterAssignments);
 router.get('/assignments/master/:id/submissions', requireRole('faculty', 'admin'), masterSubmissions);
 router.put('/assignments/master/:id/publish', requireRole('faculty', 'admin'), publishAssignmentMarks);
