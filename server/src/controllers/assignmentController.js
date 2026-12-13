@@ -11,6 +11,7 @@ import TeachingAllocation from '../models/TeachingAllocation.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { sendError } from '../utils/crud.js';
 import { uploadDir } from '../config/upload.js';
+import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
 
 export const ALLOWED_TYPES = ['.pdf', '.doc', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.zip', '.ppt', '.pptx', '.xls', '.xlsx'];
 const HARD_LIMIT_MB = 25;
@@ -62,12 +63,11 @@ export function windowFor(policy, now = Date.now()) {
   return { open: false, late: false, closesAt: new Date(due) };
 }
 
-async function teaches(facultyId, subjectId) {
-  const [a, b] = await Promise.all([
-    FacultySubject.exists({ facultyId, subjectId }),
-    TeachingAllocation.exists({ facultyId, subjectId, status: 'Approved' })
-  ]);
-  return Boolean(a || b);
+// Authorization now uses the full, effective teaching allocation — subject,
+// semester, section / lab group and dates — not just a subject-level flag.
+async function teaches(facultyId, subjectId, semesterId) {
+  const scope = await scopeFor({ facultyId, subjectId, semesterId });
+  return !scope.error;
 }
 
 // The student's own assignment together with its master policy.
@@ -142,6 +142,106 @@ export async function listMasterAssignments(req, res) {
 
 /* ---------------- Faculty: create, review, grade ---------------- */
 
+// Reusable request parsing + validation shared by preview and creation.
+function parsePolicy(b) {
+  const types = (Array.isArray(b.acceptedTypes) ? b.acceptedTypes : String(b.acceptedTypes || '').split(','))
+    .map((t) => String(t).trim().toLowerCase()).filter(Boolean).map((t) => (t.startsWith('.') ? t : `.${t}`))
+    .filter((t) => ALLOWED_TYPES.includes(t));
+  const maxSizeMb = Math.min(HARD_LIMIT_MB, Math.max(1, Number(b.maxSizeMb) || 10));
+  const problems = [];
+  if (b.acceptedTypes !== undefined && !types.length) problems.push('Select at least one accepted file type');
+  if (b.allowLate && b.lateUntil && b.dueDate && new Date(b.lateUntil) < new Date(b.dueDate)) {
+    problems.push('Late submissions must close after the due date');
+  }
+  if (b.dueDate && Number.isNaN(new Date(b.dueDate).getTime())) problems.push('Enter a valid due date');
+  return {
+    problems,
+    policy: {
+      types: types.length ? [...new Set(types)] : ['.pdf', '.doc', '.docx', '.zip'],
+      maxSizeMb,
+      allowLate: Boolean(b.allowLate),
+      lateUntil: b.allowLate && b.lateUntil ? new Date(b.lateUntil) : null,
+      allowResubmission: b.allowResubmission !== false,
+      maxMarks: Math.max(0, Number(b.maxMarks) || 0),
+      dueDate: b.dueDate ? new Date(b.dueDate) : undefined
+    }
+  };
+}
+
+async function scopeFromRequest(req, b, subject) {
+  if (req.user.role !== 'faculty') return null;
+  return resolveRecipients({
+    facultyId: req.user.identifier,
+    subjectId: subject.subjectId,
+    semesterId: subject.semesterId,
+    section: b.section,
+    labGroup: b.labGroup,
+    batch: b.batch,
+    rollnos: b.rollnos,
+    isElective: subject.type === 'Elective'
+  });
+}
+
+// GET /api/faculty/assignment-scope — authorized subjects, sections and lab groups.
+export async function assignmentScope(req, res) {
+  try {
+    const allocations = await TeachingAllocation.find({
+      facultyId: req.user.identifier, status: 'Approved'
+    }).lean();
+    const now = new Date();
+    const effective = allocations.filter((a) => (!a.startDate || new Date(a.startDate) <= now)
+      && (!a.endDate || new Date(a.endDate) >= now));
+    const subjectIds = [...new Set(effective.map((a) => a.subjectId))];
+    const subjects = await Subject.find({ subjectId: { $in: subjectIds } }).lean();
+    const byId = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
+    res.json(effective.map((a) => ({
+      subjectId: a.subjectId,
+      subjectName: byId[a.subjectId]?.name || a.subjectName || a.subjectId,
+      semesterId: a.semesterId,
+      courseId: a.courseId,
+      batch: a.batch || '',
+      section: a.section || '',
+      labGroup: a.labGroup || ''
+    })));
+  } catch (error) {
+    sendError(res, error, 'Could not load your teaching scope');
+  }
+}
+
+// POST /api/assignments/preview — same resolver as creation, no records written.
+export async function previewAssignment(req, res) {
+  try {
+    const b = req.body;
+    const subject = await Subject.findOne({ subjectId: b.subjectId }).lean();
+    if (!subject) return res.status(404).json({ message: 'Subject not found' });
+    const scoped = req.user.role === 'faculty'
+      ? await scopeFromRequest(req, b, subject)
+      : null;
+    if (scoped?.error) return res.status(scoped.error.status).json({ message: scoped.error.message });
+    const { problems } = parsePolicy(b);
+    if (problems.length) return res.status(400).json({ message: problems.join('; ') });
+    if (!scoped && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'You do not have permission for this action' });
+    }
+    const students = scoped?.students || [];
+    res.json({
+      subjectId: subject.subjectId,
+      subjectName: subject.name,
+      semesterId: subject.semesterId,
+      sections: scoped?.sections || [],
+      labGroups: scoped?.labGroups || [],
+      scopeSource: scoped?.source || 'admin',
+      eligibleCount: students.length,
+      students: students.map((s) => ({
+        rollno: s.rollno, name: s.name, section: s.section || '',
+        labGroup: s.labGroup || '', courseId: s.courseId || '', batch: s.session || ''
+      }))
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not preview recipients');
+  }
+}
+
 export async function createAssignment(req, res) {
   try {
     const b = req.body;
@@ -151,51 +251,90 @@ export async function createAssignment(req, res) {
     }
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-    if (req.user.role === 'faculty' && !(await teaches(req.user.identifier, subjectId))) {
-      return res.status(403).json({ message: 'You are not assigned to this subject' });
-    }
-    const types = (Array.isArray(b.acceptedTypes) ? b.acceptedTypes : String(b.acceptedTypes || '').split(','))
-      .map((t) => String(t).trim().toLowerCase()).filter(Boolean).map((t) => (t.startsWith('.') ? t : `.${t}`))
-      .filter((t) => ALLOWED_TYPES.includes(t));
-    const maxSizeMb = Math.min(HARD_LIMIT_MB, Math.max(1, Number(b.maxSizeMb) || 10));
-    if (b.allowLate && b.lateUntil && b.dueDate && new Date(b.lateUntil) < new Date(b.dueDate)) {
-      return res.status(400).json({ message: 'Late submissions must close after the due date' });
+
+    // Faculty authorization and recipient resolution — the SAME logic used by preview.
+    const scoped = req.user.role === 'faculty'
+      ? await scopeFromRequest(req, b, subject)
+      : null;
+    if (scoped?.error) return res.status(scoped.error.status).json({ message: scoped.error.message });
+    if (!scoped && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'You do not have permission for this action' });
     }
 
+    const { problems, policy } = parsePolicy(b);
+    if (problems.length) return res.status(400).json({ message: problems.join('; ') });
+    const students = scoped?.students || [];
+    if (!students.length) {
+      return res.status(400).json({ message: 'No eligible students were found for the selected scope. Check the section / lab group and enrollment status.' });
+    }
+
+    // Double-click / network retry guard: identical request within 60 seconds.
+    if (b.requestId) {
+      const duplicate = await FacultyAssignment.findOne({ requestId: String(b.requestId) }).lean();
+      if (duplicate) {
+        const count = await Assignment.countDocuments({ facultyAssignmentId: duplicate._id });
+        return res.status(409).json({ message: 'Assignment already created', assignmentId: duplicate._id, studentsAssigned: count, duplicate: true });
+      }
+    } else {
+      const recent = await FacultyAssignment.findOne({
+        createdBy: req.user.identifier,
+        subjectId,
+        assignmentName: String(assignmentName).trim(),
+        createdAt: { $gte: new Date(Date.now() - 60000) }
+      }).lean();
+      if (recent) {
+        const count = await Assignment.countDocuments({ facultyAssignmentId: recent._id });
+        return res.status(409).json({ message: 'Assignment already created', assignmentId: recent._id, studentsAssigned: count, duplicate: true });
+      }
+    }
+
+    const sectionValue = scoped && !scoped.sectionless && scoped.sections.length === 1
+      ? scoped.sections[0]
+      : String(b.section || '').trim();
     const master = await FacultyAssignment.create({
       semesterId: subject.semesterId,
       subjectId,
       assignmentName: String(assignmentName).trim(),
       description: b.description,
-      dueDate: b.dueDate ? new Date(b.dueDate) : undefined,
-      section: String(b.section || '').trim(),
-      acceptedTypes: types.length ? [...new Set(types)] : undefined,
-      maxSizeMb,
-      allowLate: Boolean(b.allowLate),
-      lateUntil: b.allowLate && b.lateUntil ? new Date(b.lateUntil) : null,
-      allowResubmission: b.allowResubmission !== false,
-      maxMarks: Math.max(0, Number(b.maxMarks) || 0),
+      dueDate: policy.dueDate,
+      section: sectionValue === ALL_ASSIGNED ? '' : sectionValue,
+      sections: scoped?.sections || [],
+      labGroup: scoped?.labGroups?.length === 1 ? scoped.labGroups[0] : String(b.labGroup || '').trim(),
+      labGroups: scoped?.labGroups || [],
+      batch: String(b.batch || '').trim(),
+      courseId: scoped?.courseIds?.[0] || '',
+      scopeSource: scoped?.source || 'admin',
+      requestId: b.requestId ? String(b.requestId) : '',
+      acceptedTypes: policy.types,
+      maxSizeMb: policy.maxSizeMb,
+      allowLate: policy.allowLate,
+      lateUntil: policy.lateUntil,
+      allowResubmission: policy.allowResubmission,
+      maxMarks: policy.maxMarks,
       createdBy: req.user.role === 'faculty' ? req.user.identifier : undefined
     });
 
-    const studentQuery = { semesterId: subject.semesterId };
-    if (master.section) studentQuery.section = master.section;
-    if (subject.type === 'Elective') {
-      studentQuery.rollno = { $in: await ElectiveRegistration.distinct('rollno', { subjectId, status: 'Approved' }) };
-    }
-    const students = await Student.find(studentQuery).select('rollno -_id').lean();
-    if (students.length) {
+    // One write per recipient, de-duplicated by the resolver; a failure rolls
+    // back the master so no orphaned assignment is left behind.
+    try {
       await Assignment.insertMany(students.map((student) => ({
         facultyAssignmentId: master._id,
         semesterId: subject.semesterId,
         rollno: student.rollno,
         subjectId,
+        section: student.section || '',
+        labGroup: student.labGroup || '',
+        courseId: student.courseId || '',
+        batch: student.session || '',
         assignmentName: master.assignmentName,
         description: master.description,
         dueDate: master.dueDate,
         answer: '',
         completionStatus: 'Incomplete'
       })));
+    } catch (writeError) {
+      await FacultyAssignment.deleteOne({ _id: master._id });
+      throw writeError;
     }
     res.status(201).json({ ...master.toObject(), studentsAssigned: students.length });
   } catch (error) {
@@ -216,15 +355,29 @@ export async function masterSubmissions(req, res) {
     const master = await ownMaster(req, req.params.id);
     if (!master) return notFound(res);
     const rows = await Assignment.find({ facultyAssignmentId: master._id }).sort({ rollno: 1 }).lean();
-    const students = await Student.find({ rollno: { $in: rows.map((r) => r.rollno) } }).select('rollno name section -_id').lean();
+    const students = await Student.find({ rollno: { $in: rows.map((r) => r.rollno) } })
+      .select('rollno name courseId session semesterId section labGroup enrolmentStatus -_id').lean();
     const sMap = Object.fromEntries(students.map((s) => [s.rollno, s]));
+    const submitted = rows.filter((r) => r.submissionStatus === 'Submitted').length;
     res.json({
       assignment: master,
+      counts: {
+        total: rows.length,
+        submitted,
+        pending: rows.length - submitted,
+        late: rows.filter((r) => r.late).length,
+        graded: rows.filter((r) => r.gradedAt != null).length
+      },
       rows: rows.map((r) => ({
         _id: r._id,
         rollno: r.rollno,
         name: sMap[r.rollno]?.name || r.rollno,
-        section: sMap[r.rollno]?.section || '',
+        courseId: sMap[r.rollno]?.courseId || r.courseId || '',
+        batch: sMap[r.rollno]?.session || r.batch || '',
+        semesterId: sMap[r.rollno]?.semesterId || r.semesterId || '',
+        section: sMap[r.rollno]?.section || r.section || '',
+        labGroup: sMap[r.rollno]?.labGroup || r.labGroup || '',
+        enrollmentStatus: sMap[r.rollno]?.enrolmentStatus || '',
         submissionStatus: r.submissionStatus || (r.submittedAt ? 'Submitted' : 'Not started'),
         submittedAt: r.submittedAt,
         late: r.late,

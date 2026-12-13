@@ -482,10 +482,10 @@ async function seed() {
 
   // --- HOD governance: teaching allocations (who teaches whom) ---
   await TeachingAllocation.create([
-    { facultyId: 'FT1', facultyName: 'Khaleda Afroaz', courseId: 'CS', semesterId: 'BT1', batch: '2025-29', section: 'A', subjectId: 'BTCS111EST', subjectName: 'Mathematics I', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
-    { facultyId: 'FT1', facultyName: 'Khaleda Afroaz', courseId: 'CS', semesterId: 'BT1', batch: '2025-29', section: 'B', subjectId: 'BTCS101BST', subjectName: 'Physics', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
-    { facultyId: 'FT2', facultyName: 'Khalid Ahmed', courseId: 'CS', semesterId: 'BT1', batch: '2025-29', section: 'A', subjectId: 'BTCS112PCT', subjectName: 'Programming in C', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
-    { facultyId: 'FT3', facultyName: 'Priya Sharma', courseId: 'CS', semesterId: 'BT2', batch: '2025-29', section: 'A', subjectId: 'BTCS211PCT', subjectName: 'Data Structures', status: 'Proposed', remark: 'Awaiting HOD approval', createdBy: 'admin' }
+    { facultyId: 'FT1', facultyName: 'Khaleda Afroaz', courseId: 'CS', semesterId: 'BT1', batch: '2026-27', section: 'A', subjectId: 'BTCS111EST', subjectName: 'Mathematics I', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
+    { facultyId: 'FT1', facultyName: 'Khaleda Afroaz', courseId: 'CS', semesterId: 'BT1', batch: '2026-27', section: 'B', subjectId: 'BTCS101BST', subjectName: 'Physics', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
+    { facultyId: 'FT2', facultyName: 'Khalid Ahmed', courseId: 'CS', semesterId: 'BT1', batch: '2026-27', section: 'A', subjectId: 'BTCS112PCT', subjectName: 'Programming in C', status: 'Approved', startDate: date('2026-07-01'), approvedBy: 'HD1', approvedAt: date('2026-07-01'), createdBy: 'HD1' },
+    { facultyId: 'FT3', facultyName: 'Priya Sharma', courseId: 'CS', semesterId: 'BT2', batch: '2026-27', section: 'A', subjectId: 'BTCS211PCT', subjectName: 'Data Structures', status: 'Proposed', remark: 'Awaiting HOD approval', createdBy: 'admin' }
   ]);
 
   // One timetable slot awaiting HOD review (department office proposal).

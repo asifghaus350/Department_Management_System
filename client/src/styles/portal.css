@@ -210,6 +210,8 @@ tr.pt-absent td { opacity: .55; }
 .service-toggle span { display: grid; gap: 2px; }
 .service-toggle small { color: var(--muted); font-size: 12px; }
 .service-toggle input { width: 18px; height: 18px; flex: none; }
+.recipient-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.recipient-summary strong { color: var(--text); }
 
 @media (max-width: 1100px) {
   .pt-two { grid-template-columns: 1fr; }
