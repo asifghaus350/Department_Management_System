@@ -88,12 +88,24 @@ export async function facultyDashboard(req, res) {
       (a, b) => DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || a.time.localeCompare(b.time)
     );
 
+    const allocationIds = allocations.map((a) => String(a._id));
+    const markSheets = await MarkSheet.find({
+      $or: [{ facultyId: faculty.facultyId }, { allocationId: { $in: allocationIds } }]
+    }).select('subjectId status section labGroup batch allocationId submittedAt -_id').lean();
+    const marksSummary = {
+      total: markSheets.length,
+      notStarted: Math.max(0, subjects.length - markSheets.length),
+      draft: markSheets.filter((s) => s.status === 'Draft').length,
+      submitted: markSheets.filter((s) => s.status === 'Submitted').length
+    };
     res.json({
       faculty,
-      subjects: subjects.map((s) => ({ ...s, courseId: allotments.find((a) => a.subjectId === s.subjectId)?.courseId })),
+      subjects: subjects.map((s) => ({ ...s, courseId: allocations.find((a) => a.subjectId === s.subjectId)?.courseId })),
       timetable: slots.map((s) => ({ ...s, subjectName: names[s.subjectId] || s.subjectId })),
       assignments,
-      stats: { subjects: subjects.length, sessions, slots: slots.length }
+      markSheets,
+      marksSummary,
+      stats: { subjects: subjects.length, sessions, slots: slots.length, ...marksSummary }
     });
   } catch (error) {
     sendError(res, error, 'Could not load dashboard');

@@ -815,7 +815,7 @@ export async function marksOverview(req, res) {
 
 export async function verifyMarksheet(req, res) {
   try {
-    const { subjectId, semesterId, action, comment } = req.body;
+    const { subjectId, semesterId, action, comment, allocationId, section, labGroup, batch } = req.body;
     if (!subjectId || !semesterId || !['Verified', 'Returned'].includes(action)) {
       return res.status(400).json({ message: 'subjectId, semesterId and action are required' });
     }
@@ -823,7 +823,14 @@ export async function verifyMarksheet(req, res) {
     if (!ctx.subjectIds.includes(subjectId)) {
       return res.status(403).json({ message: 'Mark sheet is outside your department' });
     }
-    const sheet = await MarkSheet.findOne({ subjectId });
+    const query = { subjectId };
+    if (allocationId) query.allocationId = String(allocationId);
+    else {
+      if (section) query.section = String(section);
+      if (labGroup) query.labGroup = String(labGroup);
+      if (batch) query.batch = String(batch);
+    }
+    const sheet = await MarkSheet.findOne(query) || await MarkSheet.findOne({ subjectId });
     if (!sheet) return res.status(404).json({ message: 'Mark sheet not found' });
     if (action === 'Returned') {
       sheet.status = 'Draft';
@@ -833,7 +840,11 @@ export async function verifyMarksheet(req, res) {
     const review = await MarkSheetReview.create({
       subjectId,
       semesterId,
-      facultyId: sheet.updatedBy || '',
+      facultyId: sheet.facultyId || sheet.updatedBy || '',
+      allocationId: sheet.allocationId || '',
+      section: sheet.section || '',
+      labGroup: sheet.labGroup || '',
+      batch: sheet.batch || '',
       action,
       comment: comment || '',
       reviewedBy: req.user.identifier,

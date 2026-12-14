@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import api, { apiMessage } from '../api/http';
 import useFetch from '../api/useFetch';
-import { Alert, ErrorBox, Loading } from './UI';
+import { Alert, ErrorBox, Loading, Modal } from './UI';
 import '../styles/portal.css';
 
 // Grid to enter marks of one subject. Faculty: save draft / submit. Admin: always editable.
@@ -16,6 +16,8 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [search, setSearch] = useState('');
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!data) return;
@@ -93,8 +95,17 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
       )}
 
       {!rows.length ? (
-        <div className="pt-hint warn">No students in this subject's semester.</div>
+        <div className="pt-hint warn">No eligible students for this authorized teaching allocation.</div>
       ) : (
+        <>
+        <div className="pt-toolbar">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name or roll number"
+            aria-label="Search students"
+          />
+        </div>
         <div className="table-wrap">
           <table>
             <thead>
@@ -107,7 +118,9 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
+              {rows.map((r, i) => ({ r, i })).filter(({ r }) =>
+                !search || `${r.name} ${r.rollno}`.toLowerCase().includes(search.toLowerCase())
+              ).map(({ r, i }) => (
                 <tr key={r.rollno} className={r.absent ? 'pt-absent' : ''}>
                   <td className="mono">{r.rollno}</td>
                   <td>{r.name}</td>
@@ -134,6 +147,7 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {!readOnly && rows.length > 0 && (
@@ -145,12 +159,29 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
               className="btn primary"
               disabled={busy || filled < rows.length}
               title={filled < rows.length ? 'Fill marks for every student or mark them absent' : ''}
-              onClick={() => save(true)}
+              onClick={() => setConfirming(true)}
             >
               Submit marks
             </button>
           )}
         </div>
+      )}
+
+      {confirming && (
+        <Modal title="Confirm marks submission" onClose={() => setConfirming(false)}>
+          <div className="pt-kv">
+            <div><span>Subject</span><strong>{subject.name} ({subject.subjectId})</strong></div>
+            <div><span>Eligible students</span><strong>{rows.length}</strong></div>
+            <div><span>Marks entered</span><strong>{filled - rows.filter((r) => r.absent).length}</strong></div>
+            <div><span>Absent students</span><strong>{rows.filter((r) => r.absent).length}</strong></div>
+            <div><span>Pending entries</span><strong>{rows.length - filled}</strong></div>
+            <div><span>Maximum marks</span><strong>{max}</strong></div>
+          </div>
+          <div className="form-actions" style={{ marginTop: 14 }}>
+            <button className="btn ghost" onClick={() => setConfirming(false)}>Cancel</button>
+            <button className="btn primary" disabled={busy} onClick={() => { setConfirming(false); save(true); }}>Confirm & submit</button>
+          </div>
+        </Modal>
       )}
     </div>
   );
