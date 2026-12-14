@@ -26,6 +26,7 @@ import { summarizeAttendance } from '../utils/attendance.js';
 import { sendError } from '../utils/crud.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
+import { activeAllocations } from '../services/teachingScope.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const dayName = () => new Date().toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
@@ -73,8 +74,9 @@ export async function facultyDashboard(req, res) {
       .lean();
     if (!faculty) return res.status(404).json({ message: 'Faculty not found' });
 
-    const allotments = await FacultySubject.find({ facultyId: faculty.facultyId }).lean();
-    const subjectIds = allotments.map((a) => a.subjectId);
+    // Authoritative source: approved, currently effective teaching allocations.
+    const allocations = await activeAllocations(faculty.facultyId);
+    const subjectIds = [...new Set(allocations.map((a) => a.subjectId))];
     const [subjects, slots, assignments, sessions] = await Promise.all([
       Subject.find({ subjectId: { $in: subjectIds } }).lean(),
       Timetable.find({ subjectId: { $in: subjectIds } }).lean(),

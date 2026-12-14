@@ -6,6 +6,8 @@ const teachingAllocationSchema = new mongoose.Schema(
     facultyId: { type: String, required: true, trim: true },
     facultyName: { type: String, trim: true },
     courseId: { type: String, required: true, trim: true },
+    schoolId: { type: String, trim: true, default: '' },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     semesterId: { type: String, required: true, trim: true },
     batch: { type: String, trim: true },
     section: { type: String, trim: true },
@@ -14,7 +16,7 @@ const teachingAllocationSchema = new mongoose.Schema(
     labGroup: { type: String, trim: true },
     status: {
       type: String,
-      enum: ['Proposed', 'Approved', 'Rejected', 'Replaced', 'Returned'],
+      enum: ['Proposed', 'Pending', 'Approved', 'Rejected', 'Replaced', 'Returned', 'Expired', 'Revoked', 'Suspended'],
       default: 'Proposed'
     },
     startDate: { type: Date },

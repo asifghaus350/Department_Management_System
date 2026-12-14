@@ -21,6 +21,7 @@ const sharedFacultyRequestSchema = new mongoose.Schema(
     subjectName: { type: String, trim: true },
     semesterId: { type: String, trim: true },
     section: { type: String, trim: true },
+    labGroup: { type: String, trim: true, default: '' },
     batch: { type: String, trim: true },
     requiredHours: { type: Number, default: 0 },
     proposedFacultyId: { type: String, trim: true },

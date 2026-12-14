@@ -11,6 +11,7 @@ import LabBooking from '../models/LabBooking.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { findClash, sortByDayTime } from '../utils/clash.js';
 import { sendError } from '../utils/crud.js';
+import { ensureAllocation, syncFacultySubject } from '../services/teachingScope.js';
 
 const text = (value) => String(value ?? '').trim();
 
@@ -115,10 +116,11 @@ export async function createAllocation(req, res) {
       return res.status(409).json({ message: 'Subject does not belong to this semester/version' });
     }
     const decidedBy = text(req.body.approvedBy) || req.user.identifier;
-    const doc = await TeachingAllocation.create({
+    const { allocation } = await ensureAllocation({
       facultyId,
       facultyName: faculty.name,
       courseId: semester.courseId || faculty.departmentId || '',
+      collegeId: req.user.collegeId || 'MAIN',
       semesterId,
       batch: text(batch),
       section: text(section),
@@ -129,25 +131,25 @@ export async function createAllocation(req, res) {
       startDate: req.body.startDate ? new Date(req.body.startDate) : new Date(),
       endDate: req.body.endDate ? new Date(req.body.endDate) : null,
       approvedBy: decidedBy,
-      decisionBy: decidedBy,
-      enteredBy: req.user.identifier,
-      authorityRef: text(req.body.authorityRef),
-      remark: text(req.body.remark),
       createdBy: req.user.identifier,
-      approvedAt: new Date()
+      remark: text(req.body.remark)
     });
-    await FacultySubject.findOneAndUpdate(
-      { facultyId, subjectId },
-      { $setOnInsert: { facultyId, subjectId, semesterId, courseId: doc.courseId } },
-      { upsert: true }
+    await TeachingAllocation.updateOne(
+      { _id: allocation._id },
+      { $set: {
+        decisionBy: decidedBy, enteredBy: req.user.identifier,
+        authorityRef: text(req.body.authorityRef), approvedBy: decidedBy, approvedAt: new Date()
+      } }
     );
+    const doc = await TeachingAllocation.findById(allocation._id).lean();
+    await syncFacultySubject(doc);
     await recordAuthority(req, {
       action: 'admin-approved-allocation', entityType: 'TeachingAllocation', entityId: String(doc._id),
       decisionBy: decidedBy, fromStatus: 'None', toStatus: 'Approved',
       comment: `Approved by ${decidedBy}, entered by ${req.user.identifier}${doc.authorityRef ? ` · ${doc.authorityRef}` : ''}`
     });
     res.status(201).json({
-      ...doc.toObject(),
+      ...doc,
       approvedBy: doc.approvedBy,
       enteredBy: doc.enteredBy,
       decisionBy: doc.decisionBy,

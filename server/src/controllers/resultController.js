@@ -12,6 +12,8 @@ import Notification from '../models/Notification.js';
 import { defaultScheme, evaluateEntry, gpa, gradeFor, GRADE_SCALE } from '../utils/grades.js';
 import { buildPdf, pdfFilename } from '../utils/pdf.js';
 import { setupSnapshotFor, recordAuthority } from '../utils/authority.js';
+import { marksAuthority, activeAllocations } from '../services/teachingScope.js';
+import { resolveRecipients } from '../services/assignmentScope.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
@@ -239,60 +241,151 @@ export async function publishResults(req, res) {
 /* ---------------- Marks entry (faculty, admin) ---------------- */
 
 /* async function canEdit(user, subjectId) */
-export async function canEdit(user, subjectId) {
-  if (user.role === 'admin') return true;
-  if (user.role !== 'faculty') return false;
-  return Boolean(await FacultySubject.exists({ facultyId: user.identifier, subjectId }));
+export async function canEdit(user, subjectId, opts = {}) {
+  const authority = await marksAuthority(user, subjectId, opts);
+  return authority.allowed;
 }
 
-/* GET /api/marks/subjects — faculty: allotted subjects with sheet status */
+/* GET /api/marks/subjects — every effective approved allocation with marks authority */
 export async function facultyMarkSubjects(req, res) {
   try {
-    const allotments = await FacultySubject.find({ facultyId: req.user.identifier }).lean();
-    const ids = allotments.map((a) => a.subjectId);
-    const [subjects, sheets] = await Promise.all([
+    let allocations = await activeAllocations(req.user.identifier);
+    let legacy = false;
+    if (!allocations.length) {
+      const rows = await FacultySubject.find({ facultyId: req.user.identifier }).lean();
+      allocations = rows.map((row) => ({
+        subjectId: row.subjectId, semesterId: row.semesterId || '', courseId: row.courseId || '',
+        section: '', labGroup: '', batch: '', status: 'Approved', source: 'FacultySubject (legacy)'
+      }));
+      legacy = true;
+    }
+    const ids = [...new Set(allocations.map((a) => a.subjectId))];
+    const [subjects, sheets, semesters, schemes] = await Promise.all([
       Subject.find({ subjectId: { $in: ids } }).lean(),
-      MarkSheet.find({ subjectId: { $in: ids } }).select('subjectId status entries.rollno').lean()
+      MarkSheet.find({ subjectId: { $in: ids } }).lean(),
+      Semester.find().select('semesterId name courseId session -_id').lean(),
+      ResultScheme.find().lean()
     ]);
-    const semesters = await Semester.find({ semesterId: { $in: subjects.map((s) => s.semesterId) } }).lean();
-    const schemes = await ResultScheme.find({ semesterId: { $in: subjects.map((s) => s.semesterId) } }).lean();
-    const semName = Object.fromEntries(semesters.map((s) => [s.semesterId, s.name]));
-    const pub = Object.fromEntries(schemes.map((s) => [s.semesterId, s.published]));
-    res.json(subjects.map((s) => {
-      const sheet = sheets.find((x) => x.subjectId === s.subjectId);
-      return {
-        subjectId: s.subjectId,
-        name: s.name,
-        semesterId: s.semesterId,
-        semesterName: semName[s.semesterId] || s.semesterId,
+    const subjectMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
+    const semMap = Object.fromEntries(semesters.map((s) => [s.semesterId, s]));
+    const schemeMap = Object.fromEntries(schemes.map((s) => [s.semesterId, s]));
+    const contexts = new Map();
+    for (const allocation of allocations) {
+      const key = [allocation.subjectId, allocation.semesterId, allocation.section || '',
+        allocation.labGroup || '', allocation.batch || '', String(allocation._id || '')].join('|');
+      if (contexts.has(key)) continue;
+      const subject = subjectMap[allocation.subjectId];
+      if (!subject) continue;
+      const semester = semMap[allocation.semesterId] || {};
+      const scheme = schemeMap[allocation.semesterId];
+      const internalMax = scheme?.components?.filter((c) => !/external|end|final/i.test(c.key))
+        .reduce((n, c) => n + c.max, 0) || 0;
+      const sheet = sheets.find((s) => s.subjectId === subject.subjectId
+        && (allocationIdMatch(s, allocation) || contextMatch(s, allocation)));
+      contexts.set(key, {
+        subjectId: subject.subjectId,
+        subjectCode: subject.subjectId,
+        name: subject.name,
+        type: subject.type || 'Theory',
+        semesterId: allocation.semesterId || subject.semesterId,
+        semesterName: semester.name || allocation.semesterId,
+        courseId: allocation.courseId || semester.courseId || '',
+        programme: semester.courseId || allocation.courseId || '',
+        academicYear: semester.session || '',
+        batch: allocation.batch || '',
+        section: allocation.section || '',
+        labGroup: allocation.labGroup || '',
+        allocationId: allocation._id ? String(allocation._id) : '',
+        allocationType: allocation.sourceRequestId ? 'Shared Faculty' : (legacy ? 'Legacy allotment' : 'Regular'),
+        allocationStatus: allocation.status || 'Approved',
+        approvedBy: allocation.approvedBy || '',
+        sourceRequestId: allocation.sourceRequestId ? String(allocation.sourceRequestId) : '',
+        internalMax,
+        components: scheme?.components || [],
+        schemeConfigured: Boolean(scheme?.components?.length),
+        schemeMessage: scheme?.components?.length ? '' : 'Result scheme is not configured for this semester.',
         status: sheet?.status || 'Not started',
-        published: Boolean(pub[s.semesterId])
-      };
-    }));
+        submissionStatus: sheet?.status || 'Not started',
+        marksDeadline: scheme?.marksDeadline || null,
+        windowClosed: Boolean(scheme?.marksWindowClosed || (scheme?.marksDeadline && new Date(scheme.marksDeadline) < new Date())),
+        published: Boolean(scheme?.published)
+      });
+    }
+    res.json([...contexts.values()]);
   } catch (error) {
     sendError(res, error, 'Could not load subjects');
   }
 }
 
+const allocationIdMatch = (sheet, allocation) => allocation._id
+  && sheet.allocationId && String(sheet.allocationId) === String(allocation._id);
+const contextMatch = (sheet, allocation) => sheet.subjectId === allocation.subjectId
+  && (sheet.section || '') === (allocation.section || '')
+  && (sheet.labGroup || '') === (allocation.labGroup || '')
+  && (sheet.batch || '') === (allocation.batch || '');
+
 /* GET /api/marks/:subjectId */
+const contextOpts = (req) => ({
+  allocationId: req.query.allocationId || req.body?.allocationId || '',
+  section: req.query.section || req.body?.section || '',
+  labGroup: req.query.labGroup || req.body?.labGroup || '',
+  batch: req.query.batch || req.body?.batch || ''
+});
+
+const sheetForContext = (allocation, opts) => (allocation?._id
+  ? { allocationId: String(allocation._id) }
+  : {
+    subjectId: allocation.subjectId,
+    section: opts.section || '', labGroup: opts.labGroup || '', batch: opts.batch || ''
+  });
+
+async function rosterFor(user, subject, authority, opts) {
+  if (authority.allocation) {
+    const resolved = await resolveRecipients({
+      facultyId: user.identifier, subjectId: subject.subjectId,
+      semesterId: subject.semesterId, section: authority.allocation.section || opts.section,
+      labGroup: authority.allocation.labGroup || opts.labGroup,
+      batch: authority.allocation.batch || opts.batch,
+      isElective: subject.type === 'Elective'
+    });
+    if (!resolved.error) return resolved.students;
+  }
+  const query = { semesterId: subject.semesterId };
+  if (opts.section) query.section = opts.section;
+  if (opts.labGroup) query.labGroup = opts.labGroup;
+  return Student.find(query).select('rollno name enroll section labGroup -_id').sort({ rollno: 1 }).lean();
+}
+
 export async function getMarkSheet(req, res) {
   try {
     const { subjectId } = req.params;
-    if (!(await canEdit(req.user, subjectId))) return res.status(403).json({ message: 'This subject is not allotted to you' });
+    const opts = contextOpts(req);
+    const authority = await marksAuthority(req.user, subjectId, opts);
+    if (!authority.allowed) return res.status(403).json({ message: authority.reason || 'This subject is not allotted to you' });
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-    const [scheme, sheet, students] = await Promise.all([
+    const allocation = authority.allocation || null;
+    const [scheme, sheet] = await Promise.all([
       schemeFor(subject.semesterId),
-      MarkSheet.findOne({ subjectId }).lean(),
-      Student.find({ semesterId: subject.semesterId }).select('rollno name enroll -_id').sort({ rollno: 1 }).lean()
+      MarkSheet.findOne(sheetForContext(allocation || { subjectId }, opts)).lean()
+        || MarkSheet.findOne({ subjectId }).lean()
     ]);
+    const students = await rosterFor(req.user, subject, authority, opts);
     const byRoll = Object.fromEntries((sheet?.entries || []).map((e) => [e.rollno, e]));
-    const status = sheet?.status || 'Draft';
+    const status = sheet?.status || 'Not started';
+    const windowClosed = Boolean(scheme.marksWindowClosed || (scheme.marksDeadline && new Date(scheme.marksDeadline) < new Date()));
     res.json({
       subject,
       scheme,
       status,
-      locked: req.user.role !== 'admin' && (status === 'Submitted' || scheme.published),
+      allocation: allocation && {
+        allocationId: String(allocation._id), section: allocation.section || '',
+        labGroup: allocation.labGroup || '', batch: allocation.batch || '',
+        courseId: allocation.courseId || '', sourceRequestId: allocation.sourceRequestId || '',
+        approvedBy: allocation.approvedBy || ''
+      },
+      windowClosed,
+      locked: req.user.role !== 'admin' && (status === 'Submitted' || scheme.published || windowClosed),
       students: students.map((st) => {
         const entry = byRoll[st.rollno] || { scores: {}, absent: false };
         return { ...st, scores: entry.scores || {}, absent: Boolean(entry.absent), result: evaluateEntry(entry, scheme) };
@@ -307,15 +400,33 @@ export async function getMarkSheet(req, res) {
 export async function saveMarkSheet(req, res) {
   try {
     const { subjectId } = req.params;
-    if (!(await canEdit(req.user, subjectId))) return res.status(404).json({ message: 'This subject is not allotted to you' });
+    const opts = contextOpts(req);
+    const authority = await marksAuthority(req.user, subjectId, opts);
+    if (!authority.allowed) return res.status(403).json({ message: authority.reason || 'This subject is not allotted to you' });
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const scheme = await schemeFor(subject.semesterId);
-    const existing = await MarkSheet.findOne({ subjectId });
+    if (!scheme.components?.length) return res.status(400).json({ message: 'Result scheme is not configured for this semester.' });
+    if (scheme.marksWindowClosed || (scheme.marksDeadline && new Date(scheme.marksDeadline) < new Date())) {
+      return res.status(403).json({ message: 'Marks entry window is closed.' });
+    }
+    const allocation = authority.allocation || null;
+    const filter = sheetForContext(allocation || { subjectId }, opts);
+    const existing = await MarkSheet.findOne(filter).lean() || await MarkSheet.findOne({ subjectId }).lean();
+    const roster = await rosterFor(req.user, subject, authority, opts);
+    const authorized = new Set(roster.map((s) => s.rollno));
 
-    const maxOf = Object.fromEntries(scheme.components.map((c) => [c.key, c.max]));
+    const isExternalAuthority = req.user.role === 'admin';
+    const maxOf = Object.fromEntries(
+      scheme.components
+        .filter((c) => isExternalAuthority || !/external|end|final/i.test(c.key))
+        .map((c) => [c.key, c.max])
+    );
     const entries = [];
     for (const raw of req.body.entries || []) {
+      if (!authorized.has(raw.rollno)) {
+        return res.status(403).json({ message: `${raw.rollno} is not in your authorized student roster` });
+      }
       const scores = {};
       for (const [key, value] of Object.entries(raw.scores || {})) {
         if (!(key in maxOf) || value === '' || value === null || value === undefined) continue;
@@ -328,10 +439,10 @@ export async function saveMarkSheet(req, res) {
       entries.push({ rollno: raw.rollno, scores, absent: Boolean(raw.absent) });
     }
 
-    // Keep marks of students that were not part of this request.
+    // Keep existing marks only for students still in the authorized roster.
     const sent = new Set(entries.map((e) => e.rollno));
     (existing?.entries || []).forEach((e) => {
-      if (!sent.has(e.rollno)) {
+      if (authorized.has(e.rollno) && !sent.has(e.rollno)) {
         const scores = e.scores instanceof Map ? Object.fromEntries(e.scores) : { ...(e.scores || {}) };
         entries.push({ rollno: e.rollno, scores, absent: Boolean(e.absent) });
       }
@@ -339,11 +450,11 @@ export async function saveMarkSheet(req, res) {
 
     const submit = Boolean(req.body.submit);
     if (submit) {
-      const roster = await Student.find({ semesterId: subject.semesterId }).select('rollno -_id').lean();
       const byRoll = Object.fromEntries(entries.map((e) => [e.rollno, e]));
+      const required = scheme.components.filter((c) => isExternalAuthority || !/external|end|final/i.test(c.key));
       const incomplete = roster.filter(({ rollno }) => {
         const e = byRoll[rollno];
-        return !e || (!e.absent && scheme.components.some((c) => e.scores[c.key] === undefined));
+        return !e || (!e.absent && required.some((c) => e.scores[c.key] === undefined));
       });
       if (incomplete.length) {
         return res.status(400).json({ message: `Marks missing for ${incomplete.length} student(s). Fill all or mark absent.` });
@@ -352,18 +463,32 @@ export async function saveMarkSheet(req, res) {
 
     const setup = await setupSnapshotFor(subjectId);
     const doc = await MarkSheet.findOneAndUpdate(
-      { subjectId },
+      filter,
       {
         $set: {
+          subjectId,
           semesterId: subject.semesterId,
           entries,
           updatedBy: req.user.identifier,
+          facultyId: req.user.identifier,
+          courseId: allocation?.courseId || '',
+          section: allocation?.section || opts.section || '',
+          labGroup: allocation?.labGroup || opts.labGroup || '',
+          batch: allocation?.batch || opts.batch || '',
+          allocationId: allocation ? String(allocation._id) : '',
+          sourceRequestId: allocation?.sourceRequestId ? String(allocation.sourceRequestId) : '',
           ...setup,
           ...(submit ? { status: 'Submitted', submittedAt: new Date() } : {})
         }
       },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
+    await recordAuthority(req, {
+      action: submit ? 'marksheet-submitted' : 'marksheet-draft',
+      entityType: 'MarkSheet', entityId: String(doc._id),
+      decisionBy: req.user.identifier, toStatus: doc.status,
+      comment: `${entries.length} student(s) · ${allocation ? 'approved allocation' : 'legacy allotment'}`
+    });
     res.json({ message: submit ? 'Marks submitted' : 'Draft saved', status: doc.status });
   } catch (error) {
     sendError(res, error, 'Could not save marks');

@@ -16,7 +16,9 @@ const resultSchemeSchema = new mongoose.Schema(
     published: { type: Boolean, default: false },
     publishedAt: { type: Date, default: null },
     internalPublished: { type: Boolean, default: false },
-    internalPublishedAt: { type: Date, default: null }
+    internalPublishedAt: { type: Date, default: null },
+    marksDeadline: { type: Date, default: null },
+    marksWindowClosed: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

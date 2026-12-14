@@ -25,6 +25,7 @@ import ResultApproval from '../models/ResultApproval.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 import { findClash, rangeOf } from '../utils/clash.js';
+import { ensureAllocation } from '../services/teachingScope.js';
 
 const todayStart = () => {
   const d = new Date();
@@ -240,21 +241,20 @@ export async function createAllocation(req, res) {
     if (!body.facultyId || !body.subjectId || !body.semesterId) {
       return res.status(400).json({ message: 'facultyId, subjectId and semesterId are required' });
     }
-    const doc = await TeachingAllocation.create({
+    const { allocation: doc } = await ensureAllocation({
       ...body,
       courseId: ctx.departmentId,
+      collegeId: req.user.collegeId || 'MAIN',
       facultyName: ctx.facultyMap[body.facultyId] || body.facultyName || body.facultyId,
       subjectName: ctx.subjectMap[body.subjectId]?.name || body.subjectName || body.subjectId,
       batch: body.batch || '',
       section: body.section || '',
       status: body.status || 'Proposed',
       createdBy: req.user.identifier,
-      startDate: body.startDate ? new Date(body.startDate) : undefined,
-      endDate: body.endDate ? new Date(body.endDate) : undefined,
-      approvedBy: body.status === 'Approved' ? req.user.identifier : undefined,
-      approvedAt: body.status === 'Approved' ? new Date() : undefined
+      startDate: body.startDate ? new Date(body.startDate) : new Date(),
+      endDate: body.endDate ? new Date(body.endDate) : null,
+      approvedBy: body.status === 'Approved' ? req.user.identifier : ''
     });
-    if (doc.status === 'Approved') await syncFacultySubject(doc);
     res.status(201).json({ ...doc.toObject(), facultyName: doc.facultyName, subjectName: doc.subjectName });
   } catch (error) {
     sendError(res, error, 'Could not create allocation');
