@@ -14,7 +14,7 @@ const teachingAllocationSchema = new mongoose.Schema(
     labGroup: { type: String, trim: true },
     status: {
       type: String,
-      enum: ['Proposed', 'Approved', 'Rejected', 'Replaced', 'Returned'],
+      enum: ['Proposed', 'Pending', 'Approved', 'Rejected', 'Replaced', 'Returned', 'Expired', 'Revoked', 'Suspended'],
       default: 'Proposed'
     },
     startDate: { type: Date },

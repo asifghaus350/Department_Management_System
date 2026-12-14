@@ -36,8 +36,18 @@ export const uploadAssignment = multer({
   limits: { fileSize: 15 * 1024 * 1024 }
 });
 
-// Notes / study material accepts the same document formats as assignments.
-export const uploadMaterial = uploadAssignment;
+// Notes / study material accepts the same document formats as assignments,
+// but rejects unsupported files explicitly instead of silently dropping them.
+const materialFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (['.pdf', '.doc', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.zip'].includes(ext)) return cb(null, true);
+  cb(Object.assign(new Error('Unsupported file type. Use PDF, DOC, DOCX, TXT, image or ZIP.'), { status: 400 }));
+};
+export const uploadMaterial = multer({
+  storage,
+  fileFilter: materialFilter,
+  limits: { fileSize: 15 * 1024 * 1024 }
+});
 
 // Supporting documents for correction requests (ID proof, certificates).
 const DOCUMENT_TYPES = {

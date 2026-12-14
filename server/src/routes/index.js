@@ -91,7 +91,7 @@ import { uploadDocuments } from '../config/upload.js';
 import {
   getProfile, updateProfile, uploadPhoto, updatePreferences, startVerification, confirmVerification
 } from '../controllers/profileController.js';
-import { listMaterials, createMaterial, removeMaterial, publishMaterial } from '../controllers/materialController.js';
+import { listMaterials, createMaterial, removeMaterial, publishMaterial, materialPreview, updateMaterial } from '../controllers/materialController.js';
 import { saveFeedback, listFeedback, feedbackSummary, facultyForFeedback } from '../controllers/feedbackController.js';
 import {
   createCertificateRequest, listCertificateRequests, reviewCertificateRequest, printCertificate
@@ -515,9 +515,11 @@ router.post('/marks/:subjectId/unlock', admin, unlockMarkSheet);
 
 // Notes / study material
 router.get('/materials', listMaterials);
+router.post('/faculty/material-preview', requireRole('faculty', 'admin', 'hod'), materialPreview);
 router.post('/materials', requireRole('faculty', 'admin', 'hod'), createMaterial);
 router.delete('/materials/:id', requireRole('faculty', 'admin', 'hod'), removeMaterial);
 router.put('/materials/:id/publish', requireRole('faculty', 'admin', 'hod'), publishMaterial);
+router.put('/materials/:id', requireRole('faculty', 'admin', 'hod'), updateMaterial);
 
 // Student feedback about faculty
 router.post('/feedback', student, saveFeedback);

@@ -11,7 +11,7 @@ import ProjectSubmission from '../models/ProjectSubmission.js';
 import Project from '../models/Project.js';
 import Announcement from '../models/Announcement.js';
 import FacultySubject from '../models/FacultySubject.js';
-import { studentMaterialQuery } from './materialController.js';
+import { studentMaterialQuery, isMaterialVisible } from './materialController.js';
 import { audienceFilter } from './announcementController.js';
 
 const REVIEWERS = ['admin', 'hod', 'dean'];
@@ -95,7 +95,10 @@ export async function canAccessFile(user, url) {
   const material = await StudyMaterial.findOne({ fileUrl: url }).select('facultyId courseId subjectId -_id').lean();
   if (material) {
     if (user.role === 'student') {
-      return Boolean(await StudyMaterial.exists({ fileUrl: url, ...(await studentMaterialQuery(user.identifier)) }));
+      const fileMaterial = await StudyMaterial.findOne({ fileUrl: url, ...(await studentMaterialQuery(user.identifier)) }).lean();
+      if (!fileMaterial) return false;
+      const fileStudent = await Student.findOne({ rollno: user.identifier }).select('rollno courseId schoolId collegeId semesterId section labGroup enrolmentStatus -_id').lean();
+      return Boolean(fileStudent && await isMaterialVisible(fileMaterial, fileStudent));
     }
     if (user.role === 'faculty') return material.facultyId === user.identifier;
     if (user.role === 'hod') return material.courseId === user.departmentId;

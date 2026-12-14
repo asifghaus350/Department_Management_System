@@ -24,7 +24,7 @@ const denied = (message, status = 403) => ({ error: { status, message } });
  * and never overrides a real allocation. Missing scope is never treated as
  * unrestricted access to every section of the semester.
  */
-export async function scopeFor({ facultyId, subjectId, semesterId, now = new Date() }) {
+export async function scopeFor({ facultyId, subjectId, semesterId, now = new Date(), action = 'publication' }) {
   const all = await TeachingAllocation.find({ facultyId, subjectId }).lean();
   const relevant = all.filter((a) => !semesterId || a.semesterId === semesterId);
 
@@ -37,8 +37,8 @@ export async function scopeFor({ facultyId, subjectId, semesterId, now = new Dat
     if (!approved.length) {
       const anyApproved = relevant.some((a) => a.status === 'Approved');
       const anyEffective = relevant.some((a) => a.status === 'Approved' && activeOn(a, now));
-      if (!anyApproved) return denied('Your teaching allocation for this subject is not approved. Assignment creation is blocked.');
-      if (!anyEffective) return denied('Your teaching allocation for this subject is not currently effective. Assignment creation is blocked.');
+      if (!anyApproved) return denied('Your teaching allocation for this subject is not approved. This action is blocked.');
+      if (!anyEffective) return denied('Your teaching allocation for this subject is not currently effective. This action is blocked.');
       return denied('No active teaching allocation was found for the selected subject.');
     }
     const sections = uniq(approved.map((a) => a.section));
@@ -75,9 +75,9 @@ export async function scopeFor({ facultyId, subjectId, semesterId, now = new Dat
 export async function resolveRecipients({
   facultyId, subjectId, semesterId,
   section = '', labGroup = '', batch = '', rollnos = null,
-  isElective = false, now = new Date()
+  isElective = false, now = new Date(), action = 'publication'
 }) {
-  const scope = await scopeFor({ facultyId, subjectId, semesterId, now });
+  const scope = await scopeFor({ facultyId, subjectId, semesterId, now, action });
   if (scope.error) return scope;
 
   const requestedSection = String(section || '').trim();
@@ -90,7 +90,7 @@ export async function resolveRecipients({
       selectedSections = scope.sections;
     } else if (requestedSection) {
       if (!scope.sections.includes(requestedSection)) {
-        return denied('You are not authorized to create assignments for this section.');
+        return denied('You are not authorized for this section.');
       }
       selectedSections = [requestedSection];
     } else if (scope.sections.length === 1) {
@@ -110,7 +110,7 @@ export async function resolveRecipients({
       selectedLabGroups = scope.labGroups;
     } else if (requestedLab) {
       if (!scope.labGroups.includes(requestedLab)) {
-        return denied('You are not authorized to create assignments for this lab group.');
+        return denied('You are not authorized for this lab group.');
       }
       selectedLabGroups = [requestedLab];
     } else if (scope.labGroups.length === 1) {

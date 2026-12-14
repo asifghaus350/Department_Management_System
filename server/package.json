@@ -16,7 +16,8 @@
     "test:integration": "node --test tests/integration/*.int.mjs",
     "test:acceptance": "node --test tests/integration/acceptance.int.mjs",
     "seed:acceptance": "node scripts/seed-acceptance.js",
-    "seed:departments": "node scripts/seed-department-data.js"
+    "seed:departments": "node scripts/seed-department-data.js",
+    "review:material-audience": "node scripts/review-material-audience.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
