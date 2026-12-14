@@ -95,7 +95,7 @@ export async function marksAuthority(user, subjectId, { allocationId, section, l
   }
   let chosen = allocations;
   if (allocationId) chosen = allocations.filter((a) => String(a._id) === String(allocationId));
-  else if (section) chosen = allocations.filter((a) => (a.section || '') === String(section));
+  if (section) chosen = chosen.filter((a) => (a.section || '') === String(section));
   if (labGroup) chosen = chosen.filter((a) => (a.labGroup || '') === String(labGroup));
   if (batch) chosen = chosen.filter((a) => (a.batch || '') === String(batch));
   if (!chosen.length) return { allowed: false, reason: 'You are not authorized for this teaching scope.' };

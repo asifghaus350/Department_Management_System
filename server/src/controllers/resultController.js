@@ -325,6 +325,8 @@ const contextMatch = (sheet, allocation) => sheet.subjectId === allocation.subje
   && (sheet.batch || '') === (allocation.batch || '');
 
 /* GET /api/marks/:subjectId */
+const hasExternalAuthority = (user) => user.role === 'admin';
+
 const contextOpts = (req) => ({
   allocationId: req.query.allocationId || req.body?.allocationId || '',
   section: req.query.section || req.body?.section || '',
@@ -346,7 +348,7 @@ async function rosterFor(user, subject, authority, opts) {
       semesterId: subject.semesterId, section: authority.allocation.section || opts.section,
       labGroup: authority.allocation.labGroup || opts.labGroup,
       batch: authority.allocation.batch || opts.batch,
-      isElective: subject.type === 'Elective'
+      isElective: subject.type === 'Elective', electiveGroup: subject.electiveGroup || ''
     });
     if (!resolved.error) return resolved.students;
   }
@@ -413,10 +415,17 @@ export async function saveMarkSheet(req, res) {
     const allocation = authority.allocation || null;
     const filter = sheetForContext(allocation || { subjectId }, opts);
     const existing = await MarkSheet.findOne(filter).lean() || await MarkSheet.findOne({ subjectId }).lean();
+    if (!hasExternalAuthority(req.user) && (existing?.status === 'Submitted' || scheme.published)) {
+      return res.status(409).json({ message: 'Marksheet is locked. Use the correction workflow to change approved marks.' });
+    }
     const roster = await rosterFor(req.user, subject, authority, opts);
     const authorized = new Set(roster.map((s) => s.rollno));
 
-    const isExternalAuthority = req.user.role === 'admin';
+    const submittedRollnos = (req.body.entries || []).map((e) => e.rollno);
+    const duplicate = submittedRollnos.find((rollno, index) => submittedRollnos.indexOf(rollno) !== index);
+    if (duplicate) return res.status(400).json({ message: `Duplicate student entry for ${duplicate}` });
+
+    const isExternalAuthority = hasExternalAuthority(req.user);
     const maxOf = Object.fromEntries(
       scheme.components
         .filter((c) => isExternalAuthority || !/external|end|final/i.test(c.key))
@@ -431,8 +440,8 @@ export async function saveMarkSheet(req, res) {
       for (const [key, value] of Object.entries(raw.scores || {})) {
         if (!(key in maxOf) || value === '' || value === null || value === undefined) continue;
         const n = Number(value);
-        if (Number.isNaN(n) || n < 0 || n > maxOf[key]) {
-          return res.status(400).json({ message: `Invalid ${key} marks for ${raw.rollno} (0 to ${maxOf[key]})` });
+        if (Number.isNaN(n) || n < 0 || n > maxOf[key] || !Number.isInteger(n)) {
+          return res.status(400).json({ message: `Invalid ${key} marks for ${raw.rollno} (whole number from 0 to ${maxOf[key]})` });
         }
         scores[key] = n;
       }

@@ -75,7 +75,7 @@ export async function scopeFor({ facultyId, subjectId, semesterId, now = new Dat
 export async function resolveRecipients({
   facultyId, subjectId, semesterId,
   section = '', labGroup = '', batch = '', rollnos = null,
-  isElective = false, now = new Date(), action = 'publication'
+  isElective = false, electiveGroup = '', now = new Date(), action = 'publication'
 }) {
   const scope = await scopeFor({ facultyId, subjectId, semesterId, now, action });
   if (scope.error) return scope;
@@ -130,14 +130,17 @@ export async function resolveRecipients({
   // The semesterId is the authoritative academic scope. Allocation batch
   // metadata can be stale, so it is only a caller-supplied narrowing hint.
   if (batch) query.session = String(batch).trim();
-  // Only active enrolments are eligible on the assignment date.
+  // Only active, already-effective enrolments are eligible on the assessment date.
   query.enrolmentStatus = { $in: ['Active', 'Provisional'] };
+  query.$or = [{ enrolledOn: { $exists: false } }, { enrolledOn: null }, { enrolledOn: { $lte: now } }];
 
   let rollnoFilter = Array.isArray(rollnos)
     ? uniq(rollnos)
     : (rollnos ? uniq(String(rollnos).split(',')) : null);
   if (isElective) {
-    const approved = await ElectiveRegistration.distinct('rollno', { subjectId, status: 'Approved' });
+    const registrationQuery = { subjectId, status: 'Approved' };
+    if (electiveGroup) registrationQuery.electiveGroup = electiveGroup;
+    const approved = await ElectiveRegistration.distinct('rollno', registrationQuery);
     rollnoFilter = rollnoFilter ? rollnoFilter.filter((r) => approved.includes(r)) : approved;
   }
   if (rollnoFilter) {
