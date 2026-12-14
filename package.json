@@ -17,7 +17,8 @@
     "test:acceptance": "npm --prefix server run test:acceptance",
     "seed:acceptance": "npm --prefix server run seed:acceptance",
     "seed:departments": "npm --prefix server run seed:departments",
-    "review:material-audience": "npm --prefix server run review:material-audience"
+    "review:material-audience": "npm --prefix server run review:material-audience",
+    "reconcile:teaching-scope": "npm --prefix server run reconcile:teaching-scope"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

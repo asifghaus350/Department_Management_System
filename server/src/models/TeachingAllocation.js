@@ -6,6 +6,8 @@ const teachingAllocationSchema = new mongoose.Schema(
     facultyId: { type: String, required: true, trim: true },
     facultyName: { type: String, trim: true },
     courseId: { type: String, required: true, trim: true },
+    schoolId: { type: String, trim: true, default: '' },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     semesterId: { type: String, required: true, trim: true },
     batch: { type: String, trim: true },
     section: { type: String, trim: true },

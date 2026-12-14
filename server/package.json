@@ -17,7 +17,8 @@
     "test:acceptance": "node --test tests/integration/acceptance.int.mjs",
     "seed:acceptance": "node scripts/seed-acceptance.js",
     "seed:departments": "node scripts/seed-department-data.js",
-    "review:material-audience": "node scripts/review-material-audience.js"
+    "review:material-audience": "node scripts/review-material-audience.js",
+    "reconcile:teaching-scope": "node scripts/reconcile-teaching-scope.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

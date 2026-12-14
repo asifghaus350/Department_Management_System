@@ -22,6 +22,7 @@ import Notification from '../models/Notification.js';
 import Timetable from '../models/Timetable.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
+import { ensureAllocation } from '../services/teachingScope.js';
 import { inSchool } from '../middleware/deanAccess.js';
 
 async function audit(req, action, entityType, entityId, fromStatus, toStatus, comment, departmentId = '') {
@@ -424,21 +425,27 @@ export async function decideSharedRequest(req, res) {
     const from = doc.status;
 
     if (status === 'Approved' && !doc.allocationId) {
-      const existing = await TeachingAllocation.findOne({ sourceRequestId: doc._id });
-      const allocation = existing || await TeachingAllocation.create({
+      if (!doc.hodRecommendedBy || !['Pending Dean', 'Forwarded'].includes(from)) {
+        return res.status(409).json({ message: 'The receiving HOD must recommend this request before Dean approval' });
+      }
+      // Central allocation service: creates/reuses the allocation and syncs
+      // the legacy FacultySubject relationship. Idempotent on retry.
+      const { allocation } = await ensureAllocation({
         facultyId: doc.proposedFacultyId,
         facultyName: doc.proposedFacultyName,
         courseId: doc.fromDepartment,
+        schoolId: doc.schoolId,
+        collegeId: req.user.collegeId || 'MAIN',
         semesterId: doc.semesterId,
         section: doc.section || '',
+        labGroup: doc.labGroup || '',
         batch: doc.batch || '',
         subjectId: doc.subjectId,
         subjectName: doc.subjectName,
         status: 'Approved',
-        startDate: doc.startDate,
-        endDate: doc.endDate,
+        startDate: doc.startDate || new Date(),
+        endDate: doc.endDate || null,
         approvedBy: req.user.identifier,
-        approvedAt: new Date(),
         createdBy: req.user.identifier,
         remark: `Approved via shared faculty request ${doc.requestId}`,
         sourceRequestId: doc._id

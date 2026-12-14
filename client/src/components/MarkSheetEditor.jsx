@@ -5,8 +5,12 @@ import { Alert, ErrorBox, Loading } from './UI';
 import '../styles/portal.css';
 
 // Grid to enter marks of one subject. Faculty: save draft / submit. Admin: always editable.
-export default function MarkSheetEditor({ subjectId, isAdmin = false, onChanged }) {
-  const { data, loading, error, reload } = useFetch(`/api/marks/${encodeURIComponent(subjectId)}`);
+export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = false, onChanged }) {
+  const query = new URLSearchParams(
+    Object.entries(context).filter(([, value]) => value !== undefined && value !== null && value !== '')
+  ).toString();
+  const url = `/api/marks/${encodeURIComponent(subjectId)}${query ? `?${query}` : ''}`;
+  const { data, loading, error, reload } = useFetch(url);
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -50,8 +54,9 @@ export default function MarkSheetEditor({ subjectId, isAdmin = false, onChanged 
     setMessage('');
     setErrorMessage('');
     try {
-      const { data: res } = await api.put(`/api/marks/${encodeURIComponent(subjectId)}`, {
+      const { data: res } = await api.put(`/api/marks/${encodeURIComponent(subjectId)}${query ? `?${query}` : ''}`, {
         submit,
+        ...context,
         entries: rows.map((r) => ({ rollno: r.rollno, absent: r.absent, scores: r.scores }))
       });
       setMessage(res.message);
