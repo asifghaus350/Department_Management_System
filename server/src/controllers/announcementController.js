@@ -47,9 +47,16 @@ export async function audienceFilter(user) {
   if (school) clauses.push({ audienceScope: 'school', schoolId: school });
   if (dept) clauses.push({ audienceScope: 'department', departmentId: dept });
   if (programme) clauses.push({ audienceScope: 'programme', $or: [{ programmeId: programme }, { courseId: programme }] });
-  if (batch) clauses.push({ audienceScope: 'batch', batch });
-  if (section) clauses.push({ audienceScope: 'section', section });
-  if (subjectIds.length) clauses.push({ audienceScope: 'subject', subjectId: { $in: subjectIds } });
+  if (batch) clauses.push({ audienceScope: 'batch', departmentId: dept, batch });
+  if (section) clauses.push({
+    audienceScope: 'section',
+    ...(school ? { schoolId: school } : {}),
+    ...(dept ? { departmentId: dept } : {}),
+    ...(programme ? { $or: [{ programmeId: programme }, { courseId: programme }] } : {}),
+    ...(batch ? { batch } : {}),
+    section
+  });
+  if (subjectIds.length) clauses.push({ audienceScope: 'subject', departmentId: dept, subjectId: { $in: subjectIds } });
   if (['admin', 'dean'].includes(user.role)) {
     clauses.push({ audienceScope: { $in: ['school', 'department', 'programme', 'batch', 'section', 'subject'] } });
   }
@@ -57,6 +64,7 @@ export async function audienceFilter(user) {
   return {
     $and: [
       { published: { $ne: false } },
+      { $or: [{ publishDate: { $exists: false } }, { publishDate: null }, { publishDate: { $lte: new Date() } }] },
       { $or: clauses },
       { $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gte: new Date() } }] }
     ]

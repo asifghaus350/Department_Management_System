@@ -262,17 +262,51 @@ export async function deanDepartmentDetail(req, res) {
 
 export async function listSharedRequests(req, res) {
   try {
+    const schoolId = req.user.role === 'dean'
+      ? req.user.schoolId
+      : (await resolveSchoolForHod(req)).schoolId;
     await ensureView(req);
-    const query = {};
-    if (req.user.role === 'dean') query.schoolId = req.user.schoolId;
-    else query.$or = [
-      { fromDepartment: req.user.departmentId },
-      { toDepartment: req.user.departmentId }
-    ];
+    const query = { schoolId };
+    if (req.user.role === 'hod') {
+      query.$or = [
+        { fromDepartment: req.user.departmentId },
+        { toDepartment: req.user.departmentId }
+      ];
+    }
     if (req.query.status) query.status = req.query.status;
+    if (req.query.direction === 'incoming') query.fromDepartment = { $ne: req.user.departmentId };
+    if (req.query.direction === 'outgoing') query.toDepartment = { $ne: req.user.departmentId };
     res.json(await SharedFacultyRequest.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch shared faculty requests');
+  }
+}
+
+// HOD-specific options. This deliberately does not expose the Dean's
+// department catalogue endpoint or any departments outside the HOD's school.
+export async function sharedRequestOptions(req, res) {
+  try {
+    if (req.user.role !== 'hod') return res.status(403).json({ message: 'HOD access required' });
+    const { schoolId } = await resolveSchoolForHod(req);
+    const departments = await Course.find({
+      schoolId,
+      status: { $ne: 'Archived' },
+      courseId: { $ne: req.user.departmentId }
+    }).select('courseId name schoolId -_id').sort({ name: 1 }).lean();
+    const toDepartment = String(req.query.toDepartment || '');
+    const faculty = toDepartment && departments.some((d) => d.courseId === toDepartment)
+      ? await Faculty.find({ departmentId: toDepartment, schoolId, accountStatus: 'Active' })
+        .select('facultyId name qualification departmentId -_id').sort({ name: 1 }).lean()
+      : [];
+    const semesters = await Semester.find({ courseId: req.user.departmentId })
+      .select('semesterId name session section courseId -_id').sort({ semesterId: 1 }).lean();
+    const subjects = await Subject.find({
+      semesterId: { $in: semesters.map((s) => s.semesterId) },
+      status: { $ne: 'Archived' }
+    }).select('subjectId subjectCode name semesterId type credits -_id').sort({ name: 1 }).lean();
+    res.json({ departments, faculty, semesters, subjects });
+  } catch (error) {
+    sendError(res, error, 'Could not load shared faculty options');
   }
 }
 
@@ -340,19 +374,44 @@ export async function resubmitSharedRequest(req, res) {
 
 export async function createSharedRequest(req, res) {
   try {
-    const ctx = await schoolContext(req);
+    const { schoolId } = await resolveSchoolForHod(req);
+    const departments = await Course.find({ schoolId, status: { $ne: 'Archived' } })
+      .select('courseId -_id').lean();
+    const departmentIds = departments.map((d) => d.courseId);
     const body = { ...req.body };
     if (req.user.role === 'hod') {
       body.fromDepartment = req.user.departmentId;
-      const { schoolId } = await resolveSchoolForHod(req);
       body.schoolId = schoolId;
     }
     if (!body.fromDepartment || !body.toDepartment || !body.subjectId) {
       return res.status(400).json({ message: 'fromDepartment, toDepartment and subjectId are required' });
     }
-    if (!ctx.departmentIds.includes(body.fromDepartment) || !ctx.departmentIds.includes(body.toDepartment)) {
+    if (!departmentIds.includes(body.fromDepartment) || !departmentIds.includes(body.toDepartment)) {
       return res.status(403).json({ message: 'Both departments must belong to your school' });
     }
+    if (body.fromDepartment === body.toDepartment) {
+      return res.status(400).json({ message: 'Receiving department must differ from your department' });
+    }
+    const [fromDepartment, toDepartment, semester, subject, proposedFaculty] = await Promise.all([
+      Course.findOne({ courseId: body.fromDepartment, schoolId, status: { $ne: 'Archived' } }).lean(),
+      Course.findOne({ courseId: body.toDepartment, schoolId, status: { $ne: 'Archived' } }).lean(),
+      Semester.findOne({ semesterId: body.semesterId, courseId: body.fromDepartment }).lean(),
+      Subject.findOne({ subjectId: body.subjectId, status: { $ne: 'Archived' } }).lean(),
+      body.proposedFacultyId
+        ? Faculty.findOne({ facultyId: body.proposedFacultyId, departmentId: body.toDepartment, schoolId, accountStatus: 'Active' }).lean()
+        : null
+    ]);
+    if (!fromDepartment || !toDepartment) return res.status(400).json({ message: 'Departments are not active in your school' });
+    if (!semester || !subject || subject.semesterId !== semester.semesterId) {
+      return res.status(400).json({ message: 'Subject and semester must belong to the requesting department' });
+    }
+    if (body.proposedFacultyId && !proposedFaculty) {
+      return res.status(400).json({ message: 'Selected faculty is not active in the receiving department' });
+    }
+    body.subjectName = subject.name;
+    body.proposedFacultyName = proposedFaculty?.name || '';
+    body.schoolId = schoolId;
+    body.requiredHours = Number(body.requiredHours) || 0;
     const doc = await SharedFacultyRequest.create({
       requestId: `SFR-${Date.now()}`,
       schoolId: req.user.schoolId,
@@ -401,8 +460,15 @@ export async function recommendSharedRequest(req, res) {
     if (doc.toDepartment !== req.user.departmentId) {
       return res.status(403).json({ message: 'Only the receiving HOD can recommend availability' });
     }
+    if (doc.status !== 'Pending HOD' || doc.hodRecommendedBy) {
+      return res.status(409).json({ message: 'This request is no longer awaiting a receiving HOD recommendation' });
+    }
+    const recommendation = String(req.body.recommendation || '').trim();
+    if (recommendation.length < 3) {
+      return res.status(400).json({ message: 'Recommendation remarks must be at least 3 characters' });
+    }
     const from = doc.status;
-    doc.hodRecommendation = req.body.recommendation || '';
+    doc.hodRecommendation = recommendation;
     doc.hodRecommendedBy = req.user.identifier;
     doc.status = 'Pending Dean';
     doc.pendingWith = 'Dean';
@@ -431,6 +497,10 @@ export async function decideSharedRequest(req, res) {
     if (!doc) return res.status(404).json({ message: 'Request not found' });
     assertSchool(doc.schoolId, req.user.schoolId, 'Request');
     const from = doc.status;
+    if (['Approved', 'Rejected'].includes(doc.status)) {
+      if (doc.status === status) return res.json(doc);
+      return res.status(409).json({ message: 'A completed request cannot be reopened' });
+    }
 
     if (status === 'Approved' && !doc.allocationId) {
       if (!doc.hodRecommendedBy || !['Pending Dean', 'Forwarded'].includes(from)) {

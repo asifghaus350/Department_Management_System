@@ -10,7 +10,7 @@ import { requireDeanPermission } from '../middleware/deanAccess.js';
 import { login, me, changePassword, myRoles, setActiveRole } from '../controllers/authController.js';
 import {
   deanDashboard as deanSchoolDashboard, deanDepartments, deanDepartmentDetail, listSharedRequests, getSharedRequest,
-  sharedRequestContext,
+  sharedRequestContext, sharedRequestOptions,
   createSharedRequest, resubmitSharedRequest, mySharedRequests, recommendSharedRequest, decideSharedRequest, listResourceRequests,
   createResourceRequest, myResourceRequests, decideResourceRequest, listBookings, createBooking,
   decideBooking, deanAcademics, listResultApprovals, decideResultApproval, listNotices, createNotice,
@@ -688,6 +688,7 @@ router.get('/dean/reports/export', ...deanExport, exportDeanReport);
 
 router.get('/dean/shared-requests', requireRole('dean', 'hod'), listSharedRequests);
 router.get('/dean/shared-requests/mine', hod, mySharedRequests);
+router.get('/dean/shared-requests/options', hod, sharedRequestOptions);
 router.get('/dean/shared-requests/:id/context', requireRole('dean', 'hod'), sharedRequestContext);
 router.get('/dean/shared-requests/:id', requireRole('dean', 'hod'), getSharedRequest);
 router.post('/dean/shared-requests', [hod, requireHodPermission('view', 'assign')], createSharedRequest);

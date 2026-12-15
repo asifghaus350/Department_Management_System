@@ -985,7 +985,12 @@ export async function publishInternalResults(req, res) {
 export async function listHodNotices(req, res) {
   try {
     const rows = await Announcement.find({
-      $or: [{ audienceScope: 'all' }, { departmentId: req.user.departmentId }]
+      published: { $ne: false },
+      $and: [
+        { $or: [{ audienceScope: 'all' }, { schoolId: req.user.schoolId, departmentId: req.user.departmentId }] },
+        { $or: [{ publishDate: { $exists: false } }, { publishDate: null }, { publishDate: { $lte: new Date() } }] },
+        { $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gte: new Date() } }] }
+      ]
     }).sort({ date: -1 }).lean();
     res.json(rows);
   } catch (error) {
@@ -997,16 +1002,33 @@ export async function createHodNotice(req, res) {
   try {
     const { title, content, scope = 'department', batch = '', section = '', date, expiresAt } = req.body;
     if (!content) return res.status(400).json({ message: 'Content is required' });
+    if (!['department', 'batch', 'section'].includes(scope)) return res.status(400).json({ message: 'Invalid notice audience' });
+    if (scope === 'batch' && !batch) return res.status(400).json({ message: 'Select a semester for a batch notice' });
+    if (scope === 'section' && (!batch || !section)) return res.status(400).json({ message: 'Select a semester and section' });
+    const semester = batch ? await Semester.findOne({ semesterId: batch, courseId: req.user.departmentId }).lean() : null;
+    if (batch && !semester) return res.status(400).json({ message: 'Selected semester is outside your department' });
+    if (scope === 'section' && semester.section && semester.section !== section) {
+      return res.status(400).json({ message: 'Selected section does not belong to the semester' });
+    }
+    const publishDate = date ? new Date(date) : new Date();
+    const expiry = expiresAt ? new Date(expiresAt) : null;
+    if (Number.isNaN(publishDate.getTime()) || (expiry && Number.isNaN(expiry.getTime()))) {
+      return res.status(400).json({ message: 'Invalid notice date' });
+    }
+    if (expiry && expiry <= publishDate) return res.status(400).json({ message: 'Expiry must be after publication' });
     const doc = await Announcement.create({
       title: title || 'Department notice',
       content,
+      schoolId: req.user.schoolId || (await Course.findOne({ courseId: req.user.departmentId }).select('schoolId -_id').lean())?.schoolId || '',
       courseId: req.user.departmentId,
       audienceScope: scope,
       departmentId: req.user.departmentId,
       batch,
       section,
-      date: date ? new Date(date) : new Date(),
-      expiresAt: expiresAt ? new Date(expiresAt) : undefined
+      publishDate,
+      date: publishDate,
+      published: true,
+      expiresAt: expiry
     });
     emitSync('notice.published', {
       departments: [doc.departmentId], roles: ['faculty', 'student'], schools: [req.user.schoolId]
