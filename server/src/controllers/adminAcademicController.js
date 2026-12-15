@@ -132,8 +132,9 @@ export async function createAllocation(req, res) {
       endDate: req.body.endDate ? new Date(req.body.endDate) : null,
       approvedBy: decidedBy,
       createdBy: req.user.identifier,
-      remark: text(req.body.remark)
-    });
+      remark: text(req.body.remark),
+      subjectType: subject.type || ''
+    }, { conflictOnDuplicate: true });
     await TeachingAllocation.updateOne(
       { _id: allocation._id },
       { $set: {

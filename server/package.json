@@ -19,7 +19,9 @@
     "seed:departments": "node scripts/seed-department-data.js",
     "review:material-audience": "node scripts/review-material-audience.js",
     "reconcile:teaching-scope": "node scripts/reconcile-teaching-scope.js",
-    "review:marks-scope": "node scripts/review-marks-scope.js"
+    "review:marks-scope": "node scripts/review-marks-scope.js",
+    "audit:allocations": "node scripts/audit-allocation-duplicates.js",
+    "migrate:allocation-index": "node scripts/create-allocation-index.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

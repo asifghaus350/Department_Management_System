@@ -19,7 +19,9 @@
     "seed:departments": "npm --prefix server run seed:departments",
     "review:material-audience": "npm --prefix server run review:material-audience",
     "reconcile:teaching-scope": "npm --prefix server run reconcile:teaching-scope",
-    "review:marks-scope": "npm --prefix server run review:marks-scope"
+    "review:marks-scope": "npm --prefix server run review:marks-scope",
+    "audit:allocations": "npm --prefix server run audit:allocations",
+    "migrate:allocation-index": "npm --prefix server run migrate:allocation-index"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

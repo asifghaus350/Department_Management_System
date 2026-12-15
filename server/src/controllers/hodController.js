@@ -25,7 +25,7 @@ import ResultApproval from '../models/ResultApproval.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 import { findClash, rangeOf } from '../utils/clash.js';
-import { ensureAllocation } from '../services/teachingScope.js';
+import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.js';
 
 const todayStart = () => {
   const d = new Date();
@@ -228,7 +228,7 @@ export async function listAllocations(req, res) {
     const query = { courseId: ctx.departmentId };
     if (req.query.status) query.status = req.query.status;
     const rows = await TeachingAllocation.find(query).sort({ createdAt: -1 }).lean();
-    res.json(rows.map((a) => decorateAllocation(a, ctx)));
+    res.json(dedupeAllocations(rows).map((a) => decorateAllocation(a, ctx)));
   } catch (error) {
     sendError(res, error, 'Could not fetch allocations');
   }
@@ -243,6 +243,7 @@ export async function createAllocation(req, res) {
     }
     const { allocation: doc } = await ensureAllocation({
       ...body,
+      subjectType: ctx.subjectMap[body.subjectId]?.type || '',
       courseId: ctx.departmentId,
       collegeId: req.user.collegeId || 'MAIN',
       facultyName: ctx.facultyMap[body.facultyId] || body.facultyName || body.facultyId,
@@ -254,8 +255,9 @@ export async function createAllocation(req, res) {
       startDate: body.startDate ? new Date(body.startDate) : new Date(),
       endDate: body.endDate ? new Date(body.endDate) : null,
       approvedBy: body.status === 'Approved' ? req.user.identifier : ''
-    });
-    res.status(201).json({ ...doc.toObject(), facultyName: doc.facultyName, subjectName: doc.subjectName });
+    }, { conflictOnDuplicate: body.status === 'Approved' });
+    const plain = doc.toObject ? doc.toObject() : doc;
+    res.status(201).json({ ...plain, facultyName: plain.facultyName, subjectName: plain.subjectName });
   } catch (error) {
     sendError(res, error, 'Could not create allocation');
   }
@@ -346,12 +348,13 @@ export async function facultyAllocations(req, res) {
       facultyId: req.user.identifier,
       status: 'Approved'
     }).lean();
+    const uniqueAllocations = dedupeAllocations(allocations);
     const slots = await Timetable.find({
       subjectId: { $in: allocations.map((a) => a.subjectId) },
       status: 'Approved',
       publishedAt: { $ne: null }
     }).lean();
-    res.json({ allocations, slots });
+    res.json({ allocations: uniqueAllocations, slots });
   } catch (error) {
     sendError(res, error, 'Could not load your subjects');
   }
