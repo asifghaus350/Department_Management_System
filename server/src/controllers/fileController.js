@@ -3,6 +3,10 @@ import path from 'path';
 import { verifyToken } from '../middleware/auth.js';
 import { uploadDir } from '../config/upload.js';
 import Student from '../models/Student.js';
+import Faculty from '../models/Faculty.js';
+import Hod from '../models/Hod.js';
+import Dean from '../models/Dean.js';
+import Admin from '../models/Admin.js';
 import Assignment from '../models/Assignment.js';
 import StudyMaterial from '../models/StudyMaterial.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
@@ -105,9 +109,12 @@ export async function canAccessFile(user, url) {
     return ['admin', 'dean'].includes(user.role);
   }
 
-  if (user.role === 'student') {
-    const student = await Student.findById(user.id).select('rollno photo -_id').lean();
-    return Boolean(student && student.photo === url);
+  // Every account may open its own profile photo.
+  const OWN_PHOTO_MODELS = { student: Student, faculty: Faculty, hod: Hod, dean: Dean, admin: Admin };
+  const AccountModel = OWN_PHOTO_MODELS[user.role];
+  if (AccountModel && user.id) {
+    const account = await AccountModel.findById(user.id).select('photo -_id').lean();
+    if (account?.photo === url) return true;
   }
   // A named file with no owning record is never served to staff either.
   return false;
