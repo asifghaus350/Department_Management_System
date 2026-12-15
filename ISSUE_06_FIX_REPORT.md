@@ -33,8 +33,9 @@ The fix routes **every** creation/approval path through one normalized, idempote
 ## 3. Database and index changes
 
 - **New fields on `TeachingAllocation`:** `identityCore` (normalized effective scope), `identityKey` (includes start date, informational), `academicYear`, `teachingComponent`, `effectiveFrom`.
-- **New index:** `{ collegeId: 1, identityCore: 1 }`, `unique: true`, `partialFilterExpression: { status: 'Approved' }`.
+- **New index:** `{ collegeId: 1, identityCore: 1 }`, `unique: true`, `partialFilterExpression: { status: 'Approved', identityCore: { $gt: '' } }`.
   - Only one effective allocation per faculty/subject/academic scope is possible; the database rejects racing inserts atomically.
+  - Rows with an **empty identity core** (legacy data and direct seed/inserts) are excluded, so they neither collide on `''` nor block historical records. Read paths dedupe them, and the migration backfills their identity before the index is built.
   - `Rejected`, `Pending`, `Proposed`, `Replaced`, `Revoked`, `Expired` and `Suspended` rows are **not** indexed, so history, valid replacements and different academic periods remain possible.
 - **Distinct scopes preserved:** different subject, section, semester, batch, academic year, lab group or theory/practical/elective component produce different identity cores.
 - **`FacultySubject`:** no schema change; the existing unique `(facultyId, subjectId)` index is retained and now reliably populated by a single atomic upsert. It remains a synchronized legacy relationship, not the source of truth.
