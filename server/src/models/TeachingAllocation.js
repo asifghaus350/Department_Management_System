@@ -43,11 +43,14 @@ const teachingAllocationSchema = new mongoose.Schema(
 );
 
 // Only one effective (Approved) allocation may exist for an identity core.
-// Historical revoked/expired/replaced records are not indexed, so valid
-// replacements and different academic periods remain possible.
+// Rows without a normalized identity (legacy data / direct seed inserts) are
+// excluded so they neither collide on '' nor block historic records. The
+// migration backfills their identity before building this index; read paths
+// dedupe them in the meantime. Revoked/expired/replaced rows are also excluded,
+// so valid replacements and different academic periods remain possible.
 teachingAllocationSchema.index(
   { collegeId: 1, identityCore: 1 },
-  { unique: true, partialFilterExpression: { status: 'Approved' } }
+  { unique: true, partialFilterExpression: { status: 'Approved', identityCore: { $gt: '' } } }
 );
 teachingAllocationSchema.index({ courseId: 1, semesterId: 1, section: 1 });
 teachingAllocationSchema.index({ facultyId: 1, status: 1 });
