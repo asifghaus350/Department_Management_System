@@ -315,13 +315,7 @@ export async function promoteStudents(req, res) {
         $set: {
           semesterHistory: {
             $concatArrays: [
-              {
-                $filter: {
-                  input: { $ifNull: ['$semesterHistory', []] },
-                  as: 'entry',
-                  cond: { $ne: ['$$entry.semesterId', fromSemesterId] }
-                }
-              },
+              { $ifNull: ['$semesterHistory', []] },
               [{ semesterId: '$semesterId', section: '$section', labGroup: '$labGroup', academicYear: '$academicYear', until: '$$NOW' }]
             ]
           },
