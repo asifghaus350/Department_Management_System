@@ -4,13 +4,60 @@ import Faculty from '../models/Faculty.js';
 
 const activeOn = (row, now) => (!row.startDate || new Date(row.startDate) <= now)
   && (!row.endDate || new Date(row.endDate) >= now);
+const norm = (value) => String(value ?? '').trim().toUpperCase();
+const datePart = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+};
+
+/** Stable identity for one effective teaching scope (no dates = overlap safe). */
+export function allocationIdentity(data, faculty = {}) {
+  const component = norm(data.teachingComponent
+    || (/lab|practical/i.test(data.subjectType || '') ? 'Lab' : 'Theory'));
+  const parts = [
+    data.collegeId || faculty.collegeId || 'MAIN',
+    data.schoolId || faculty.schoolId || '',
+    data.courseId || faculty.departmentId || '',
+    data.academicYear || '',
+    data.batch || '',
+    data.semesterId || '',
+    data.section || '',
+    data.labGroup || '',
+    data.subjectId || '',
+    data.facultyId || '',
+    component
+  ].map(norm);
+  return {
+    identityCore: parts.join('|'),
+    identityKey: `${parts.join('|')}|${datePart(data.startDate)}`,
+    academicYear: data.academicYear || '',
+    teachingComponent: component === 'LAB' ? 'Lab' : component === 'ELECTIVE' ? 'Elective' : 'Theory',
+    effectiveFrom: datePart(data.startDate)
+  };
+}
+
+/** One logical allocation even when legacy duplicate documents exist. */
+export function dedupeAllocations(rows) {
+  const seen = new Set();
+  return rows.filter((row) => {
+    const key = row.identityCore || [
+      row.collegeId || '', row.courseId || '', row.academicYear || '', row.batch || '',
+      row.semesterId || '', row.section || '', row.labGroup || '', row.subjectId || '',
+      row.facultyId || '', row.teachingComponent || 'Theory'
+    ].map(norm).join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 /** Authoritative, currently effective approved allocations for a faculty member. */
 export async function activeAllocations(facultyId, { subjectId, now = new Date() } = {}) {
   const query = { facultyId, status: 'Approved' };
   if (subjectId) query.subjectId = subjectId;
   const rows = await TeachingAllocation.find(query).lean();
-  return rows.filter((row) => activeOn(row, now));
+  return dedupeAllocations(rows.filter((row) => activeOn(row, now)));
 }
 
 /**
@@ -35,26 +82,71 @@ export async function syncFacultySubject(allocation) {
   return FacultySubject.findOne({ facultyId: allocation.facultyId, subjectId: allocation.subjectId }).lean();
 }
 
+function legacyScopeQuery(data) {
+  return {
+    facultyId: data.facultyId,
+    subjectId: data.subjectId,
+    semesterId: data.semesterId,
+    section: data.section || '',
+    labGroup: data.labGroup || '',
+    batch: data.batch || ''
+  };
+}
+
 /**
- * Central allocation creation. Reuses an existing record for the same source
- * request/scope and always synchronizes the legacy relationship.
+ * Central allocation creation. Detects existing effective allocations from ANY
+ * source (HOD, Dean/shared request, Admin, bulk) before creating a new one.
+ * The partial unique index on (collegeId, identityCore) for Approved rows makes
+ * this concurrency-safe: a racing create fails with E11000 and is re-read.
  */
-export async function ensureAllocation(data) {
-  const existing = data.sourceRequestId
-    ? await TeachingAllocation.findOne({ sourceRequestId: data.sourceRequestId }).lean()
-    : await TeachingAllocation.findOne({
-      facultyId: data.facultyId, subjectId: data.subjectId,
-      semesterId: data.semesterId, section: data.section || '',
-      labGroup: data.labGroup || '', batch: data.batch || '', status: 'Approved'
-    }).lean();
-  if (existing) {
-    if (existing.status === 'Approved') await syncFacultySubject(existing);
-    return { allocation: existing, created: false };
-  }
-  const faculty = await Faculty.findOne({ facultyId: data.facultyId }).select('name departmentId collegeId schoolId accountStatus -_id').lean();
+export async function ensureAllocation(data, { conflictOnDuplicate = false } = {}) {
+  const faculty = await Faculty.findOne({ facultyId: data.facultyId })
+    .select('name departmentId collegeId schoolId accountStatus -_id').lean();
   if (!faculty) throw Object.assign(new Error('Faculty account not found'), { status: 404 });
-  if (faculty.accountStatus === 'Inactive') throw Object.assign(new Error('Faculty account is inactive'), { status: 403 });
-  const allocation = await TeachingAllocation.create({
+  if (faculty.accountStatus === 'Inactive') {
+    throw Object.assign(new Error('Faculty account is inactive'), { status: 403, code: 'FACULTY_INACTIVE' });
+  }
+
+  const identity = allocationIdentity({ ...data, subjectType: data.subjectType || '' }, faculty);
+  const byRequest = data.sourceRequestId
+    ? await TeachingAllocation.findOne({ sourceRequestId: data.sourceRequestId }).lean()
+    : null;
+  const existing = byRequest
+    || await TeachingAllocation.findOne({ collegeId: identity.identityCore.split('|')[0], identityCore: identity.identityCore, status: 'Approved' }).lean()
+    || await TeachingAllocation.findOne({ ...legacyScopeQuery(data), status: 'Approved' }).lean();
+
+  if (existing) {
+    // A different request that resolves to the same effective allocation is
+    // safely linked to it instead of creating a second record.
+    if (data.sourceRequestId && !existing.sourceRequestId) {
+      await TeachingAllocation.updateOne(
+        { _id: existing._id },
+        { $set: {
+          sourceRequestId: data.sourceRequestId,
+          remark: `${existing.remark || ''} Linked shared request ${data.sourceRequestId}`.trim()
+        } }
+      );
+      existing.sourceRequestId = data.sourceRequestId;
+    }
+    if (existing.status === 'Approved') await syncFacultySubject(existing);
+    if (conflictOnDuplicate && !byRequest) {
+      throw Object.assign(new Error(
+        `This faculty is already assigned to ${data.subjectId}, ${data.semesterId}, section ${data.section || 'all'} for the current academic session.`
+      ), { status: 409, code: 'DUPLICATE_TEACHING_ALLOCATION', allocation: existing });
+    }
+    return { allocation: existing, created: false, duplicate: true };
+  }
+
+  const pending = await TeachingAllocation.findOne({
+    identityCore: identity.identityCore, status: { $in: ['Pending', 'Proposed'] }
+  }).lean();
+  if (pending) {
+    throw Object.assign(new Error('A pending allocation already exists for this teaching scope.'), {
+      status: 409, code: 'PENDING_TEACHING_ALLOCATION', allocation: pending
+    });
+  }
+
+  const fields = {
     facultyId: data.facultyId,
     facultyName: data.facultyName || faculty.name,
     courseId: data.courseId || faculty.departmentId || '',
@@ -70,13 +162,32 @@ export async function ensureAllocation(data) {
     startDate: data.startDate || new Date(),
     endDate: data.endDate || null,
     approvedBy: data.approvedBy || '',
-    approvedAt: new Date(),
+    approvedAt: data.status === 'Approved' ? new Date() : null,
     createdBy: data.createdBy || '',
     sourceRequestId: data.sourceRequestId || null,
-    remark: data.remark || ''
-  });
+    remark: data.remark || '',
+    ...identity
+  };
+
+  let allocation;
+  try {
+    allocation = await TeachingAllocation.create(fields);
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const raced = await TeachingAllocation.findOne({
+      identityCore: identity.identityCore, status: 'Approved'
+    }).lean() || await TeachingAllocation.findOne({ ...legacyScopeQuery(data), status: 'Approved' }).lean();
+    if (!raced) throw error;
+    if (conflictOnDuplicate && !byRequest) {
+      throw Object.assign(new Error('This faculty is already assigned to the selected teaching scope.'), {
+        status: 409, code: 'DUPLICATE_TEACHING_ALLOCATION', allocation: raced
+      });
+    }
+    await syncFacultySubject(raced);
+    return { allocation: raced, created: false, duplicate: true };
+  }
   if (allocation.status === 'Approved') await syncFacultySubject(allocation);
-  return { allocation, created: true };
+  return { allocation, created: true, duplicate: false };
 }
 
 /** Faculty may enter marks only through an effective approved allocation. */
@@ -85,7 +196,6 @@ export async function marksAuthority(user, subjectId, { allocationId, section, l
   if (user.role !== 'faculty') return { allowed: false, reason: 'Faculty role required' };
   const allocations = await activeAllocations(user.identifier, { subjectId });
   if (!allocations.length) {
-    // A revoked/pending/expired allocation explicitly overrides legacy grants.
     const anyAllocation = await TeachingAllocation.exists({ facultyId: user.identifier, subjectId });
     if (anyAllocation) return { allowed: false, reason: 'Your teaching allocation for this subject is not currently effective.' };
     const legacy = await FacultySubject.exists({ facultyId: user.identifier, subjectId });

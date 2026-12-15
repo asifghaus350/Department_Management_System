@@ -14,6 +14,13 @@ const teachingAllocationSchema = new mongoose.Schema(
     subjectId: { type: String, required: true, trim: true },
     subjectName: { type: String, trim: true },
     labGroup: { type: String, trim: true },
+    // Normalized identity used to prevent two effective allocations for the
+    // same faculty / subject / academic scope. Built by teachingScope service.
+    identityCore: { type: String, trim: true, default: '' },
+    identityKey: { type: String, trim: true, default: '' },
+    academicYear: { type: String, trim: true, default: '' },
+    teachingComponent: { type: String, trim: true, default: 'Theory' },
+    effectiveFrom: { type: String, trim: true, default: '' },
     status: {
       type: String,
       enum: ['Proposed', 'Pending', 'Approved', 'Rejected', 'Replaced', 'Returned', 'Expired', 'Revoked', 'Suspended'],
@@ -35,6 +42,13 @@ const teachingAllocationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Only one effective (Approved) allocation may exist for an identity core.
+// Historical revoked/expired/replaced records are not indexed, so valid
+// replacements and different academic periods remain possible.
+teachingAllocationSchema.index(
+  { collegeId: 1, identityCore: 1 },
+  { unique: true, partialFilterExpression: { status: 'Approved' } }
+);
 teachingAllocationSchema.index({ courseId: 1, semesterId: 1, section: 1 });
 teachingAllocationSchema.index({ facultyId: 1, status: 1 });
 

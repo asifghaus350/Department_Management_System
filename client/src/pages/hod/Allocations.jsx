@@ -92,7 +92,9 @@ export default function HodAllocations() {
                 <option value="">Select subject</option>
                 {(subjects.data || []).filter((s) => !editing.semesterId || s.semesterId === editing.semesterId).map((s) => {
                   const taken = (allocations.data || []).find(
-                    (a) => a.status === 'Approved' && a.semesterId === editing.semesterId && a.section === editing.section && a.subjectId === s.subjectId
+                    (a) => a.status === 'Approved' && a.facultyId === editing.facultyId
+                      && a.semesterId === editing.semesterId && a.section === editing.section
+                      && a.labGroup === editing.labGroup && a.subjectId === s.subjectId
                   );
                   return <option key={s._id} value={s.subjectId} disabled={!!taken}>{s.name} ({s.subjectId}){taken ? ' — already assigned' : ''}</option>;
                 })}

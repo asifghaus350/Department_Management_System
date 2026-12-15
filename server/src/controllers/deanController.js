@@ -22,7 +22,7 @@ import Notification from '../models/Notification.js';
 import Timetable from '../models/Timetable.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
-import { ensureAllocation } from '../services/teachingScope.js';
+import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.js';
 import { inSchool } from '../middleware/deanAccess.js';
 
 async function audit(req, action, entityType, entityId, fromStatus, toStatus, comment, departmentId = '') {
@@ -126,7 +126,7 @@ export async function deanDashboard(req, res) {
       const allSubjects = await Subject.find({ semesterId: { $in: semesterIds } }).lean();
       const subjectIds = allSubjects.map((s) => s.subjectId);
       const [allocations, sheets, sessions] = await Promise.all([
-        TeachingAllocation.find({ courseId: id, status: 'Approved' }).lean(),
+        TeachingAllocation.find({ courseId: id, status: 'Approved' }).lean().then(dedupeAllocations),
         MarkSheet.find({ subjectId: { $in: subjectIds } }).lean(),
         AttendanceSession.find({ subjectId: { $in: subjectIds } }).lean()
       ]);
@@ -206,7 +206,7 @@ export async function deanDepartments(req, res) {
     const rows = await Promise.all(ctx.departments.map(async (d) => {
       const semesters = await Semester.find({ courseId: d.courseId }).lean();
       const subjects = await Subject.find({ semesterId: { $in: semesters.map((s) => s.semesterId) } }).lean();
-      const allocations = await TeachingAllocation.find({ courseId: d.courseId, status: 'Approved' }).lean();
+      const allocations = dedupeAllocations(await TeachingAllocation.find({ courseId: d.courseId, status: 'Approved' }).lean());
       return {
         ...d,
         hod: ctx.hods.find((h) => h.departmentId === d.courseId)?.name || 'Not assigned',
@@ -235,7 +235,7 @@ export async function deanDepartmentDetail(req, res) {
     const subjects = await Subject.find({ semesterId: { $in: semesters.map((s) => s.semesterId) } }).lean();
     const [faculty, allocations, students] = await Promise.all([
       Faculty.find({ departmentId: dept.courseId }).select('facultyId name qualification -_id').lean(),
-      TeachingAllocation.find({ courseId: dept.courseId, status: 'Approved' }).lean(),
+      TeachingAllocation.find({ courseId: dept.courseId, status: 'Approved' }).lean().then(dedupeAllocations),
       Student.find({ courseId: dept.courseId }).select('rollno name semesterId section -_id').limit(200).lean()
     ]);
     res.json({
@@ -283,7 +283,7 @@ export async function sharedRequestContext(req, res) {
     assertSchool(doc.schoolId, req.user.schoolId, 'Request');
     const [faculty, classes, slots] = await Promise.all([
       Faculty.findOne({ facultyId: doc.proposedFacultyId }).select('name departmentId -_id').lean(),
-      TeachingAllocation.countDocuments({ facultyId: doc.proposedFacultyId, status: 'Approved' }),
+      dedupeAllocations(await TeachingAllocation.find({ facultyId: doc.proposedFacultyId, status: 'Approved' }).lean()).length,
       Timetable.find({ subjectId: doc.subjectId }).sort({ day: 1, time: 1 }).lean()
     ]);
     res.json({
@@ -448,7 +448,8 @@ export async function decideSharedRequest(req, res) {
         approvedBy: req.user.identifier,
         createdBy: req.user.identifier,
         remark: `Approved via shared faculty request ${doc.requestId}`,
-        sourceRequestId: doc._id
+        sourceRequestId: doc._id,
+        subjectType: (await Subject.findOne({ subjectId: doc.subjectId }).select('type -_id').lean())?.type || ''
       });
       doc.allocationId = allocation._id;
     }
@@ -848,7 +849,7 @@ export async function exportReport(req, res) {
       header = ['Department', 'Faculty', 'ID', 'Classes'];
       for (const d of departments) {
         const faculty = await Faculty.find({ departmentId: d.courseId }).select('facultyId name -_id').lean();
-        const allocations = await TeachingAllocation.find({ courseId: d.courseId, status: 'Approved' }).lean();
+        const allocations = dedupeAllocations(await TeachingAllocation.find({ courseId: d.courseId, status: 'Approved' }).lean());
         faculty.forEach((f) => rows.push([d.name, f.name, f.facultyId, allocations.filter((a) => a.facultyId === f.facultyId).length]));
       }
     } else if (type === 'pending') {
