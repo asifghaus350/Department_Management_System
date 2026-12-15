@@ -34,6 +34,7 @@ export default function Academic() {
   const [to, setTo] = useState('');
   const [session, setSession] = useState('');
   const [section, setSection] = useState('');
+  const [promoting, setPromoting] = useState(false);
   const preview = useFetch(from ? `/api/students/promotion-preview?from=${from}` : '', !!from);
 
   // bulk
@@ -70,12 +71,15 @@ export default function Academic() {
   };
 
   const promote = async () => {
+    if (promoting) return;
+    setPromoting(true);
     setError('');
     try {
       const { data } = await api.post('/api/students/promote', { fromSemesterId: from, toSemesterId: to, session, section });
       setMessage(`${data.promoted} student(s) promoted`);
       preview.reload();
     } catch (err) { setError(apiMessage(err, 'Could not promote students')); }
+    finally { setPromoting(false); }
   };
 
   const upload = async (event) => {
@@ -154,15 +158,15 @@ export default function Academic() {
           <div className="card-title"><h2>Promote students</h2><span>End of academic year</span></div>
           <div className="form-grid">
             <Field label="From semester / class">
-              <select value={from} onChange={(e) => setFrom(e.target.value)}>
+              <select disabled={promoting} value={from} onChange={(e) => { setFrom(e.target.value); setTo(''); }}>
                 <option value="">Select current class</option>
                 {(semesters.data || []).map((s) => <option key={s._id} value={s.semesterId}>{s.name} ({s.semesterId})</option>)}
               </select>
             </Field>
             <Field label="To semester / class">
-              <select value={to} onChange={(e) => setTo(e.target.value)}>
+              <select disabled={!from || promoting} value={to} onChange={(e) => setTo(e.target.value)}>
                 <option value="">Select next class</option>
-                {(semesters.data || []).map((s) => <option key={s._id} value={s.semesterId}>{s.name} ({s.semesterId})</option>)}
+                {(semesters.data || []).filter((s) => s.semesterId !== from && s.courseId === semesters.data?.find((source) => source.semesterId === from)?.courseId).map((s) => <option key={s._id} value={s.semesterId}>{s.name} ({s.semesterId})</option>)}
               </select>
             </Field>
             <Field label="New academic session"><input value={session} onChange={(e) => setSession(e.target.value)} placeholder="2026-27" /></Field>
@@ -170,11 +174,11 @@ export default function Academic() {
           </div>
           {from && (
             <p className="muted" style={{ margin: '8px 0' }}>
-              {preview.loading ? 'Counting students…' : `${preview.data?.count || 0} student(s) will be promoted.`}
+              {preview.loading ? 'Counting students…' : preview.error || `${preview.data?.count || 0} student(s) in the source semester. Section filter applies when submitted.`}
             </p>
           )}
           <div className="form-actions">
-            <button className="btn primary" disabled={!from || !to} onClick={promote}>Promote students</button>
+            <button className="btn primary" disabled={!from || !to || from === to || promoting || preview.loading || Boolean(preview.error) || !preview.data?.count} onClick={promote}>{promoting ? 'Promoting…' : 'Promote students'}</button>
           </div>
         </Card>
       )}

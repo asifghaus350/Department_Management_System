@@ -98,6 +98,29 @@ const makeRows = () => [
 ];
 
 describe('Student enrolment & record management', () => {
+  test('bulk promotion preserves repeated-semester and section-transfer history on retry', async () => {
+    const password = await bcrypt.hash('pass1234', 4);
+    await Student.create({
+      rollno: 'HISTORY-ONLY', name: 'History fixture', password,
+      courseId: 'CSE', semesterId: OLD, section: 'HISTORY',
+      admissionBatch: '2025-29',
+      semesterHistory: [
+        { semesterId: OLD, section: 'A', academicYear: '2024-25', until: new Date('2025-01-01'), decisionRef: 'REPEAT-OLD' },
+        { semesterId: OLD, section: 'B', academicYear: '2025-26', until: new Date('2026-01-01'), decisionRef: 'TRANSFER-OLD' }
+      ]
+    });
+    const body = { fromSemesterId: OLD, toSemesterId: NEW, section: 'HISTORY' };
+    const promoted = await call('POST', '/api/students/promote', { token: adminToken, json: body });
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.data));
+    assert.equal(promoted.data.promoted, 1);
+    const row = await Student.findOne({ rollno: 'HISTORY-ONLY' }).lean();
+    assert.equal(row.semesterHistory.length, 3);
+    assert.deepEqual(row.semesterHistory.slice(0, 2).map((h) => h.decisionRef), ['REPEAT-OLD', 'TRANSFER-OLD']);
+    assert.equal(row.admissionBatch, '2025-29');
+    const retry = await call('POST', '/api/students/promote', { token: adminToken, json: body });
+    assert.equal(retry.data.promoted, 0);
+    assert.equal((await Student.findOne({ rollno: 'HISTORY-ONLY' }).lean()).semesterHistory.length, 3);
+  });
   test('preview shows valid/duplicate/invalid counts with row numbers and reasons', async () => {
     const res = await call('POST', '/api/admin/enrolments/preview', { token: adminToken, json: { rows: makeRows() } });
     assert.equal(res.status, 200, JSON.stringify(res.data));
@@ -149,7 +172,31 @@ describe('Student enrolment & record management', () => {
     });
     assert.equal(placed.status, 200);
     assert.equal(placed.data.labGroup, 'B2');
+    assert.equal(Object.hasOwn(placed.data, 'password'), false);
     assert.equal((await AuditLog.countDocuments({ action: 'enrolment-placement' })), 1);
+  });
+
+  test('same-semester promotion is rejected without creating a decision or changing history', async () => {
+    const before = await Student.findOne({ rollno: 'PROMO-1' }).lean();
+    const decisions = await PromotionDecision.countDocuments();
+    const response = await call('POST', '/api/admin/enrolments/promotion-decision', {
+      token: adminToken,
+      json: { fromSemesterId: OLD, toSemesterId: OLD, effectiveDate: '2026-07-01', authorityRef: 'SAME-SEMESTER' }
+    });
+    assert.equal(response.status, 400);
+    assert.equal(await PromotionDecision.countDocuments(), decisions);
+    assert.deepEqual((await Student.findOne({ rollno: 'PROMO-1' }).lean()).semesterHistory, before.semesterHistory);
+    const legacy = await PromotionDecision.create({
+      reference: 'LEGACY-SAME-SEMESTER', fromSemesterId: OLD, toSemesterId: OLD,
+      effectiveDate: new Date('2026-07-01'), authorityRef: 'LEGACY-AUTH',
+      decision: 'Approved', status: 'Pending'
+    });
+    const applied = await call('POST', '/api/admin/enrolments/promotion-apply', {
+      token: adminToken, json: { decisionId: String(legacy._id) }
+    });
+    assert.equal(applied.status, 409);
+    assert.equal((await PromotionDecision.findById(legacy._id).lean()).status, 'Pending');
+    assert.deepEqual((await Student.findOne({ rollno: 'PROMO-1' }).lean()).semesterHistory, before.semesterHistory);
   });
 
   test('designated promotion decision is applied by admin from the effective date', async () => {
@@ -195,6 +242,7 @@ describe('Student enrolment & record management', () => {
       json: { semesterId: 'CSE-S4', section: 'A', labGroup: 'A1', effectiveDate: '2026-08-15', authorityRef: 'TRF-2026-08', decidedBy: 'HOD CSE' }
     });
     assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(Object.hasOwn(res.data.student, 'password'), false);
     const student = await Student.findOne({ rollno: 'NEW-1' }).lean();
     assert.equal(student.semesterId, 'CSE-S4');
     assert.equal(student.accountStatus, 'Active');

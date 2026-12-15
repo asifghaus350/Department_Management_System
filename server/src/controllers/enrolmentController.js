@@ -203,7 +203,7 @@ export async function setPlacement(req, res) {
       if (req.body[key] !== undefined) set[key] = text(req.body[key]);
     }
     if (!Object.keys(set).length) return res.status(400).json({ message: 'Nothing to update' });
-    const student = await Student.findOneAndUpdate({ rollno }, { $set: set }, { new: true, runValidators: true }).lean();
+    const student = await Student.findOneAndUpdate({ rollno }, { $set: set }, { new: true, runValidators: true }).select('-password -__v').lean();
     if (!student) return res.status(404).json({ message: 'Student not found' });
     await recordAuthority(req, {
       action: 'enrolment-placement', entityType: 'Student', entityId: rollno,
@@ -243,7 +243,7 @@ export async function transferEnrolment(req, res) {
         }
       },
       { new: true, runValidators: true }
-    ).lean();
+    ).select('-password -__v').lean();
     await recordAuthority(req, {
       action: 'enrolment-transfer', entityType: 'Student', entityId: rollno,
       decisionBy: req.body.decidedBy || req.body.authority || req.user.identifier,
@@ -262,6 +262,9 @@ export async function promotionDecision(req, res) {
     const { fromSemesterId, toSemesterId, effectiveDate, decision = 'Approved' } = req.body;
     if (!fromSemesterId || !toSemesterId || !effectiveDate) {
       return res.status(400).json({ message: 'fromSemesterId, toSemesterId and effectiveDate are required' });
+    }
+    if (fromSemesterId === toSemesterId) {
+      return res.status(400).json({ message: 'Source and target semesters must differ' });
     }
     if (!['Approved', 'Rejected'].includes(decision)) return res.status(400).json({ message: 'Invalid decision' });
     if (decision === 'Approved' && text(req.body.authorityRef).length < 4) {
@@ -317,6 +320,9 @@ export async function applyPromotion(req, res) {
     if (decision.decision !== 'Approved') return res.status(409).json({ message: 'Only approved decisions can be applied' });
     if (decision.status === 'Applied') {
       return res.json({ message: 'Already applied', appliedCount: decision.appliedCount, decision });
+    }
+    if (decision.fromSemesterId === decision.toSemesterId) {
+      return res.status(409).json({ message: 'Source and target semesters must differ' });
     }
     const query = { semesterId: decision.fromSemesterId };
     if (decision.section) query.section = decision.section;
