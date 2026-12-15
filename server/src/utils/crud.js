@@ -46,7 +46,13 @@ export function crudHandlers(Model, naturalKey) {
         if (!req.body[naturalKey]) {
           return res.status(400).json({ message: `${naturalKey} is required` });
         }
-        const doc = await Model.create(req.body);
+        const data = { ...req.body };
+        // Never allow a caller to select a different college through a
+        // generic create endpoint. Legacy MAIN records remain compatible.
+        if (Model.schema.path('collegeId')) {
+          data.collegeId = req.collegeId || data.collegeId || 'MAIN';
+        }
+        const doc = await Model.create(data);
         res.status(201).json(doc);
       } catch (error) {
         sendError(res, error, 'Could not create record');
@@ -54,7 +60,9 @@ export function crudHandlers(Model, naturalKey) {
     },
     update: async (req, res) => {
       try {
-        const doc = await Model.findByIdAndUpdate(req.params.id, req.body, {
+        const data = { ...req.body };
+        if (Model.schema.path('collegeId')) delete data.collegeId;
+        const doc = await Model.findOneAndUpdate({ _id: req.params.id, ...scoped(req) }, data, {
           new: true,
           runValidators: true
         }).lean();
@@ -66,7 +74,7 @@ export function crudHandlers(Model, naturalKey) {
     },
     remove: async (req, res) => {
       try {
-        const doc = await Model.findByIdAndDelete(req.params.id);
+        const doc = await Model.findOneAndDelete({ _id: req.params.id, ...scoped(req) });
         if (!doc) return res.status(404).json({ message: 'Record not found' });
         res.json({ message: 'Record deleted' });
       } catch (error) {

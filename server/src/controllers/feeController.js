@@ -19,6 +19,10 @@ import { emitSync } from '../realtime/index.js';
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
 const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
 const isId = (id) => mongoose.isValidObjectId(id);
+const collegeStudentQuery = (req, rollno) => ({
+  rollno,
+  collegeId: req.collegeId === 'MAIN' ? { $in: ['MAIN', ''] } : req.collegeId
+});
 
 async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '') {
   // A notification failure must never undo a successful money movement.
@@ -229,6 +233,9 @@ async function buildAccount(rollno, semesterId) {
 // GET /api/fees/student/:rollno (admin)
 export async function studentFeeAccount(req, res) {
   try {
+    if (!await Student.exists(collegeStudentQuery(req, req.params.rollno))) {
+      return res.status(404).json({ message: 'Student not found' });
+    }
     const account = await buildAccount(req.params.rollno, String(req.query.semesterId || ''));
     if (!account) return res.status(404).json({ message: 'Student not found' });
     res.json(account);
@@ -258,7 +265,7 @@ export async function recordPayment(req, res) {
       return res.status(400).json({ message: 'Roll number, amount and mode are required' });
     }
     if (!OFFLINE_MODES.includes(mode)) return res.status(400).json({ message: 'Invalid payment mode' });
-    const student = await Student.findOne({ rollno }).lean();
+    const student = await Student.findOne(collegeStudentQuery(req, rollno)).lean();
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const target = semesterId || student.semesterId;
     if (!target) return res.status(400).json({ message: 'Student has no semester set' });
@@ -304,6 +311,9 @@ export async function removePayment(req, res) {
     if (!isId(req.params.id)) return res.status(404).json({ message: 'Payment not found' });
     const existing = await FeePayment.findById(req.params.id).lean();
     if (!existing) return res.status(404).json({ message: 'Payment not found' });
+    if (!await Student.exists(collegeStudentQuery(req, existing.rollno))) {
+      return res.status(404).json({ message: 'Payment not found' });
+    }
     if (existing.source === 'online' || existing.razorpayOrderId) {
       return res.status(409).json({ message: 'Online payments cannot be deleted. Record a refund or adjustment instead.' });
     }
@@ -317,8 +327,12 @@ export async function removePayment(req, res) {
 // GET /api/fees/verification (admin) — payments waiting for the Accounts Office
 export async function verificationQueue(req, res) {
   try {
-    const rows = await FeePayment.find({ status: 'Pending' }).sort({ createdAt: 1 }).lean();
-    const students = await Student.find({ rollno: { $in: rows.map((r) => r.rollno) } }).select('rollno name -_id').lean();
+    const students = await Student.find(req.collegeId === 'MAIN'
+      ? { collegeId: { $in: ['MAIN', ''] } }
+      : { collegeId: req.collegeId }).select('rollno name -_id').lean();
+    const rows = await FeePayment.find({
+      status: 'Pending', rollno: { $in: students.map((s) => s.rollno) }
+    }).sort({ createdAt: 1 }).lean();
     const names = Object.fromEntries(students.map((s) => [s.rollno, s.name]));
     res.json(rows.map((r) => ({ ...r, name: names[r.rollno] || r.rollno })));
   } catch (error) {
@@ -334,6 +348,10 @@ export async function verifyPayment(req, res) {
     const note = String(req.body.note || '').trim();
     if (!['Approve', 'Reject'].includes(decision)) return res.status(400).json({ message: 'Invalid decision' });
     if (decision === 'Reject' && note.length < 3) return res.status(400).json({ message: 'Give a reason for rejecting' });
+    const target = await FeePayment.findById(req.params.id).select('rollno -_id').lean();
+    if (!target || !await Student.exists(collegeStudentQuery(req, target.rollno))) {
+      return res.status(404).json({ message: 'Payment not found' });
+    }
     const update = decision === 'Approve'
       ? { status: 'Success', receiptNo: newReceiptNo(), verifiedBy: req.user.identifier, verifiedAt: new Date(), note, failureReason: '' }
       : { status: 'Failed', failureReason: note, verifiedBy: req.user.identifier, verifiedAt: new Date() };
@@ -364,7 +382,7 @@ export async function createAdjustment(req, res) {
     if (!ADJUSTMENT_TYPES.includes(type)) return res.status(400).json({ message: 'Invalid adjustment type' });
     if (!(amount > 0)) return res.status(400).json({ message: 'Amount must be more than 0' });
     if (reason.length < 3) return res.status(400).json({ message: 'Give the reason / sanction details' });
-    const student = await Student.findOne({ rollno }).lean();
+    const student = await Student.findOne(collegeStudentQuery(req, rollno)).lean();
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const semesterId = req.body.semesterId || student.semesterId;
     if (type === 'Refund') {
@@ -389,6 +407,10 @@ export async function createAdjustment(req, res) {
 export async function cancelAdjustment(req, res) {
   try {
     if (!isId(req.params.id)) return res.status(404).json({ message: 'Adjustment not found' });
+    const current = await FeeAdjustment.findById(req.params.id).select('rollno -_id').lean();
+    if (!current || !await Student.exists(collegeStudentQuery(req, current.rollno))) {
+      return res.status(404).json({ message: 'Adjustment not found' });
+    }
     const doc = await FeeAdjustment.findOneAndUpdate(
       { _id: req.params.id, status: 'Approved' }, { $set: { status: 'Cancelled' } }, { new: true }
     ).lean();
@@ -405,6 +427,9 @@ export async function sendReminders(req, res) {
     const query = {};
     if (req.body.courseId) query.courseId = req.body.courseId;
     if (req.body.semesterId) query.semesterId = req.body.semesterId;
+    Object.assign(query, req.collegeId === 'MAIN'
+      ? { collegeId: { $in: ['MAIN', ''] } }
+      : { collegeId: req.collegeId });
     const students = await Student.find(query).select('rollno name courseId semesterId -_id').lean();
     const status = await feeStatusFor(students);
     const due = students.filter((s) => status[s.rollno].configured && status[s.rollno].balance > 0);
@@ -436,6 +461,9 @@ export async function receipt(req, res) {
     if (!isId(req.params.id)) return res.status(404).json({ message: 'Receipt not found' });
     const payment = await FeePayment.findById(req.params.id).lean();
     if (!payment || payment.status !== 'Success') return res.status(404).json({ message: 'Receipt not found' });
+    if (!await Student.exists(collegeStudentQuery(req, payment.rollno))) {
+      return res.status(404).json({ message: 'Receipt not found' });
+    }
     if (req.user.role === 'student' && payment.rollno !== req.user.identifier) {
       return res.status(404).json({ message: 'Receipt not found' });
     }

@@ -1,5 +1,6 @@
 import CertificateRequest from '../models/CertificateRequest.js';
 import Student from '../models/Student.js';
+import Course from '../models/Course.js';
 import { sendError } from '../utils/crud.js';
 
 export async function createCertificateRequest(req, res) {
@@ -28,6 +29,10 @@ export async function listCertificateRequests(req, res) {
     const query = {};
     if (req.user.role === 'student') query.rollno = req.user.identifier;
     else if (req.user.role === 'hod') query.courseId = req.user.departmentId;
+    else if (req.user.role === 'dean') {
+      const departments = await Course.find({ schoolId: req.user.schoolId }).select('courseId -_id').lean();
+      query.courseId = { $in: departments.map((d) => d.courseId) };
+    }
     if (req.query.status) query.status = req.query.status;
     res.json(await CertificateRequest.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
@@ -41,14 +46,23 @@ export async function reviewCertificateRequest(req, res) {
     if (!['Approved', 'Rejected', 'Issued'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
     }
+    const doc = await CertificateRequest.findById(req.params.id).lean();
+    if (!doc) return res.status(404).json({ message: 'Request not found' });
+    if (req.user.role === 'hod' && doc.courseId !== req.user.departmentId) {
+      return res.status(404).json({ message: 'Request not found' });
+    }
+    if (req.user.role === 'dean') {
+      const course = await Course.findOne({ courseId: doc.courseId, schoolId: req.user.schoolId })
+        .select('courseId -_id').lean();
+      if (!course) return res.status(404).json({ message: 'Request not found' });
+    }
     const data = { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() };
     if (status === 'Issued') data.issuedAt = new Date();
-    const doc = await CertificateRequest.findByIdAndUpdate(req.params.id, data, {
+    const updated = await CertificateRequest.findByIdAndUpdate(req.params.id, data, {
       new: true,
       runValidators: true
     }).lean();
-    if (!doc) return res.status(404).json({ message: 'Request not found' });
-    res.json(doc);
+    res.json(updated);
   } catch (error) {
     sendError(res, error, 'Could not review certificate request');
   }
@@ -64,6 +78,14 @@ export async function printCertificate(req, res) {
     if (!doc) return res.status(404).send('Request not found');
     if (req.user.role === 'student' && doc.rollno !== req.user.identifier) {
       return res.status(403).send('Not your certificate');
+    }
+    if (req.user.role === 'hod' && doc.courseId !== req.user.departmentId) {
+      return res.status(404).send('Request not found');
+    }
+    if (req.user.role === 'dean' && !await Course.exists({
+      courseId: doc.courseId, schoolId: req.user.schoolId
+    })) {
+      return res.status(404).send('Request not found');
     }
     if (!['Approved', 'Issued'].includes(doc.status)) {
       return res.status(400).send('Certificate is not approved yet');

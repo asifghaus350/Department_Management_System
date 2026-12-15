@@ -4,6 +4,7 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
+import Course from '../models/Course.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
 
@@ -40,6 +41,10 @@ export async function listLeaves(req, res) {
     const review = req.query.scope === 'review' && ['admin', 'dean', 'hod'].includes(req.user.role);
     const query = review ? {} : { applicantId: req.user.identifier, role: req.user.role };
     if (review && req.user.role === 'hod') query.departmentId = req.user.departmentId;
+    if (review && req.user.role === 'dean') {
+      const departments = await Course.find({ schoolId: req.user.schoolId }).select('courseId -_id').lean();
+      query.departmentId = { $in: departments.map((d) => d.courseId) };
+    }
     if (req.query.status) query.status = req.query.status;
     res.json(await LeaveRequest.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
@@ -53,8 +58,18 @@ export async function reviewLeave(req, res) {
     if (!['Approved', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'status must be Approved or Rejected' });
     }
-    const doc = await LeaveRequest.findByIdAndUpdate(
-      req.params.id,
+    const current = await LeaveRequest.findById(req.params.id).lean();
+    if (!current) return res.status(404).json({ message: 'Request not found' });
+    if (req.user.role === 'hod' && current.departmentId !== req.user.departmentId) {
+      return res.status(404).json({ message: 'Request not found' });
+    }
+    if (req.user.role === 'dean' && !await Course.exists({
+      courseId: current.departmentId, schoolId: req.user.schoolId
+    })) {
+      return res.status(404).json({ message: 'Request not found' });
+    }
+    const doc = await LeaveRequest.findOneAndUpdate(
+      { _id: req.params.id, ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
       { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() },
       { new: true, runValidators: true }
     ).lean();
