@@ -8,7 +8,11 @@ import { asArray, asNumber, display, normalizeResults } from '../../utils/result
 import '../../styles/portal.css';
 
 export default function Results() {
-  const { data, loading, error, reload } = useFetch('/api/results/me');
+  const { data, loading, error, reload } = useFetch('/api/results/me', {
+    events: ['result.published', 'result.updated', 'marks.published', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [params] = useSearchParams();
   const requested = params.get('semester') || params.get('semesterId') || '';
   const [selected, setSelected] = useState(requested);

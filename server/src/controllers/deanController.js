@@ -23,6 +23,7 @@ import Timetable from '../models/Timetable.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.js';
+import { emitSync } from '../realtime/index.js';
 import { inSchool } from '../middleware/deanAccess.js';
 
 async function audit(req, action, entityType, entityId, fromStatus, toStatus, comment, departmentId = '') {
@@ -364,6 +365,10 @@ export async function createSharedRequest(req, res) {
       }]
     });
     await audit(req, 'Created', 'SharedFacultyRequest', doc._id, '', 'Pending HOD', body.reason, body.fromDepartment);
+    emitSync('sharedRequest.created', {
+      departments: [doc.fromDepartment, doc.toDepartment],
+      roles: ['hod', 'dean'], users: [doc.proposedFacultyId]
+    }, { resourceId: doc._id, version: 1 });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not create request');
@@ -404,6 +409,9 @@ export async function recommendSharedRequest(req, res) {
     pushHistory(doc, 'Recommended', req.user.identifier, req.user.role, doc.hodRecommendation, from, 'Pending Dean');
     await doc.save();
     await audit(req, 'Recommended', 'SharedFacultyRequest', doc._id, from, 'Pending Dean', doc.hodRecommendation, doc.toDepartment);
+    emitSync('sharedRequest.recommended', {
+      departments: [doc.fromDepartment, doc.toDepartment], roles: ['hod', 'dean']
+    }, { resourceId: doc._id, version: Date.now() });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not recommend request');
@@ -461,6 +469,16 @@ export async function decideSharedRequest(req, res) {
     pushHistory(doc, status, req.user.identifier, req.user.role, comment, from, status);
     await doc.save();
     await audit(req, status, 'SharedFacultyRequest', doc._id, from, status, comment, doc.fromDepartment);
+    emitSync(status === 'Approved' ? 'sharedRequest.approved'
+      : status === 'Rejected' ? 'sharedRequest.rejected' : 'sharedRequest.updated', {
+      departments: [doc.fromDepartment, doc.toDepartment],
+      roles: ['hod', 'dean'], users: [doc.proposedFacultyId]
+    }, { resourceId: doc._id, version: Date.now() });
+    if (status === 'Approved' && doc.allocationId) {
+      emitSync('allocation.approved', {
+        users: [doc.proposedFacultyId], roles: ['hod', 'dean']
+      }, { resourceId: doc.allocationId, version: Date.now() });
+    }
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not decide request');
@@ -783,6 +801,12 @@ export async function createNotice(req, res) {
       }
     }
     await audit(req, 'Published', 'DeanNotice', doc._id, '', 'Published', title);
+    emitSync('notice.published', {
+      all: audience === 'school',
+      roles: audiences,
+      departments: audience === 'departments' ? departments : [],
+      schools: [doc.schoolId || req.user.schoolId]
+    }, { resourceId: doc._id, version: 1 });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not publish notice');

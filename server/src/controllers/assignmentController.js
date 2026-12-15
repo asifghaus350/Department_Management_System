@@ -12,6 +12,7 @@ import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { sendError } from '../utils/crud.js';
 import { uploadDir } from '../config/upload.js';
 import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
+import { emitSync } from '../realtime/index.js';
 
 export const ALLOWED_TYPES = ['.pdf', '.doc', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.zip', '.ppt', '.pptx', '.xls', '.xlsx'];
 const HARD_LIMIT_MB = 25;
@@ -336,6 +337,9 @@ export async function createAssignment(req, res) {
       await FacultyAssignment.deleteOne({ _id: master._id });
       throw writeError;
     }
+    emitSync('assignment.created', {
+      users: [master.createdBy || req.user.identifier, ...students.map((s) => s.rollno)]
+    }, { resourceId: master._id, version: 1 });
     res.status(201).json({ ...master.toObject(), studentsAssigned: students.length });
   } catch (error) {
     sendError(res, error, 'Could not create assignment');
@@ -419,6 +423,7 @@ export async function gradeSubmission(req, res) {
     row.gradedBy = req.user.identifier;
     row.gradedAt = new Date();
     await row.save();
+    emitSync('assignment.evaluated', { users: [row.rollno] }, { resourceId: row._id, version: 1 });
     res.json(row);
   } catch (error) {
     sendError(res, error, 'Could not save grade');
@@ -432,6 +437,11 @@ export async function publishAssignmentMarks(req, res) {
     if (!master) return notFound(res);
     master.marksPublished = Boolean(req.body.published);
     await master.save();
+    const recipients = (await Assignment.find({ facultyAssignmentId: master._id })
+      .select('rollno -_id').lean()).map((row) => row.rollno);
+    emitSync('assignment.published', {
+      users: [master.createdBy || req.user.identifier, ...recipients]
+    }, { resourceId: master._id, version: Date.now() });
     res.json(master);
   } catch (error) {
     sendError(res, error, 'Could not publish marks');
@@ -598,6 +608,9 @@ export const submitAssignmentFile = [
       row.completionStatus = 'Complete';
       row.submissionHistory.push({ receiptNo, file: row.submissionFile, fileName: row.submissionName, submittedAt, late: window.late });
       await row.save();
+      emitSync('assignment.submitted', {
+        users: [own.master.createdBy || req.user.identifier]
+      }, { resourceId: row._id, version: row.attempts });
       res.json({
         ...studentView(row.toObject(), own.master),
         receipt: { receiptNo, submittedAt, late: window.late, attempt: row.attempts, fileName: row.submissionName }
@@ -636,8 +649,13 @@ export async function removeAssignment(req, res) {
   try {
     const master = await ownMaster(req, req.params.id);
     if (!master) return notFound(res);
+    const recipients = (await Assignment.find({ facultyAssignmentId: master._id })
+      .select('rollno -_id').lean()).map((row) => row.rollno);
     await FacultyAssignment.deleteOne({ _id: master._id });
     await Assignment.deleteMany({ facultyAssignmentId: master._id });
+    emitSync('assignment.deleted', {
+      users: [master.createdBy || req.user.identifier, ...recipients]
+    }, { resourceId: master._id, version: Date.now() });
     res.json({ message: 'Assignment deleted' });
   } catch (error) {
     sendError(res, error, 'Could not delete assignment');

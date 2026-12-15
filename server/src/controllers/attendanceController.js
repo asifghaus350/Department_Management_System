@@ -8,6 +8,7 @@ import { sendError } from '../utils/crud.js';
 import { getSettings } from '../utils/settings.js';
 import { isRegisterLocked, todayKey } from '../utils/attendancePolicy.js';
 import { setupSnapshotFor } from '../utils/authority.js';
+import { emitSync } from '../realtime/index.js';
 
 // Faculty may only open registers of subjects they are assigned to.
 async function teaches(facultyId, subjectId) {
@@ -148,6 +149,10 @@ export async function submitAttendance(req, res) {
       },
       { upsert: true, new: true }
     );
+    emitSync('attendance.updated', {
+      users: filteredStudents.map((s) => s.rollno),
+      roles: ['hod']
+    }, { resourceId: subjectId, version: Date.now() });
     res.json({
       message: 'Attendance saved',
       present: filteredStudents.length > 0 ? filteredStudents.filter((s) => present.has(s.rollno)).length : 0,

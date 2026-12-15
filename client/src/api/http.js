@@ -8,16 +8,20 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('dms_token');
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+    if (token && !config.headers.Authorization) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) {
+    const currentToken = localStorage.getItem('dms_token');
+    const requestToken = error.config?.headers?.Authorization;
+    if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')
+        && requestToken === `Bearer ${currentToken}`) {
       localStorage.removeItem('dms_token');
       localStorage.removeItem('dms_user');
+      window.dispatchEvent(new Event('dms:auth-changed'));
       if (!window.location.pathname.includes('/login')) window.location.replace('/login');
     }
     return Promise.reject(error);

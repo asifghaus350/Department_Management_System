@@ -8,6 +8,7 @@ import Student from '../models/Student.js';
 import TeachingAllocation from '../models/TeachingAllocation.js';
 import Notification from '../models/Notification.js';
 import { sendError } from '../utils/crud.js';
+import { emitSync } from '../realtime/index.js';
 import { uploadMaterial, uploadDir } from '../config/upload.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
 import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
@@ -255,6 +256,10 @@ export const createMaterial = [
         await doc.save();
         await notifyRecipients(doc, rollnos, req.user.identifier);
       }
+      emitSync(published ? 'material.published' : 'material.created', {
+        users: [doc.facultyId, ...rollnos],
+        roles: ['hod']
+      }, { resourceId: doc._id, version: 1 });
       await recordAuthority(req, {
         action: published ? 'material-published' : 'material-draft',
         entityType: 'StudyMaterial', entityId: String(doc._id),
@@ -317,6 +322,9 @@ export async function publishMaterial(req, res) {
     doc.published = published;
     doc.updatedBy = req.user.identifier;
     await doc.save();
+    emitSync(published ? 'material.published' : 'material.unpublished', {
+      users: [doc.facultyId, ...rollnos], roles: ['hod']
+    }, { resourceId: doc._id, version: Date.now() });
     await recordAuthority(req, {
       action: published ? 'material-published' : 'material-unpublished',
       entityType: 'StudyMaterial', entityId: String(doc._id),
@@ -345,6 +353,9 @@ export async function updateMaterial(req, res) {
     doc.updatedBy = req.user.identifier;
     if (req.body.published !== undefined) doc.publishedAt = doc.published ? (doc.publishedAt || new Date()) : null;
     await doc.save();
+    emitSync('material.updated', {
+      roles: ['student', 'hod'], departments: [doc.courseId || req.user.departmentId]
+    }, { resourceId: doc._id, version: Date.now() });
     await recordAuthority(req, {
       action: 'material-updated', entityType: 'StudyMaterial', entityId: String(doc._id),
       decisionBy: req.user.identifier, fromStatus: before.published ? 'Published' : 'Draft',
@@ -364,6 +375,9 @@ export async function removeMaterial(req, res) {
     else if (req.user.role === 'hod') query.courseId = req.user.departmentId;
     const doc = await StudyMaterial.findOneAndDelete(query);
     if (!doc) return res.status(404).json({ message: 'Material not found' });
+    emitSync('material.deleted', {
+      roles: ['student', 'hod'], departments: [doc.courseId || req.user.departmentId]
+    }, { resourceId: doc._id, version: Date.now() });
     await recordAuthority(req, {
       action: 'material-deleted', entityType: 'StudyMaterial', entityId: String(doc._id),
       decisionBy: req.user.identifier, fromStatus: doc.published ? 'Published' : 'Draft', toStatus: 'Deleted'

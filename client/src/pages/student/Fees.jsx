@@ -35,7 +35,12 @@ export default function Fees() {
   const location = useLocation();
   const semesterParam = params.get('semester') || '';
   const { data, loading, error, reload } = useFetch(
-    `/api/fees/me${semesterParam ? `?semesterId=${encodeURIComponent(semesterParam)}` : ''}`
+    `/api/fees/me${semesterParam ? `?semesterId=${encodeURIComponent(semesterParam)}` : ''}`,
+    {
+      events: ['payment.confirmed', 'fee.updated', 'receipt.generated', 'notification.created'],
+      refetchOnFocus: true,
+      refetchOnReconnect: true
+    }
   );
   const [receiptId, setReceiptId] = useState('');
   const [payOpen, setPayOpen] = useState(false);

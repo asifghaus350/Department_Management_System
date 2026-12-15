@@ -45,7 +45,10 @@ export default function StudentTimetable() {
   const [weekStart, setWeekStart] = useState(() => ymd(mondayOf(new Date())));
   const [view, setView] = useState('day');
   const [selected, setSelected] = useState(() => ymd(new Date()));
-  const { data, loading, error, reload } = useFetch(`/api/student/timetable?from=${weekStart}&days=7`);
+  const { data, loading, error, reload } = useFetch(`/api/student/timetable?from=${weekStart}&days=7`, {
+    events: ['timetable.published', 'timetable.updated', 'timetable.cancelled', 'notice.published'],
+    refetchOnFocus: true
+  });
 
   const days = useMemo(
     () => Array.from({ length: 7 }, (_, i) => ymd(addDays(fromYmd(weekStart), i))),

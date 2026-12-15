@@ -8,7 +8,11 @@ export default function NotificationBell() {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const { data, setData, reload } = useFetch('/api/notifications');
+  const { data, setData, reload } = useFetch('/api/notifications', {
+    events: ['notification.created', 'notification.read', 'notification.deleted'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
   const buttonRef = useRef(null);

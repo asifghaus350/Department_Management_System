@@ -14,6 +14,7 @@ import {
 import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
+import { emitSync } from '../realtime/index.js';
 
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
 const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
@@ -94,6 +95,9 @@ export async function saveStructure(req, res) {
       ? await FeeStructure.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true }).lean()
       : await FeeStructure.create(data);
     if (!doc) return res.status(404).json({ message: 'Fee structure not found' });
+    emitSync('fee.updated', {
+      roles: ['student', 'admin', 'accounts'], departments: [doc.courseId || '']
+    }, { resourceId: doc._id, version: Date.now() });
     res.status(req.params.id ? 200 : 201).json(doc);
   } catch (error) {
     if (error.code === 11000) {
@@ -286,6 +290,8 @@ export async function recordPayment(req, res) {
       verifiedAt: new Date()
     });
     await notify(rollno, 'Fee payment received', `Rs ${doc.amount} received by the Accounts Office. Receipt ${doc.receiptNo}.`, req.user.identifier, 'fee-verification', `/student/fees?receipt=${doc._id}`, String(doc._id));
+    emitSync('payment.confirmed', { users: [rollno], roles: ['admin', 'accounts'] },
+      { resourceId: doc._id, version: Date.now() });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not record payment');
@@ -493,6 +499,8 @@ async function applyGatewayPayment(attemptId, payment) {
       ).lean();
       if (done) {
         await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online');
+        emitSync('payment.confirmed', { users: [done.rollno], roles: ['admin', 'accounts'] },
+          { resourceId: done._id, version: Date.now() });
         return done;
       }
       return FeePayment.findById(attempt._id).lean();

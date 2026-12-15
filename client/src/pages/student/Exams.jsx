@@ -30,6 +30,8 @@ export default function Exams() {
   const [filters, setFilters] = useState({ academicYear: '', semesterId: '', sessionId: '' });
   const [tab, setTab] = useState(params.get('tab') || 'registration');
   const [selected, setSelected] = useState([]);
+  const selectionDirty = useRef(false);
+  const [selectionConflict, setSelectionConflict] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,13 +55,19 @@ export default function Exams() {
 
   const overview = useFetch(
     filters.sessionId ? `/api/student/exams?sessionId=${encodeURIComponent(filters.sessionId)}` : '',
-    Boolean(filters.sessionId)
+    {
+      enabled: Boolean(filters.sessionId),
+      events: ['admitCard.published', 'admitCard.revoked', 'exam.schedule.updated', 'notification.created'],
+      refetchOnFocus: true,
+      refetchOnReconnect: true
+    }
   );
 
   useEffect(() => {
     const d = overview.data;
     if (!d) return;
-    setSelected((d.registration?.papers || []).map((p) => p.subjectId));
+    if (selectionDirty.current) setSelectionConflict(true);
+    else setSelected((d.registration?.papers || []).map((p) => p.subjectId));
     if (params.get('admit') === 'open' && ['Available', 'Reissued'].includes(d.admit?.status)) setShowCard(true);
   }, [overview.data]);
 
@@ -78,6 +86,8 @@ export default function Exams() {
       next.sessionId = matching[0]?.sessionId || '';
     }
     setFilters(next);
+    selectionDirty.current = false;
+    setSelectionConflict(false);
     setSelected([]);
     setShowCard(false);
     setParams({
@@ -100,10 +110,12 @@ export default function Exams() {
 
   const submitForm = async (event) => {
     event.preventDefault();
+    if (selectionConflict) return;
     setBusy(true); setError(''); setMessage('');
     try {
       await api.post('/api/student/exams/register', { sessionId: filters.sessionId, subjectIds: selected });
       setMessage('Exam form submitted. Acknowledgement generated.');
+      selectionDirty.current = false;
       overview.reload();
     } catch (err) {
       setError(apiMessage(err, 'Could not submit exam form'));
@@ -151,6 +163,13 @@ export default function Exams() {
 
       <Alert type="success" message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={error} onClose={() => setError('')} />
+      {selectionConflict && <div role="alert">Exam information changed. Your paper selections are preserved; reload before submitting.
+        <button className="btn ghost" onClick={() => {
+          selectionDirty.current = false;
+          setSelectionConflict(false);
+          setSelected((overview.data?.registration?.papers || []).map((p) => p.subjectId));
+        }}>Discard selections and load latest</button>
+      </div>}
 
       {/* Year / semester / session selection */}
       <Card style={{ marginBottom: 16 }}>
@@ -267,9 +286,9 @@ export default function Exams() {
                         <label key={p.subjectId} className={`paper-row ${checked ? 'selected' : ''} ${locked ? 'locked' : ''}`}>
                           <input
                             type="checkbox" checked={checked} disabled={locked}
-                            onChange={(e) => setSelected((prev) => e.target.checked
+                            onChange={(e) => { selectionDirty.current = true; setSelected((prev) => e.target.checked
                               ? [...prev, p.subjectId]
-                              : prev.filter((id) => id !== p.subjectId))}
+                               : prev.filter((id) => id !== p.subjectId)); }}
                           />
                           <span className="paper-info">
                             <span className="pt-code">{p.paperCode}</span>

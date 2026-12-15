@@ -11,8 +11,15 @@ const ACTION_LINKS = [
 ];
 
 export default function AdminDashboard() {
-  const { data, loading, error, reload } = useFetch('/api/dashboard/admin');
-  const tasks = useFetch('/api/admin/actionable');
+  const { data, loading, error, reload } = useFetch('/api/dashboard/admin', {
+    events: ['student.updated', 'faculty.updated', 'department.updated', 'permission.updated',
+      'payment.confirmed', 'fee.updated', 'result.published', 'notice.published', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
+  const tasks = useFetch('/api/admin/actionable', {
+    events: ['student.updated', 'faculty.updated', 'permission.updated', 'notification.created']
+  });
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

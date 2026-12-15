@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useRemoteDraft from '../../api/useRemoteDraft';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Alert, Card, DataTable, Empty, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
@@ -47,16 +48,14 @@ export default function Results() {
 
 function SemesterResults({ semesterId }) {
   const { data, loading, error, reload } = useFetch(`/api/results/overview?semesterId=${encodeURIComponent(semesterId)}`);
-  const [scheme, setScheme] = useState(null);
+  const [scheme, setScheme, conflict, discard] = useRemoteDraft(data ? {
+    components: data.scheme.components, passPercent: data.scheme.passPercent
+  } : null);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [openSubject, setOpenSubject] = useState('');
   const [confirmPublish, setConfirmPublish] = useState(false);
-
-  useEffect(() => {
-    if (data) setScheme({ components: data.scheme.components.map((c) => ({ ...c })), passPercent: data.scheme.passPercent });
-  }, [data]);
 
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
@@ -83,7 +82,11 @@ function SemesterResults({ semesterId }) {
 
   const saveScheme = (e) => {
     e.preventDefault();
-    run(() => api.put(`/api/results/scheme/${semesterId}`, scheme), 'Marks pattern saved');
+    if (conflict) return;
+    run(async () => {
+      await api.put(`/api/results/scheme/${semesterId}`, scheme);
+      discard();
+    }, 'Marks pattern saved');
   };
   const setComp = (i, key, value) =>
     setScheme({ ...scheme, components: scheme.components.map((c, idx) => (idx === i ? { ...c, [key]: value } : c)) });
@@ -92,6 +95,9 @@ function SemesterResults({ semesterId }) {
     <>
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+      {conflict && <div role="alert">The marks pattern changed elsewhere. Your edits are preserved; reload before saving.
+        <button className="btn ghost" onClick={discard}>Discard edits and load latest</button>
+      </div>}
 
       <div className={`pt-banner ${published ? 'ok' : data.ready ? 'warn' : ''}`}>
         <div>

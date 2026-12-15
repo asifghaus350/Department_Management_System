@@ -10,6 +10,7 @@ import { eligibilityFor } from './admitController.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
 import { buildPdf, pdfFilename } from '../utils/pdf.js';
+import { emitSync } from '../realtime/index.js';
 
 function asDate(value) {
   return value === '' || value === null || value === undefined ? null : new Date(value);
@@ -298,6 +299,9 @@ export async function issueAdmit(req, res) {
       `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
       'admit-card'
     );
+    emitSync(blockersExist ? 'admitCard.revoked' : 'admitCard.published', {
+      users: [rollno], roles: ['examCell', 'admin']
+    }, { resourceId: doc._id, version: doc.version });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not issue admit card');
@@ -344,6 +348,8 @@ export async function reissueAdmit(req, res) {
       `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
       'admit-card'
     );
+    emitSync('admitCard.published', { users: [rollno], roles: ['examCell', 'admin'] },
+      { resourceId: doc._id, version: doc.version });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not reissue admit card');
@@ -367,6 +373,8 @@ export async function holdAdmit(req, res) {
       `Your admit card for ${sessionId} is on hold: ${card.holdReason}`,
       `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
     );
+    emitSync('admitCard.revoked', { users: [rollno], roles: ['examCell', 'admin'] },
+      { resourceId: card._id, version: Date.now() });
     res.json(card.toObject());
   } catch (error) {
     sendError(res, error, 'Could not place admit card on hold');

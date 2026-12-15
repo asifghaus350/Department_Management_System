@@ -4,7 +4,11 @@ import useFetch from '../../api/useFetch';
 import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader } from '../../components/UI';
 
 export default function HodSharedRequests() {
-  const { data, loading, error, reload } = useFetch('/api/dean/shared-requests/mine');
+  const { data, loading, error, reload } = useFetch('/api/dean/shared-requests/mine', {
+    events: ['sharedRequest.created', 'sharedRequest.recommended', 'sharedRequest.approved',
+      'sharedRequest.rejected', 'sharedRequest.updated'],
+    refetchOnFocus: true
+  });
   const departments = useFetch('/api/dean/departments');
   const subjects = useFetch('/api/subjects');
   const faculty = useFetch('/api/faculty');

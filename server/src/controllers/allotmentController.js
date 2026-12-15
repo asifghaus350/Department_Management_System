@@ -2,6 +2,7 @@ import FacultySubject from '../models/FacultySubject.js';
 import Faculty from '../models/Faculty.js';
 import Subject from '../models/Subject.js';
 import { sendError } from '../utils/crud.js';
+import { emitSync } from '../realtime/index.js';
 
 export async function listAllotments(req, res) {
   try {
@@ -30,6 +31,8 @@ export async function createAllotment(req, res) {
       return res.status(400).json({ message: 'facultyId and subjectId are required' });
     }
     const doc = await FacultySubject.create({ facultyId, subjectId, semesterId, courseId });
+    emitSync('allocation.updated', { users: [facultyId], roles: ['hod', 'admin'] },
+      { resourceId: doc._id, version: 1 });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not allot subject');
@@ -40,6 +43,8 @@ export async function removeAllotment(req, res) {
   try {
     const doc = await FacultySubject.findByIdAndDelete(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Allotment not found' });
+    emitSync('allocation.revoked', { users: [doc.facultyId], roles: ['hod', 'admin'] },
+      { resourceId: doc._id, version: Date.now() });
     res.json({ message: 'Allotment removed' });
   } catch (error) {
     sendError(res, error, 'Could not remove allotment');

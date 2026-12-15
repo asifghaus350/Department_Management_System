@@ -207,7 +207,14 @@ function admitCard(admit) {
 }
 
 export default function StudentDashboard() {
-  const { data, loading, error, reload } = useFetch('/api/dashboard/student');
+  const { data, loading, error, reload } = useFetch('/api/dashboard/student', {
+    events: ['assignment.created', 'assignment.published', 'assignment.submitted', 'assignment.evaluated',
+      'attendance.updated', 'attendance.corrected', 'result.published', 'payment.confirmed',
+      'admitCard.published', 'admitCard.revoked', 'notice.published', 'timetable.published',
+      'notification.created', 'fee.updated'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
 
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

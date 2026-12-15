@@ -3,7 +3,13 @@ import TimetableGrid from '../../components/TimetableGrid';
 import { Badge, Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
 export default function FacultyDashboard() {
-  const { data, loading, error, reload } = useFetch('/api/dashboard/faculty');
+  const { data, loading, error, reload } = useFetch('/api/dashboard/faculty', {
+    events: ['allocation.approved', 'allocation.revoked', 'sharedRequest.approved',
+      'assignment.submitted', 'assignment.evaluated', 'attendance.corrected',
+      'timetable.published', 'notice.published', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

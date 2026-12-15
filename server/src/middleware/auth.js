@@ -34,6 +34,58 @@ export function verifyToken(token) {
   return jwt.verify(token, secret());
 }
 
+/**
+ * Rebuild the user's effective access from trusted records.
+ * Shared by HTTP requests and authenticated real-time connections so a
+ * deactivated account or revoked role stops working in both places.
+ */
+export async function liveUser(decoded) {
+  const user = { ...decoded };
+  const Model = ACCOUNT_MODELS[decoded.role];
+  if (Model) {
+    const account = await Model.findById(decoded.id).select('name accountStatus active departmentId courseId schoolId collegeId -_id').lean();
+    if (account && (account.accountStatus === 'Inactive' || account.active === false)) {
+      const error = new Error('This account has been deactivated');
+      error.status = 403;
+      throw error;
+    }
+    if (account) {
+      user.name = account.name || user.name;
+      user.collegeId = account.collegeId || 'MAIN';
+      user.departmentId = account.departmentId || account.courseId || '';
+      user.schoolId = account.schoolId || '';
+    }
+  }
+  const assignments = await RoleAssignment.find({ identifier: decoded.identifier }).lean();
+  if (assignments.length) {
+    const now = Date.now();
+    const live = assignments.filter((row) => row.status === 'Active'
+      && (!row.startDate || new Date(row.startDate).getTime() <= now)
+      && (!row.endDate || new Date(row.endDate).getTime() > now));
+    if (!live.length) {
+      const error = new Error('Your role assignment has expired or been revoked');
+      error.status = 403;
+      throw error;
+    }
+    const fresh = live.map((row) => ({
+      role: row.role, scopeType: row.scopeType, scopeId: row.scopeId,
+      reference: row.appointmentRef || ''
+    }));
+    // The account's own login role stays authorised even when it predates
+    // the role-assignment table (same rule as login).
+    (decoded.roles || [{ role: decoded.role }]).forEach((entry) => {
+      const explicitlyClosed = assignments.some((row) => row.role === entry.role && row.status !== 'Active');
+      if (!explicitlyClosed && !fresh.some((row) => row.role === entry.role)) fresh.push(entry);
+    });
+    user.roles = fresh;
+    if (!fresh.some((row) => row.role === decoded.activeRole)) {
+      user.activeRole = fresh[0].role;
+      user.role = fresh[0].role;
+    }
+  }
+  return user;
+}
+
 export async function protect(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -45,46 +97,14 @@ export async function protect(req, res, next) {
   } catch {
     return res.status(401).json({ message: 'Invalid or expired token' });
   }
-  req.user = decoded;
 
   try {
     // An already-issued token must not keep permissions that were revoked or
     // expired after login. Enforcement happens on the next protected request.
-    const Model = ACCOUNT_MODELS[decoded.role];
-    if (Model) {
-      const account = await Model.findById(decoded.id).select('accountStatus active -_id').lean();
-      if (account && (account.accountStatus === 'Inactive' || account.active === false)) {
-        return res.status(403).json({ message: 'This account has been deactivated' });
-      }
-    }
-    const assignments = await RoleAssignment.find({ identifier: decoded.identifier }).lean();
-    if (assignments.length) {
-      const now = Date.now();
-      const live = assignments.filter((row) => row.status === 'Active'
-        && (!row.startDate || new Date(row.startDate).getTime() <= now)
-        && (!row.endDate || new Date(row.endDate).getTime() > now));
-      if (!live.length) {
-        return res.status(403).json({ message: 'Your role assignment has expired or been revoked' });
-      }
-      const fresh = live.map((row) => ({
-        role: row.role, scopeType: row.scopeType, scopeId: row.scopeId,
-        reference: row.appointmentRef || ''
-      }));
-      // The account's own login role stays authorised even when it predates
-      // the role-assignment table (same rule as login).
-      (decoded.roles || [{ role: decoded.role }]).forEach((entry) => {
-        const explicitlyClosed = assignments.some((row) => row.role === entry.role && row.status !== 'Active');
-        if (!explicitlyClosed && !fresh.some((row) => row.role === entry.role)) fresh.push(entry);
-      });
-      req.user.roles = fresh;
-      if (!fresh.some((row) => row.role === decoded.activeRole)) {
-        req.user.activeRole = fresh[0].role;
-        req.user.role = fresh[0].role;
-      }
-    }
+    req.user = await liveUser(decoded);
     next();
   } catch (error) {
-    return res.status(500).json({ message: 'Could not verify current access' });
+    return res.status(error.status || 500).json({ message: error.status ? error.message : 'Could not verify current access' });
   }
 }
 

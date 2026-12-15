@@ -8,7 +8,10 @@ import {
 const EMPTY = { facultyId: '', semesterId: '', section: '', subjectId: '', batch: '', labGroup: '', startDate: '' };
 
 export default function HodAllocations() {
-  const allocations = useFetch('/api/hod/allocations');
+  const allocations = useFetch('/api/hod/allocations', {
+    events: ['allocation.created', 'allocation.approved', 'allocation.revoked', 'allocation.updated',
+      'sharedRequest.approved', 'sharedRequest.rejected']
+  });
   const faculty = useFetch('/api/hod/allocation-options');
   const subjects = useFetch('/api/subjects');
   const semesters = useFetch('/api/semesters');

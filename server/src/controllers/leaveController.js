@@ -5,6 +5,7 @@ import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
 import { sendError } from '../utils/crud.js';
+import { emitSync } from '../realtime/index.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 
@@ -26,6 +27,8 @@ export async function createLeave(req, res) {
       toDate: new Date(toDate),
       reason
     });
+    emitSync('leave.requested', { users: [doc.applicantId], roles: ['hod', 'dean', 'admin'] },
+      { resourceId: doc._id, version: 1 });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not submit request');
@@ -56,6 +59,9 @@ export async function reviewLeave(req, res) {
       { new: true, runValidators: true }
     ).lean();
     if (!doc) return res.status(404).json({ message: 'Request not found' });
+    emitSync(status === 'Approved' ? 'leave.approved' : 'leave.rejected', {
+      users: [doc.applicantId], roles: ['hod', 'dean', 'admin']
+    }, { resourceId: doc._id, version: Date.now() });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review request');

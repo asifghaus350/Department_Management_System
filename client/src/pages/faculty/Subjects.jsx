@@ -6,8 +6,15 @@ import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, PageHeader } f
 const DAYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
 export default function FacultySubjects() {
-  const { data, loading, error, reload } = useFetch('/api/faculty/allocations');
-  const corrections = useFetch('/api/faculty/corrections');
+  const { data, loading, error, reload } = useFetch('/api/faculty/allocations', {
+    events: ['allocation.created', 'allocation.approved', 'allocation.revoked', 'allocation.updated',
+      'sharedRequest.approved', 'timetable.published'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
+  const corrections = useFetch('/api/faculty/corrections', {
+    events: ['attendance.corrected', 'notification.created']
+  });
   const [form, setForm] = useState({ rollno: '', subjectId: '', attendanceDate: '', oldStatus: 'Absent', newStatus: 'Present', reason: '' });
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
