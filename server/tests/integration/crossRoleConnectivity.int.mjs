@@ -77,6 +77,7 @@ before(async () => {
   ]);
   await Dean.create({ deanId: 'DN1', name: 'Dean', password: p, schoolId: 'ENG' });
   await Faculty.create({ facultyId: 'FT1', name: 'Prof. Khan', password: p, departmentId: 'CSE', schoolId: 'ENG' });
+  await Faculty.create({ facultyId: 'FT-EC', name: 'Prof. Rao', password: p, departmentId: 'EC', schoolId: 'ENG' });
   await Student.create({
     rollno: 'ST1', name: 'Student One', password: p, courseId: 'CSE', schoolId: 'ENG',
     semesterId: SEM, section: 'A', labGroup: 'A2', enrolledOn: new Date(Date.now() - 60 * 864e5)
@@ -113,6 +114,7 @@ before(async () => {
     dean: ['dean', 'DN1', 'pass1234'],
     hod: ['hod', 'HD1', 'pass1234'],
     faculty: ['faculty', 'FT1', 'pass1234'],
+    facultyEc: ['faculty', 'FT-EC', 'pass1234'],
     student: ['student', 'ST1', 'pass1234'],
     exam: ['examCell', 'EC1', 'pass1234']
   })) {
@@ -273,7 +275,7 @@ describe('Cross-role connectivity', () => {
       token: t.hod,
       json: {
         toDepartment: 'EC', subjectId: 'DBMS', subjectName: 'Database Systems',
-        semesterId: SEM, section: 'A', proposedFacultyId: 'FT1', proposedFacultyName: 'Prof. Khan',
+        semesterId: SEM, section: 'A', proposedFacultyId: 'FT-EC', proposedFacultyName: 'Prof. Rao',
         requiredHours: 4, reason: 'Shared faculty needed'
       }
     });
@@ -289,8 +291,8 @@ describe('Cross-role connectivity', () => {
     assert.equal(decided.data.status, 'Approved', JSON.stringify(decided.data));
     assert.ok(decided.data.allocationId);
     const allocations = await call('GET', '/api/hod/allocations', { token: t.hod });
-    assert.ok(allocations.data.some((a) => String(a.sourceRequestId) === String(requestId) && a.facultyId === 'FT1'));
-    const facultySubjects = await call('GET', '/api/marks/subjects', { token: t.faculty });
+    assert.ok(allocations.data.some((a) => String(a.sourceRequestId) === String(requestId) && a.facultyId === 'FT-EC'));
+    const facultySubjects = await call('GET', '/api/marks/subjects', { token: t.facultyEc });
     assert.ok(facultySubjects.data.some((s) => s.subjectId === 'DBMS'));
   });
 });

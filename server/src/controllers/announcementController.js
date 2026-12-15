@@ -47,16 +47,28 @@ export async function audienceFilter(user) {
   if (school) clauses.push({ audienceScope: 'school', schoolId: school });
   if (dept) clauses.push({ audienceScope: 'department', departmentId: dept });
   if (programme) clauses.push({ audienceScope: 'programme', $or: [{ programmeId: programme }, { courseId: programme }] });
-  if (batch) clauses.push({ audienceScope: 'batch', departmentId: dept, batch });
-  if (section) clauses.push({
-    audienceScope: 'section',
-    ...(school ? { schoolId: school } : {}),
-    ...(dept ? { departmentId: dept } : {}),
-    ...(programme ? { $or: [{ programmeId: programme }, { courseId: programme }] } : {}),
-    ...(batch ? { batch } : {}),
-    section
-  });
-  if (subjectIds.length) clauses.push({ audienceScope: 'subject', departmentId: dept, subjectId: { $in: subjectIds } });
+  // A narrowing field left blank on the notice means "all" (the admin form
+  // offers "All" for school, department and semester). A filled field must
+  // match the reader, so a CSE section B notice never reaches ECE section B.
+  const matchOrBlank = (field, value) => ({ [field]: { $in: [value, '', null] } });
+  const programmeOrBlank = {
+    $or: [
+      { programmeId: programme },
+      { courseId: programme },
+      { programmeId: { $in: ['', null] }, courseId: { $in: ['', null] } }
+    ]
+  };
+  if (batch) clauses.push({ audienceScope: 'batch', ...matchOrBlank('departmentId', dept), batch });
+  if (section) {
+    const narrowing = [
+      ...(school ? [matchOrBlank('schoolId', school)] : []),
+      ...(dept ? [matchOrBlank('departmentId', dept)] : []),
+      ...(batch ? [matchOrBlank('batch', batch)] : []),
+      ...(programme ? [programmeOrBlank] : [])
+    ];
+    clauses.push({ audienceScope: 'section', section, ...(narrowing.length ? { $and: narrowing } : {}) });
+  }
+  if (subjectIds.length) clauses.push({ audienceScope: 'subject', ...matchOrBlank('departmentId', dept), subjectId: { $in: subjectIds } });
   if (['admin', 'dean'].includes(user.role)) {
     clauses.push({ audienceScope: { $in: ['school', 'department', 'programme', 'batch', 'section', 'subject'] } });
   }
