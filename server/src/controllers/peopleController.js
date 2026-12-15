@@ -11,7 +11,10 @@ export const getStudent = studentCrud.get;
 export const removeStudent = studentCrud.remove;
 export async function listFaculty(req, res) {
   try {
-    const query = req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {};
+    const query = {
+      collegeId: req.collegeId === 'MAIN' ? { $in: ['MAIN', ''] } : req.collegeId,
+      ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {})
+    };
     res.json(await Faculty.find(query).sort({ createdAt: -1 }).select('-password').lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch faculty');
@@ -28,7 +31,7 @@ export async function createStudent(req, res) {
     }
     const doc = await Student.create({
       ...req.body,
-      collegeId: req.body.collegeId || req.user?.collegeId || 'MAIN',
+      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       createdBy: req.user?.identifier || '',
       password: await bcrypt.hash(password, 10)
     });
@@ -47,7 +50,11 @@ export async function updateStudent(req, res) {
     else delete data.password;
     if (data.dob === '') delete data.dob;
     delete data.semesterHistory;
-    const before = await Student.findById(req.params.id).select('semesterId section labGroup academicYear').lean();
+    const collegeFilter = req.collegeId === 'MAIN'
+      ? { collegeId: { $in: ['MAIN', ''] } }
+      : { collegeId: req.collegeId };
+    const before = await Student.findOne({ _id: req.params.id, ...collegeFilter })
+      .select('semesterId section labGroup academicYear').lean();
     if (!before) return res.status(404).json({ message: 'Student not found' });
     const moved = ['semesterId', 'section', 'labGroup']
       .some((k) => data[k] !== undefined && String(data[k] || '') !== String(before[k] || ''));
@@ -59,7 +66,8 @@ export async function updateStudent(req, res) {
         }
       };
     }
-    const doc = await Student.findByIdAndUpdate(req.params.id, data, {
+    if (data.collegeId !== undefined) delete data.collegeId;
+    const doc = await Student.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();
@@ -78,6 +86,7 @@ export async function createFaculty(req, res) {
     }
     const doc = await Faculty.create({
       ...req.body,
+      collegeId: req.collegeId || 'MAIN',
       password: await bcrypt.hash(password, 10)
     });
     const result = doc.toObject();
@@ -93,7 +102,11 @@ export async function updateFaculty(req, res) {
     const data = { ...req.body };
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
-    const doc = await Faculty.findByIdAndUpdate(req.params.id, data, {
+    delete data.collegeId;
+    const collegeFilter = req.collegeId === 'MAIN'
+      ? { collegeId: { $in: ['MAIN', ''] } }
+      : { collegeId: req.collegeId };
+    const doc = await Faculty.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();

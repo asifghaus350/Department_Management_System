@@ -15,13 +15,20 @@ export const hods = crudHandlers(Hod, 'hodId');
 export const deans = crudHandlers(Dean, 'deanId');
 export const examCells = crudHandlers(ExamCell, 'examCellId');
 
+const collegeFilter = (req) => req.collegeId === 'MAIN'
+  ? { collegeId: { $in: ['MAIN', ''] } }
+  : { collegeId: req.collegeId };
+
 export async function createHod(req, res) {
   try {
     const { hodId, password, departmentId } = req.body;
     if (!hodId || !password || !departmentId) {
       return res.status(400).json({ message: 'hodId, password and departmentId are required' });
     }
-    const doc = await Hod.create({ ...req.body, password: await bcrypt.hash(password, 10) });
+    const doc = await Hod.create({
+      ...req.body, collegeId: req.collegeId || 'MAIN',
+      password: await bcrypt.hash(password, 10)
+    });
     const result = doc.toObject();
     delete result.password;
     res.status(201).json(result);
@@ -35,7 +42,8 @@ export async function updateHod(req, res) {
     const data = { ...req.body };
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
-    const doc = await Hod.findByIdAndUpdate(req.params.id, data, {
+    delete data.collegeId;
+    const doc = await Hod.findOneAndUpdate({ _id: req.params.id, ...collegeFilter(req) }, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();
@@ -65,9 +73,9 @@ export async function changeHod(req, res) {
     const date = new Date(effectiveDate);
     if (Number.isNaN(date.getTime())) return res.status(400).json({ message: 'Invalid effectiveDate' });
     const [outgoing, incoming, course] = await Promise.all([
-      Hod.findOne({ hodId: outgoingHodId }).lean(),
-      Hod.findOne({ hodId: incomingHodId }).lean(),
-      Course.findOne({ courseId: departmentId }).select('schoolId -_id').lean()
+      Hod.findOne({ hodId: outgoingHodId, ...collegeFilter(req) }).lean(),
+      Hod.findOne({ hodId: incomingHodId, ...collegeFilter(req) }).lean(),
+      Course.findOne({ courseId: departmentId, ...collegeFilter(req) }).select('schoolId -_id').lean()
     ]);
     if (!outgoing || !incoming) return res.status(404).json({ message: 'HOD account not found' });
 
@@ -161,7 +169,10 @@ export async function createDean(req, res) {
     if (!deanId || !password) {
       return res.status(400).json({ message: 'deanId and password are required' });
     }
-    const doc = await Dean.create({ ...req.body, password: await bcrypt.hash(password, 10) });
+    const doc = await Dean.create({
+      ...req.body, collegeId: req.collegeId || 'MAIN',
+      password: await bcrypt.hash(password, 10)
+    });
     const result = doc.toObject();
     delete result.password;
     res.status(201).json(result);
@@ -175,7 +186,8 @@ export async function updateDean(req, res) {
     const data = { ...req.body };
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
-    const doc = await Dean.findByIdAndUpdate(req.params.id, data, {
+    delete data.collegeId;
+    const doc = await Dean.findOneAndUpdate({ _id: req.params.id, ...collegeFilter(req) }, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();
@@ -192,7 +204,10 @@ export async function createExamCell(req, res) {
     if (!examCellId || !password) {
       return res.status(400).json({ message: 'examCellId and password are required' });
     }
-    const doc = await ExamCell.create({ ...req.body, password: await bcrypt.hash(password, 10) });
+    const doc = await ExamCell.create({
+      ...req.body, collegeId: req.collegeId || 'MAIN',
+      password: await bcrypt.hash(password, 10)
+    });
     const result = doc.toObject();
     delete result.password;
     res.status(201).json(result);
@@ -206,7 +221,8 @@ export async function updateExamCell(req, res) {
     const data = { ...req.body };
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
-    const doc = await ExamCell.findByIdAndUpdate(req.params.id, data, {
+    delete data.collegeId;
+    const doc = await ExamCell.findOneAndUpdate({ _id: req.params.id, ...collegeFilter(req) }, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();
@@ -219,11 +235,14 @@ export async function updateExamCell(req, res) {
 
 export async function listDepartments(req, res) {
   try {
+    const courseQuery = req.user.role === 'dean'
+      ? { schoolId: req.user.schoolId }
+      : collegeFilter(req);
     const [courses, hods, students, faculty, subjects] = await Promise.all([
-      Course.find().sort({ courseId: 1 }).lean(),
-      Hod.find().select('hodId name departmentId email -_id').lean(),
-      Student.find().select('courseId -_id').lean(),
-      Faculty.find().select('facultyId name departmentId -_id').lean(),
+      Course.find(courseQuery).sort({ courseId: 1 }).lean(),
+      Hod.find(courseQuery).select('hodId name departmentId email -_id').lean(),
+      Student.find(courseQuery).select('courseId -_id').lean(),
+      Faculty.find(courseQuery).select('facultyId name departmentId -_id').lean(),
       SemesterIds()
     ]);
     const hodMap = Object.fromEntries(hods.map((h) => [h.departmentId, h]));

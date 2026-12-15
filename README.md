@@ -6,6 +6,7 @@ A modern full-stack rewrite of the legacy Java JSP/Servlet + MySQL project.
 |---|---|
 | Database | **MongoDB** with Mongoose ODM |
 | Backend | **Express.js** REST API, JWT auth, bcrypt passwords, role guards |
+| Realtime | **Socket.IO v4** (same-origin `/socket.io` path; authenticated, URL-scoped query subscriptions) |
 | Frontend | **React 18** + Vite + React Router + Axios |
 | Runtime | **Node.js** 18+ (tested on Node 24) |
 
@@ -106,6 +107,11 @@ npm run dev
 - API health: http://localhost:5001/api/health
 
 For production: `npm run build`, then `npm start` (serve `client/dist` with your static host / nginx).
+
+### Real-time updates (Socket.IO)
+
+The server attaches Socket.IO to the same HTTP listener at path `/socket.io` (`server/src/realtime/index.js`). In development, the Vite proxy forwards `/socket.io` (including WebSocket upgrades) to `http://localhost:5001` (`client/vite.config.js`). For production, serve `/socket.io` from the Node server (or reverse-proxy it) so the client can connect on the same origin. Clients connect with the default path.
+
 
 ---
 
