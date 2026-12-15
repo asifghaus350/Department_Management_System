@@ -1,5 +1,5 @@
 import { fileUrl } from '../utils/format';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api, { apiMessage } from '../api/http';
 import useFetch from '../api/useFetch';
@@ -104,7 +104,9 @@ const ICON_PATHS = {
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   calendar: 'M3 5h18v16H3zM16 3v4M8 3v4M3 10h18',
   key: 'M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
-  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z'
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z',
+  camera: 'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  check: 'M20 6L9 17l-5-5'
 };
 
 function Icon({ name }) {
@@ -114,6 +116,15 @@ function Icon({ name }) {
       <path d={ICON_PATHS[name] || ICON_PATHS.user} />
     </svg>
   );
+}
+
+// Photo with a graceful fallback: a missing or blocked file shows the initial
+// instead of the browser's broken-image icon.
+function Avatar({ photo, initial }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [photo]);
+  if (!photo || failed) return <span className="pf-avatar-initial">{initial}</span>;
+  return <img src={fileUrl(photo)} alt="" onError={() => setFailed(true)} />;
 }
 
 function toDateInput(value) {
@@ -162,6 +173,10 @@ export default function Profile() {
     : 100;
   const isDirty = !!form && editable.some((key) => (form[key] || '') !== (data?.[key] || ''));
   const pendingCount = (requests.data || []).filter((item) => item.status === 'pending').length;
+  const filledCount = trackable.filter(isFilled).length;
+  // Fields the user can fill in themselves right now.
+  const missing = groups.flatMap((g) => g.fields.filter((k) => !isFilled(k) && editable.includes(k)).map((k) => ({ key: k, group: g.title })));
+  const photoEditable = editable.includes('photo');
 
   const fieldState = (key) => {
     if (editable.includes(key)) return 'edit';
@@ -301,7 +316,7 @@ export default function Profile() {
         {key === 'photo' ? (
           <div className="pf-photo-row">
             <div className="pf-photo-preview">
-              {value ? <img src={fileUrl(value)} alt="" /> : initial}
+              <Avatar photo={value} initial={initial} />
             </div>
             <div className="pf-photo-actions">
               <label className="btn small ghost pf-upload-btn">
@@ -329,7 +344,13 @@ export default function Profile() {
 
       <section className="profile-hero">
         <div className="profile-hero-avatar">
-          {current.photo ? <img src={fileUrl(current.photo)} alt="" /> : initial}
+          <Avatar photo={current.photo} initial={initial} />
+          {photoEditable && (
+            <label className="pf-avatar-edit" title="Change photo">
+              <Icon name="camera" />
+              <input type="file" accept="image/*" onChange={uploadPhotoFile} hidden disabled={busy} />
+            </label>
+          )}
         </div>
         <div className="profile-hero-body">
           <div className="profile-hero-top">
@@ -350,6 +371,7 @@ export default function Profile() {
           <div className="pf-ring" style={{ '--pct': completion }}>
             <div><strong>{completion}%</strong><small>complete</small></div>
           </div>
+          <small className="pf-ring-caption">{filledCount} of {trackable.length} details filled</small>
           <Link className="btn pf-hero-btn" to="/change-password"><Icon name="key" /> Change password</Link>
         </div>
       </section>
@@ -377,6 +399,22 @@ export default function Profile() {
               <span><i className="legend-dot locked" /> Locked</span>
             </div>
           </Card>
+
+          {missing.length > 0 && (
+            <Card className="pf-todo-card">
+              <h3 className="pf-side-title">Complete your profile</h3>
+              <ul className="pf-todo">
+                {missing.map((m) => (
+                  <li key={m.key}>
+                    <a href={`#${sectionId(m.group)}`}>
+                      <span className="pf-todo-dot" />
+                      {FIELD_META[m.key]?.label || m.key}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           <Card className="profile-requests-card">
             <div className="pf-side-head">
@@ -429,7 +467,8 @@ export default function Profile() {
             );
           })}
 
-          <div className={`pf-savebar ${isDirty ? 'dirty' : ''}`}>
+          {editable.some((k) => k !== 'photo') && (
+          <div className={`pf-savebar ${isDirty ? 'dirty' : ''}`} aria-hidden={!isDirty}>
             <div className="pf-savebar-msg">
               <i className={`legend-dot ${isDirty ? 'request' : 'edit'}`} />
               <span>{isDirty ? 'You have unsaved changes' : 'All changes saved'}</span>
@@ -439,6 +478,7 @@ export default function Profile() {
               <button className="btn primary" disabled={busy || !isDirty}>{busy ? 'Saving...' : 'Save changes'}</button>
             </div>
           </div>
+          )}
         </form>
       </div>
 
