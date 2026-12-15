@@ -160,7 +160,12 @@ function AssignmentCard({ item, onUpdate, onReceipt, setMessage, setError }) {
 }
 
 export default function Assignments() {
-  const { data, setData, loading, error, reload } = useFetch('/api/assignments');
+  const { data, setData, loading, error, reload } = useFetch('/api/assignments', {
+    events: ['assignment.created', 'assignment.published', 'assignment.updated', 'assignment.deleted',
+      'assignment.evaluated', 'assignment.submitted', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [filter, setFilter] = useState('pending');

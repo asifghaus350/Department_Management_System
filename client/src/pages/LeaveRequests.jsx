@@ -13,7 +13,8 @@ export default function LeaveRequests() {
   const canReview = ['admin', 'hod', 'dean'].includes(user.role);
   const [mode, setMode] = useState(canReview ? 'review' : 'mine');
   const { data, loading, error, reload } = useFetch(
-    `/api/leave-requests${mode === 'review' ? '?scope=review' : ''}`
+    `/api/leave-requests${mode === 'review' ? '?scope=review' : ''}`,
+    { events: ['leave.requested', 'leave.approved', 'leave.rejected', 'notification.created'], refetchOnFocus: true }
   );
   const [creating, setCreating] = useState(null);
   const [message, setMessage] = useState('');

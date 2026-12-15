@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import app from './app.js';
 import { connectDB } from './config/db.js';
+import { attachRealtime } from './realtime/index.js';
 
 dotenv.config();
 
@@ -9,7 +10,8 @@ const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/dms';
 
 connectDB(MONGO_URI)
   .then(() => {
-    app.listen(PORT, () => console.log(`API running on http://localhost:${PORT}`));
+    const server = app.listen(PORT, () => console.log(`API running on http://localhost:${PORT}`));
+    attachRealtime(server);
   })
   .catch((error) => {
     console.error('Failed to connect to MongoDB:', error.message);

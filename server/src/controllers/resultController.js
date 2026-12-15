@@ -17,6 +17,7 @@ import { resolveRecipients } from '../services/assignmentScope.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
+import { emitSync } from '../realtime/index.js';
 
 async function schemeFor(semesterId) {
   return (await ResultScheme.findOne({ semesterId }).lean()) || defaultScheme(semesterId);
@@ -209,9 +210,11 @@ export async function publishResults(req, res) {
       },
       { new: true, upsert: true }
     ).lean();
+    const students = published
+      ? await Student.find({ semesterId }).select('rollno -_id').lean()
+      : [];
     if (published) {
       // Notify every student of the semester; the link opens the exact result.
-      const students = await Student.find({ semesterId }).select('rollno -_id').lean();
       if (students.length) {
         await Notification.insertMany(students.map((s) => ({
           title: 'Result published',
@@ -225,6 +228,10 @@ export async function publishResults(req, res) {
         })));
       }
     }
+    emitSync(published ? 'result.published' : 'result.updated', {
+      users: students.map((s) => s.rollno),
+      roles: ['hod', 'dean', 'admin', 'examCell']
+    }, { resourceId: semesterId, version: Date.now() });
     await recordAuthority(req, {
       action: published ? 'publish-results' : 'unpublish-results',
       entityType: 'ResultScheme', entityId: semesterId,
@@ -492,6 +499,9 @@ export async function saveMarkSheet(req, res) {
       },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
+    emitSync(submit ? 'marks.updated' : 'marks.draft', {
+      users: [req.user.identifier], roles: ['hod', 'admin']
+    }, { resourceId: doc._id, version: Date.now() });
     await recordAuthority(req, {
       action: submit ? 'marksheet-submitted' : 'marksheet-draft',
       entityType: 'MarkSheet', entityId: String(doc._id),

@@ -3,7 +3,13 @@ import useFetch from '../../api/useFetch';
 import { Badge, Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
 export default function DeanDashboard() {
-  const { data, loading, error, reload } = useFetch('/api/dean/dashboard');
+  const { data, loading, error, reload } = useFetch('/api/dean/dashboard', {
+    events: ['sharedRequest.created', 'sharedRequest.recommended', 'sharedRequest.approved',
+      'sharedRequest.rejected', 'allocation.approved', 'result.published', 'marks.updated',
+      'student.updated', 'faculty.updated', 'department.updated', 'notice.published', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

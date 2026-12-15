@@ -7,7 +7,11 @@ const tone = (s) => s === 'Approved' ? 'success' : s === 'Rejected' ? 'warning' 
 
 export default function DeanSharedRequests() {
   const [status, setStatus] = useState('');
-  const { data, loading, error, reload } = useFetch(`/api/dean/shared-requests${status ? `?status=${status}` : ''}`);
+  const { data, loading, error, reload } = useFetch(`/api/dean/shared-requests${status ? `?status=${status}` : ''}`, {
+    events: ['sharedRequest.created', 'sharedRequest.recommended', 'sharedRequest.approved',
+      'sharedRequest.rejected', 'sharedRequest.updated'],
+    refetchOnFocus: true
+  });
   const [deciding, setDeciding] = useState(null);
   const [form, setForm] = useState({ status: 'Approved', comment: '', forwardedTo: 'Finance' });
   const [message, setMessage] = useState('');

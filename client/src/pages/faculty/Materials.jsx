@@ -13,8 +13,14 @@ const EMPTY = {
 };
 
 export default function FacultyMaterials() {
-  const materials = useFetch('/api/materials');
-  const scope = useFetch('/api/faculty/assignment-scope');
+  const materials = useFetch('/api/materials', {
+    events: ['material.created', 'material.published', 'material.unpublished',
+      'material.updated', 'material.deleted'],
+    refetchOnFocus: true
+  });
+  const scope = useFetch('/api/faculty/assignment-scope', {
+    events: ['allocation.approved', 'allocation.revoked', 'sharedRequest.approved']
+  });
   const [form, setForm] = useState(EMPTY);
   const [file, setFile] = useState(null);
   const [deleting, setDeleting] = useState(null);

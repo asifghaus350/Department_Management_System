@@ -9,7 +9,12 @@ const KINDS = ['All', 'Notes', 'Syllabus', 'Link', 'Reference', 'File'];
 const sizeText = (bytes) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 export default function StudentMaterials() {
-  const materials = useFetch('/api/materials');
+  const materials = useFetch('/api/materials', {
+    events: ['material.created', 'material.published', 'material.unpublished',
+      'material.updated', 'material.deleted', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [subjectId, setSubjectId] = useState('');
   const [kind, setKind] = useState('All');
 

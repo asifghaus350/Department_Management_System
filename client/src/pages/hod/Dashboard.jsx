@@ -45,7 +45,14 @@ function QuickCard({ to, label, value, hint, tone }) {
 }
 
 export default function HodDashboard() {
-  const { data, loading, error, reload } = useFetch('/api/dashboard/hod');
+  const { data, loading, error, reload } = useFetch('/api/dashboard/hod', {
+    events: ['allocation.created', 'allocation.approved', 'allocation.revoked',
+      'sharedRequest.created', 'sharedRequest.recommended', 'sharedRequest.approved', 'sharedRequest.rejected',
+      'attendance.updated', 'attendance.corrected', 'marks.updated', 'notice.published',
+      'student.updated', 'faculty.updated', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

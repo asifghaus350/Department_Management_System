@@ -12,6 +12,7 @@ import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { findClash, sortByDayTime } from '../utils/clash.js';
 import { sendError } from '../utils/crud.js';
 import { ensureAllocation, syncFacultySubject } from '../services/teachingScope.js';
+import { emitSync } from '../realtime/index.js';
 
 const text = (value) => String(value ?? '').trim();
 
@@ -149,6 +150,9 @@ export async function createAllocation(req, res) {
       decisionBy: decidedBy, fromStatus: 'None', toStatus: 'Approved',
       comment: `Approved by ${decidedBy}, entered by ${req.user.identifier}${doc.authorityRef ? ` · ${doc.authorityRef}` : ''}`
     });
+    emitSync('allocation.approved', {
+      users: [doc.facultyId], roles: ['hod', 'dean', 'admin']
+    }, { resourceId: doc._id, version: Date.now() });
     res.status(201).json({
       ...doc,
       approvedBy: doc.approvedBy,

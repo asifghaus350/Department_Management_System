@@ -11,7 +11,11 @@ const REQ_TONE = { Pending: 'warning', Approved: 'success', Rejected: 'danger' }
 const stageText = (c) => (c.status !== 'Pending' ? c.status : c.stage === 'Faculty' ? 'Waiting for faculty' : 'Waiting for HOD');
 
 export default function Attendance() {
-  const { data, loading, error, reload } = useFetch('/api/student/attendance');
+  const { data, loading, error, reload } = useFetch('/api/student/attendance', {
+    events: ['attendance.updated', 'attendance.corrected', 'notification.created'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [subject, setSubject] = useState('');
   const [status, setStatus] = useState('');
   const [raising, setRaising] = useState(null);

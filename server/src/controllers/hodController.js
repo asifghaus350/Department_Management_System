@@ -26,6 +26,7 @@ import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 import { findClash, rangeOf } from '../utils/clash.js';
 import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.js';
+import { emitSync } from '../realtime/index.js';
 
 const todayStart = () => {
   const d = new Date();
@@ -257,6 +258,9 @@ export async function createAllocation(req, res) {
       approvedBy: body.status === 'Approved' ? req.user.identifier : ''
     }, { conflictOnDuplicate: body.status === 'Approved' });
     const plain = doc.toObject ? doc.toObject() : doc;
+    emitSync(plain.status === 'Approved' ? 'allocation.approved' : 'allocation.created', {
+      users: [plain.facultyId], roles: ['hod', 'dean']
+    }, { resourceId: plain._id, version: 1 });
     res.status(201).json({ ...plain, facultyName: plain.facultyName, subjectName: plain.subjectName });
   } catch (error) {
     sendError(res, error, 'Could not create allocation');
@@ -323,6 +327,9 @@ export async function reviewAllocation(req, res) {
       });
       if (!stillTeaching) await FacultySubject.deleteOne({ facultyId: allocation.facultyId, subjectId: allocation.subjectId });
     }
+    emitSync(status === 'Approved' ? 'allocation.approved' : 'allocation.revoked', {
+      users: [allocation.facultyId], roles: ['hod', 'dean']
+    }, { resourceId: allocation._id, version: Date.now() });
     res.json(allocation);
   } catch (error) {
     sendError(res, error, 'Could not review allocation');
@@ -335,6 +342,9 @@ export async function removeAllocation(req, res) {
     if (!existing) return res.status(404).json({ message: 'Allocation not found' });
     assertDept(existing.courseId, req.user.departmentId, 'Allocation');
     const doc = await TeachingAllocation.findByIdAndDelete(req.params.id);
+    emitSync('allocation.revoked', {
+      users: [existing.facultyId], roles: ['hod', 'dean']
+    }, { resourceId: doc._id, version: Date.now() });
     res.json({ message: 'Allocation removed' });
   } catch (error) {
     sendError(res, error, 'Could not remove allocation');
@@ -446,6 +456,9 @@ export async function reviewTimetableSlot(req, res) {
       { new: true, runValidators: true }
     ).lean();
     if (!doc) return res.status(404).json({ message: 'Timetable slot not found' });
+    emitSync('timetable.updated', {
+      departments: [doc.courseId || req.user.departmentId], roles: ['faculty', 'student', 'hod']
+    }, { resourceId: doc._id, version: Date.now() });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review timetable slot');
@@ -510,6 +523,9 @@ export async function publishTimetableSlot(req, res) {
     slot.approvedBy = req.user.identifier;
     slot.approvedAt = new Date();
     await slot.save();
+    emitSync('timetable.published', {
+      departments: [slot.courseId || req.user.departmentId], roles: ['faculty', 'student', 'hod']
+    }, { resourceId: slot._id, version: Date.now() });
     res.json({ ...slot.toObject(), message: 'Timetable published' });
   } catch (error) {
     sendError(res, error, 'Could not publish timetable slot');
@@ -711,6 +727,9 @@ export async function reviewCorrection(req, res) {
         createdBy: req.user.identifier
       });
     }
+    emitSync('attendance.corrected', {
+      users: [doc.rollno], roles: ['faculty', 'hod']
+    }, { resourceId: doc._id, version: Date.now() });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review correction');
@@ -989,6 +1008,9 @@ export async function createHodNotice(req, res) {
       date: date ? new Date(date) : new Date(),
       expiresAt: expiresAt ? new Date(expiresAt) : undefined
     });
+    emitSync('notice.published', {
+      departments: [doc.departmentId], roles: ['faculty', 'student'], schools: [req.user.schoolId]
+    }, { resourceId: doc._id, version: 1 });
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not publish notice');

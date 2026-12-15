@@ -18,7 +18,11 @@ const CATEGORY_LABEL = {
 export default function Notifications() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { data, setData, loading, error, reload } = useFetch('/api/notifications');
+  const { data, setData, loading, error, reload } = useFetch('/api/notifications', {
+    events: ['notification.created', 'notification.read', 'notification.deleted'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [deleting, setDeleting] = useState(null);
   const [message, setMessage] = useState('');
   const canManage = ['admin', 'hod', 'dean'].includes(user.role);

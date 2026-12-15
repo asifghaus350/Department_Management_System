@@ -125,8 +125,15 @@ function Submissions({ master, onClose, onChanged }) {
 }
 
 export default function FacultyAssignments() {
-  const master = useFetch('/api/assignments/master');
-  const scope = useFetch('/api/faculty/assignment-scope');
+  const master = useFetch('/api/assignments/master', {
+    events: ['assignment.created', 'assignment.submitted', 'assignment.evaluated',
+      'assignment.published', 'assignment.deleted', 'allocation.approved', 'allocation.revoked'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
+  const scope = useFetch('/api/faculty/assignment-scope', {
+    events: ['allocation.approved', 'allocation.revoked', 'sharedRequest.approved']
+  });
   const [creating, setCreating] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [viewing, setViewing] = useState(null);

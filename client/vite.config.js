@@ -8,7 +8,9 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:5001',
       // Uploaded photos/files are served by Express; proxy them too.
-      '/uploads': 'http://localhost:5001'
+      '/uploads': 'http://localhost:5001',
+      // Authenticated Socket.IO transport (websocket upgrade included).
+      '/socket.io': { target: 'http://localhost:5001', ws: true }
     }
   }
 });

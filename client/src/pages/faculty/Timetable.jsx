@@ -3,7 +3,10 @@ import TimetableGrid from '../../components/TimetableGrid';
 import { ErrorBox, Loading, PageHeader } from '../../components/UI';
 
 export default function FacultyTimetable() {
-  const { data, loading, error, reload } = useFetch('/api/timetable/faculty');
+  const { data, loading, error, reload } = useFetch('/api/timetable/faculty', {
+    events: ['timetable.published', 'timetable.updated', 'timetable.cancelled'],
+    refetchOnFocus: true
+  });
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

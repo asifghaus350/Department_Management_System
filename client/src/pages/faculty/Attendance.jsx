@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
@@ -96,43 +96,49 @@ export default function FacultyAttendance() {
   const [students, setStudents] = useState([]);
   const [lock, setLock] = useState({ locked: false, lockDays: 3 });
   const [present, setPresent] = useState([]);
-  const [loadingStudents, setLoadingStudents] = useState(false);
+  const dirty = useRef(false);
+  const [conflict, setConflict] = useState(false);
+  const rosterUrl = subjectId && date
+    ? `/api/attendance/students?subjectId=${subjectId}&date=${date}${section ? `&section=${section}` : ''}` : '';
+  const roster = useFetch(rosterUrl);
+  const loadingStudents = roster.loading;
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!subjectId || !date) return setStudents([]);
-    let active = true;
-    setLoadingStudents(true);
-    api.get(`/api/attendance/students?subjectId=${subjectId}&date=${date}${section ? `&section=${section}` : ''}`)
-      .then(({ data }) => {
-        if (!active) return;
-        setStudents(data.students);
-        setLock({ locked: Boolean(data.locked), lockDays: data.lockDays ?? 3 });
-        setPresent(data.students.filter((s) => s.status === 'Present').map((s) => s.rollno));
-      })
-      .catch((err) => active && setErrorMessage(apiMessage(err, 'Could not load students')))
-      .finally(() => active && setLoadingStudents(false));
-    return () => { active = false; };
-  }, [subjectId, date, section]);
+    dirty.current = false;
+    setConflict(false);
+    setStudents([]);
+  }, [rosterUrl]);
+  useEffect(() => {
+    if (!roster.data) return;
+    if (dirty.current) { setConflict(true); return; }
+    setStudents(roster.data.students);
+    setLock({ locked: Boolean(roster.data.locked), lockDays: roster.data.lockDays ?? 3 });
+    setPresent(roster.data.students.filter((s) => s.status === 'Present').map((s) => s.rollno));
+  }, [roster.data]);
 
   if (dashboard.loading) return <Loading />;
   if (dashboard.error) return <ErrorBox message={dashboard.error} onRetry={dashboard.reload} />;
 
-  const toggle = (rollno) =>
+  const toggle = (rollno) => {
+    dirty.current = true;
     setPresent((current) =>
       current.includes(rollno) ? current.filter((value) => value !== rollno) : [...current, rollno]
     );
+  };
 
   const submit = async (event) => {
     event.preventDefault();
+    if (conflict || roster.denied) return;
     setMessage('');
     setErrorMessage('');
     setBusy(true);
     try {
       const { data } = await api.post('/api/attendance', { subjectId, attendanceDate: date, presentRollnos: present, section });
       setMessage(`Saved ${data.present} present / ${data.total} students`);
+      dirty.current = false;
       setStudents((current) => current.map((s) => ({
         ...s, status: present.includes(s.rollno) ? 'Present' : 'Absent'
       })));
@@ -148,6 +154,15 @@ export default function FacultyAttendance() {
       <PageHeader title="Attendance" subtitle="Mark attendance for your subjects" />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+      {roster.error && <ErrorBox message={roster.error} onRetry={roster.reload} />}
+      {conflict && <div role="alert" className="pt-hint warn">
+        The attendance roster changed. Your selections are preserved; saving is paused.
+        <button type="button" className="btn ghost" onClick={() => {
+          dirty.current = false; setConflict(false);
+          setStudents(roster.data.students);
+          setPresent(roster.data.students.filter((s) => s.status === 'Present').map((s) => s.rollno));
+        }}>Discard selections and load latest</button>
+      </div>}
       <Card className="form-card">
         <div className="form-grid two">
           <Field label="Subject">
@@ -176,7 +191,7 @@ export default function FacultyAttendance() {
         </p>
       )}
 
-      {subjectId && (
+      {subjectId && !roster.denied && (
         <form onSubmit={submit}>
           <Card>
             <div className="card-title">

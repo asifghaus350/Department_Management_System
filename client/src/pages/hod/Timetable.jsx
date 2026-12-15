@@ -20,7 +20,9 @@ const EMPTY_CHANGE = { date: '', type: 'Cancelled', roomno: '', substituteFacult
 const CHANGE_TONE = { Cancelled: 'warning', Changed: 'primary', Rescheduled: 'primary' };
 
 export default function HodTimetable() {
-  const { data, loading, error, reload } = useFetch('/api/hod/timetable');
+  const { data, loading, error, reload } = useFetch('/api/hod/timetable', {
+    events: ['timetable.created', 'timetable.updated', 'timetable.published', 'timetable.cancelled']
+  });
   const changes = useFetch(`/api/hod/timetable-changes?from=${todayYmd()}`);
   const options = useFetch('/api/hod/allocation-options');
   const [reviewing, setReviewing] = useState(null);

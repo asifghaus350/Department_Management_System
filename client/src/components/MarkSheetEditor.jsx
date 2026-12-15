@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api, { apiMessage } from '../api/http';
 import useFetch from '../api/useFetch';
 import { Alert, ErrorBox, Loading, Modal } from './UI';
@@ -16,11 +16,19 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  const previous = useRef(null);
+  const [conflict, setConflict] = useState(false);
   const [search, setSearch] = useState('');
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!data) return;
+    if (dirtyRef.current && previous.current && previous.current !== data) {
+      setConflict(true);
+      return;
+    }
+    previous.current = data;
     setRows(data.students.map((s) => ({
       rollno: s.rollno,
       name: s.name,
@@ -28,6 +36,7 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
       scores: Object.fromEntries(data.scheme.components.map((c) => [c.key, s.scores?.[c.key] ?? '']))
     })));
     setDirty(false);
+    dirtyRef.current = false;
   }, [data]);
 
   if (loading && !data) return <Loading />;
@@ -36,15 +45,17 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
 
   const { scheme, status, locked, subject } = data;
   const max = scheme.components.reduce((n, c) => n + c.max, 0);
-  const readOnly = locked && !isAdmin;
+  const readOnly = (locked && !isAdmin) || conflict;
 
   const setScore = (i, key, value) => {
     setRows(rows.map((r, idx) => (idx === i ? { ...r, scores: { ...r.scores, [key]: value } } : r)));
     setDirty(true);
+    dirtyRef.current = true;
   };
   const setAbsent = (i, absent) => {
     setRows(rows.map((r, idx) => (idx === i ? { ...r, absent } : r)));
     setDirty(true);
+    dirtyRef.current = true;
   };
 
   const invalid = (c, v) => v !== '' && (Number.isNaN(Number(v)) || Number(v) < 0 || Number(v) > c.max);
@@ -52,6 +63,7 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
   const filled = rows.filter((r) => r.absent || scheme.components.every((c) => r.scores[c.key] !== '')).length;
 
   const save = async (submit) => {
+    if (conflict) return;
     setBusy(true);
     setMessage('');
     setErrorMessage('');
@@ -62,6 +74,8 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
         entries: rows.map((r) => ({ rollno: r.rollno, absent: r.absent, scores: r.scores }))
       });
       setMessage(res.message);
+      dirtyRef.current = false;
+      setDirty(false);
       reload();
       onChanged?.();
     } catch (err) {
@@ -88,6 +102,18 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
 
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+      {conflict && <div className="pt-hint warn" role="alert">
+        This marksheet or roster changed while you were editing. Your unsaved marks are preserved.
+        Review them before discarding and loading the latest version.
+        <button type="button" className="btn ghost" onClick={() => {
+          dirtyRef.current = false;
+          setDirty(false);
+          setConflict(false);
+          previous.current = null;
+          setRows(data.students.map((s) => ({ rollno: s.rollno, name: s.name, absent: s.absent,
+            scores: Object.fromEntries(data.scheme.components.map((c) => [c.key, s.scores?.[c.key] ?? ''])) })));
+        }}>Discard local edits and load latest</button>
+      </div>}
       {readOnly && (
         <div className="pt-hint info" style={{ marginBottom: 12 }}>
           {scheme.published ? 'Results are published.' : 'Marks are submitted.'} Ask the admin to unlock if a correction is needed.

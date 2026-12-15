@@ -8,7 +8,12 @@ const TONE = { 'Not started': 'neutral', Draft: 'warning', Submitted: 'success' 
 const keyOf = (s) => [s.subjectId, s.allocationId, s.section, s.labGroup, s.batch].filter(Boolean).join('|');
 
 export default function Marks() {
-  const { data, loading, error, reload } = useFetch('/api/marks/subjects');
+  const { data, loading, error, reload } = useFetch('/api/marks/subjects', {
+    events: ['allocation.created', 'allocation.approved', 'allocation.revoked',
+      'sharedRequest.approved', 'marks.updated', 'result.published'],
+    refetchOnFocus: true,
+    refetchOnReconnect: true
+  });
   const [selected, setSelected] = useState('');
 
   if (loading) return <Loading />;
