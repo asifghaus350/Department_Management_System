@@ -11,6 +11,7 @@ import ResourceRequest from '../models/ResourceRequest.js';
 import LabBooking from '../models/LabBooking.js';
 import ResultApproval from '../models/ResultApproval.js';
 import ResultPublication from '../models/ResultPublication.js';
+import { storePublication } from '../services/resultPublication.js';
 import ResultScheme from '../models/ResultScheme.js';
 import MarkSheet from '../models/MarkSheet.js';
 import DeanNotice from '../models/DeanNotice.js';
@@ -806,11 +807,10 @@ export async function decideResultApproval(req, res) {
         });
       }));
       const prev = await ResultPublication.findOne({ semesterId: doc.semesterId }).lean();
-      await ResultPublication.findOneAndUpdate(
-        { semesterId: doc.semesterId },
-        { $set: { semesterId: doc.semesterId, version: (prev?.version || 0) + 1, scope: 'internal', publishedBy: req.user.identifier, publishedAt: new Date(), rows, previousVersion: prev?.version || null } },
-        { upsert: true, new: true }
-      );
+      await storePublication({
+        semesterId: doc.semesterId, scope: 'internal', publishedBy: req.user.identifier, rows,
+        schemeSnapshot: { components: scheme.components, passPercent: scheme.passPercent }
+      }, prev);
     }
 
     doc.status = status;

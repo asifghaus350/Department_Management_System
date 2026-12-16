@@ -541,6 +541,11 @@ describe('6. Internal 24/30 → external 52/70 → 76/100 on screen and PDF', ()
     assert.equal(external.data.marks.total, 76);
     // Publish this student's other papers too, so the semester is complete for them.
     for (const [subjectId, marks] of [['OS', 40], ['DBMS-LAB', 25]]) {
+      // A complete semester requires actual internal assessments, not missing-as-zero.
+      await Marks.create({
+        rollno: T.a, subjectId, semesterId: S3, session: SID, examType: 'Final',
+        internal: { internal: 20 }
+      });
       const extra = await call('POST', '/api/exam-cell/results/external-marks', {
         token: tokens.ec, json: { sessionId: SID, rollno: T.a, subjectId, externalMarks: marks }
       });

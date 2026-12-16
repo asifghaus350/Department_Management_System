@@ -1,4 +1,9 @@
 import Student from '../models/Student.js';
+import Subject from '../models/Subject.js';
+import Semester from '../models/Semester.js';
+import Marks from '../models/Marks.js';
+import ResultPublication from '../models/ResultPublication.js';
+import RevaluationRequest from '../models/RevaluationRequest.js';
 import ExamSession from '../models/ExamSession.js';
 import Exam from '../models/Exam.js';
 import ExamRegistration from '../models/ExamRegistration.js';
@@ -109,9 +114,29 @@ export async function saveSession(req, res) {
       return res.status(400).json({ message: 'Session ID, name, academic year and semester are required' });
     }
     const id = req.params.id || req.body._id;
+    for (const key of ['registrationOpen', 'registrationDeadline', 'admitReleaseDate']) {
+      if (fields[key] && Number.isNaN(fields[key].getTime())) return res.status(400).json({ message: `Invalid ${key}` });
+    }
+    if (fields.registrationOpen && fields.registrationDeadline && fields.registrationOpen > fields.registrationDeadline) {
+      return res.status(400).json({ message: 'Registration deadline must be on or after the opening date' });
+    }
+    const semester = await Semester.findOne({ semesterId: fields.semesterId }).lean();
+    if (!semester) return res.status(400).json({ message: 'Unknown semester' });
+    if (fields.courseId && semester.courseId && fields.courseId !== semester.courseId) {
+      return res.status(400).json({ message: 'Semester belongs to a different programme' });
+    }
+    if (id) {
+      const existing = await ExamSession.findById(id).lean();
+      if (!existing) return res.status(404).json({ message: 'Exam session not found' });
+      if (existing.sessionId !== fields.sessionId || existing.semesterId !== fields.semesterId) {
+        return res.status(409).json({ message: 'Session and semester identity cannot be changed. Create a separate examination session.' });
+      }
+    } else if (await ExamSession.exists({ sessionId: fields.sessionId })) {
+      return res.status(409).json({ message: 'Session ID already exists. Edit the existing session.' });
+    }
     const query = id ? { _id: id } : { sessionId: fields.sessionId };
     const doc = await ExamSession.findOneAndUpdate(query, { $set: fields }, {
-      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
+      new: true, upsert: !id, runValidators: true, setDefaultsOnInsert: true
     }).lean();
     res.status(id ? 200 : 201).json(doc);
   } catch (error) {
@@ -123,13 +148,17 @@ export async function removeSession(req, res) {
   try {
     const session = await ExamSession.findById(req.params.id).lean();
     if (!session) return res.status(404).json({ message: 'Exam session not found' });
-    await Promise.all([
-      Exam.deleteMany({ sessionId: session.sessionId }),
-      ExamRegistration.deleteMany({ sessionId: session.sessionId }),
-      AdmitCard.deleteMany({ sessionId: session.sessionId }),
-      AdmitCardCorrection.deleteMany({ sessionId: session.sessionId }),
-      ExamSession.deleteOne({ _id: req.params.id })
+    const used = await Promise.all([
+      Exam.exists({ sessionId: session.sessionId }),
+      ExamRegistration.exists({ sessionId: session.sessionId }),
+      AdmitCard.exists({ sessionId: session.sessionId }),
+      AdmitCardCorrection.exists({ sessionId: session.sessionId }),
+      Marks.exists({ session: session.sessionId }),
+      ResultPublication.exists({ sessionId: session.sessionId }),
+      RevaluationRequest.exists({ sessionId: session.sessionId })
     ]);
+    if (used.some(Boolean)) return res.status(409).json({ message: 'This session has examination records. Deactivate it instead of deleting history.' });
+    await ExamSession.deleteOne({ _id: req.params.id });
     res.json({ message: 'Exam session removed' });
   } catch (error) {
     sendError(res, error, 'Could not remove exam session');
@@ -150,6 +179,15 @@ export async function savePaper(req, res) {
   try {
     const { sessionId, subjectId } = req.body;
     if (!sessionId || !subjectId) return res.status(400).json({ message: 'Session and subject are required' });
+    const [session, subject] = await Promise.all([
+      ExamSession.findOne({ sessionId }).lean(),
+      Subject.findOne({ subjectId: String(subjectId).trim() }).lean()
+    ]);
+    if (!session || !subject) return res.status(400).json({ message: 'Valid examination session and subject are required' });
+    if (subject.semesterId !== session.semesterId
+        && !session.backlogSubjects?.some((paper) => paper.subjectId === subject.subjectId)) {
+      return res.status(400).json({ message: 'Subject is not mapped to this examination session' });
+    }
     const fields = {
       sessionId,
       subjectId: String(subjectId).trim(),
@@ -162,11 +200,14 @@ export async function savePaper(req, res) {
       venue: String(req.body.venue || req.body.room || '').trim(),
       examType: req.body.examType === 'Backlog' ? 'Backlog' : 'Regular'
     };
-    if (!fields.date) return res.status(400).json({ message: 'Exam date is required' });
+    if (!fields.date || Number.isNaN(fields.date.getTime())) return res.status(400).json({ message: 'A valid exam date is required' });
     const id = req.params.id || req.body._id;
+    if (id && !await Exam.exists({ _id: id, sessionId, subjectId: fields.subjectId })) {
+      return res.status(409).json({ message: 'Paper identity cannot be changed. Select the original session and subject.' });
+    }
     const query = id ? { _id: id } : { sessionId, subjectId, examType: fields.examType };
     const doc = await Exam.findOneAndUpdate(query, { $set: fields }, {
-      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
+      new: true, upsert: !id, runValidators: true, setDefaultsOnInsert: true
     }).lean();
     res.status(id ? 200 : 201).json(doc);
   } catch (error) {

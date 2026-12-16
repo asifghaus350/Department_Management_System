@@ -39,20 +39,22 @@ export function evaluateEntry(entry, scheme) {
     max: c.max,
     score: scoreOf(entry?.scores, c.key) ?? null
   }));
-  const complete = parts.every((p) => p.score !== null && p.score !== undefined);
+  const complete = parts.length > 0 && parts.every((p) => p.score !== null && p.score !== undefined
+    && p.score !== '' && Number.isFinite(Number(p.score)) && Number(p.score) >= 0 && Number(p.score) <= p.max);
   const total = parts.reduce((n, p) => n + (Number(p.score) || 0), 0);
   const percentage = max ? Math.round((total / max) * 1000) / 10 : 0;
   const result = entry?.absent
     ? { grade: 'AB', points: 0, pass: false }
-    : gradeFor(percentage, scheme.passPercent);
+    : !complete ? { grade: '', points: 0, pass: false }
+      : gradeFor(max ? total / max * 100 : 0, scheme.passPercent);
   return { parts, total, max, percentage, complete, absent: Boolean(entry?.absent), ...result };
 }
 
-// rows: [{ credits, points }] -> weighted grade point average (credits 0 counts as 1)
+// Non-credit subjects never acquire invented academic weight.
 export function gpa(rows) {
-  if (!rows.length) return null;
-  const weight = (r) => (r.credits > 0 ? r.credits : 1);
-  const sumW = rows.reduce((n, r) => n + weight(r), 0);
-  const sum = rows.reduce((n, r) => n + weight(r) * r.points, 0);
+  const applicable = rows.filter((r) => Number.isFinite(r.credits) && r.credits > 0 && Number.isFinite(r.points));
+  if (!applicable.length) return null;
+  const sumW = applicable.reduce((n, r) => n + r.credits, 0);
+  const sum = applicable.reduce((n, r) => n + r.credits * r.points, 0);
   return Math.round((sum / sumW) * 100) / 100;
 }

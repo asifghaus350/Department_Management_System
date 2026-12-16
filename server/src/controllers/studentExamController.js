@@ -6,6 +6,7 @@ import ExamRegistration from '../models/ExamRegistration.js';
 import AdmitCard from '../models/AdmitCard.js';
 import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import Notification from '../models/Notification.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
@@ -60,20 +61,21 @@ export function registrationWindow(session, settings) {
 export async function accessibleSessions(student) {
   const placements = await studentSemesters(student);
   const ids = placements.map((p) => p.semesterId);
-  return ExamSession.find({ active: true, semesterId: { $in: ids } })
+   return ExamSession.find({ active: true, status: 'Published', semesterId: { $in: ids } })
     .sort({ academicYear: -1, createdAt: -1 })
     .lean();
 }
 
-export async function eligiblePapers(session) {
+export async function eligiblePapers(session, student) {
   if (!session) return [];
   const [regular, subjects] = await Promise.all([
-    Subject.find({ semesterId: session.semesterId }).select('subjectId name credits -_id').lean(),
+    Subject.find({ semesterId: session.semesterId }).select('subjectId name credits type -_id').lean(),
     Subject.find({ subjectId: { $in: (session.backlogSubjects || []).map((b) => b.subjectId) } })
       .select('subjectId name credits -_id').lean()
   ]);
   const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
-  const rows = regular.map((s) => ({
+  const approved = student ? await ElectiveRegistration.distinct('subjectId', { rollno: student.rollno, status: 'Approved' }) : [];
+  const rows = regular.filter((s) => s.type !== 'Elective' || approved.includes(s.subjectId)).map((s) => ({
     subjectId: s.subjectId,
     subjectName: s.name,
     paperCode: s.subjectId,
@@ -233,7 +235,7 @@ export async function examOverview(req, res) {
       session ? Exam.find({ sessionId }).sort({ date: 1, time: 1 }).lean() : Promise.resolve([]),
       session ? AdmitCardCorrection.find({ rollno: student.rollno, sessionId }).sort({ createdAt: -1 }).lean() : Promise.resolve([])
     ]);
-    const papers = session ? await eligiblePapers(session) : [];
+    const papers = session ? await eligiblePapers(session, student) : [];
     const selectedIds = new Set((registration?.papers || []).map((p) => p.subjectId));
     const admit = await admitStateFor(student, session, registration, settings);
 
@@ -256,7 +258,8 @@ export async function examOverview(req, res) {
       window: registrationWindow(session, settings),
       papers: papers.map((p) => ({ ...p, selected: selectedIds.has(p.subjectId) })),
       registration,
-      schedule,
+      schedule: session?.schedulePublished
+        ? schedule.filter((s) => papers.some((p) => p.subjectId === s.subjectId)) : [],
       admit,
       corrections,
       settings: {
@@ -292,8 +295,11 @@ export async function submitRegistration(req, res) {
     const win = registrationWindow(session, settings);
     if (!win.open) return res.status(400).json({ message: win.message });
 
-    const papers = await eligiblePapers(session);
+    const papers = await eligiblePapers(session, student);
     const selected = papers.filter((p) => subjectIds.includes(p.subjectId));
+    if (new Set(subjectIds).size !== subjectIds.length || selected.length !== subjectIds.length) {
+      return res.status(400).json({ message: 'Every selected paper must be eligible and listed only once' });
+    }
     if (!selected.length) return res.status(400).json({ message: 'None of the selected papers is eligible' });
 
     const existing = await ExamRegistration.findOne({ rollno: student.rollno, sessionId });

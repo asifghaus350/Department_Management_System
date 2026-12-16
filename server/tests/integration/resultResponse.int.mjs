@@ -151,6 +151,12 @@ describe('Result API response structure (blank-page regression)', () => {
   });
 
   test('external 52/70 publishes 76/100 identically in API, DB and PDF', async () => {
+    // This scenario expects a complete semester. Supply OS internal marks too;
+    // the preceding pending scenario deliberately left that assessment missing.
+    await MarkSheet.create({
+      subjectId: 'OS', semesterId: S3,
+      entries: [{ rollno: T.a, scores: { internal: 20 } }]
+    });
     const ext = await call('POST', '/api/exam-cell/results/external-marks', {
       token: tokens.ec, json: { sessionId: SID, rollno: T.a, subjectId: 'DBMS', externalMarks: 52 }
     });

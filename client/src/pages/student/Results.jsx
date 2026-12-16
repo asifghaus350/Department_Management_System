@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
-import { downloadFile } from '../../api/http';
-import { Alert, Card, Empty, ErrorBox, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
+import api, { apiMessage, downloadFile } from '../../api/http';
+import { Alert, Card, DataTable, Empty, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
 import { asArray, asNumber, display, normalizeResults } from '../../utils/resultView';
 import '../../styles/portal.css';
@@ -18,6 +18,13 @@ export default function Results() {
   const [selected, setSelected] = useState(requested);
   const [printing, setPrinting] = useState(false);
   const [downloadError, setDownloadError] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const revaluations = useFetch('/api/student/results/revaluation-requests');
+  const [applying, setApplying] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [applySubject, setApplySubject] = useState('');
+  const [reason, setReason] = useState('');
+  const [applyError, setApplyError] = useState('');
 
   // Normalise once. A malformed backend shape can never reach .map() below.
   const view = useMemo(() => normalizeResults(data), [data]);
@@ -33,11 +40,14 @@ export default function Results() {
 
   const totalCredits = results.reduce((n, r) => n + r.credits, 0);
   const earned = results.reduce((n, r) => n + r.earnedCredits, 0);
-  const backlogs = results.flatMap((r) => r.backlogs.length ? r.backlogs : r.subjects.filter((s) => !s.pass && !s.pending));
+  const backlogs = results.flatMap((r) => r.backlogs.length ? r.backlogs : r.subjects.filter((s) => !s.pass && !s.pending && !s.withheld));
   const allSubjects = results.flatMap((r) => r.subjects);
+  const activeBacklogs = active?.backlogs || [];
+  const partialGpa = allSubjects.some((subject) => subject.pending || subject.withheld);
 
   const downloadPdf = async () => {
-    if (!active) return;
+    if (!active || downloading) return;
+    setDownloading(true);
     setDownloadError('');
     try {
       await downloadFile(
@@ -46,7 +56,7 @@ export default function Results() {
       );
     } catch (err) {
       setDownloadError(err?.response?.data?.message || 'Could not download the result PDF.');
-    }
+    } finally { setDownloading(false); }
   };
 
   try {
@@ -57,8 +67,11 @@ export default function Results() {
           subtitle="Marks, grades, SGPA / CGPA and published result records"
           action={active && (
             <div className="row-actions">
-              <button className="btn primary" onClick={downloadPdf}>Download marksheet PDF</button>
-              <button className="btn ghost" onClick={() => setPrinting(true)}>Print / save as PDF</button>
+              <button className="btn primary" disabled={downloading} onClick={downloadPdf}>{downloading ? 'Preparing marksheet…' : 'Download marksheet PDF'}</button>
+               <button className="btn ghost" onClick={() => setPrinting(true)}>Print / save as PDF</button>
+               {active.scope === 'final' && <button className="btn ghost" onClick={() => {
+                 setApplySubject(''); setReason(''); setApplyError(''); setApplying(true);
+               }}>Request revaluation</button>}
             </div>
           )}
         />
@@ -70,7 +83,7 @@ export default function Results() {
         ) : (
           <>
             <div className="stat-grid four">
-              <StatCard label="CGPA" value={display(view.cgpa)} hint={`${results.length} semester(s)`} tone="primary" />
+              <StatCard label="CGPA" value={display(view.cgpa)} hint={partialGpa ? 'Available results only · incomplete record' : `${results.length} semester(s)`} tone="primary" />
               <StatCard label={active ? `SGPA · ${active.semesterName}` : 'SGPA'} value={display(active?.sgpa)} tone="teal" />
               <StatCard label="Credits earned" value={`${earned}/${totalCredits}`} tone="violet" />
               <StatCard label="Backlogs" value={backlogs.length} hint={backlogs.length ? 'Subjects to clear' : 'None'} tone={backlogs.length ? 'rose' : 'teal'} />
@@ -122,16 +135,16 @@ export default function Results() {
                     <span>SGPA <strong>{display(active.sgpa)}</strong></span>
                     <span>CGPA <strong>{display(view.cgpa)}</strong></span>
                     <span>Result <strong>{display(active.resultStatus || (active.passed ? 'Pass' : 'Backlog'))}</strong></span>
-                    <span>Backlogs <strong>{backlogs.length}</strong></span>
+                    <span>Semester backlogs <strong>{activeBacklogs.length}</strong></span>
                   </div>
-                  {!!backlogs.length && (
+                  {!!activeBacklogs.length && (
                     <div className="pt-hint warn" style={{ marginTop: 12 }}>
-                      Backlog / supplementary subjects: {backlogs.map((b) => `${b.subjectId}${b.name ? ` (${b.name})` : ''}`).join(', ')}
+                      Semester backlog subjects: {activeBacklogs.map((b) => `${b.subjectId}${b.name ? ` (${b.name})` : ''}`).join(', ')}
                     </div>
                   )}
                   {active.pending && (
                     <div className="pt-hint warn" style={{ marginTop: 12 }}>
-                      Final result is pending — external marks are awaited for one or more papers. Pending marks are not treated as zero.
+                      Final result is pending — assessment marks are awaited for one or more papers. Pending marks are not treated as zero.
                     </div>
                   )}
                   {active.withheld && (
@@ -159,6 +172,38 @@ export default function Results() {
           </>
         )}
 
+        {!!revaluations.data?.length && <Card>
+          <h2>Revaluation history</h2>
+          <DataTable rows={revaluations.data} columns={[
+            { key: 'subjectId', label: 'Subject' }, { key: 'sessionId', label: 'Examination' },
+            { key: 'status', label: 'Status' }, { key: 'revisedMarks', label: 'Revised total' },
+            { key: 'remark', label: 'Review remarks' }
+          ]} />
+        </Card>}
+        {revaluations.error && <ErrorBox message={revaluations.error} onRetry={revaluations.reload} />}
+        {applying && active && <Modal title="Request revaluation" onClose={() => !applyBusy && setApplying(false)}>
+          <Alert type="error" message={applyError} />
+          <Field label="Published subject"><select value={applySubject} disabled={applyBusy}
+            onChange={(event) => setApplySubject(event.target.value)}>
+            <option value="">Select subject</option>
+            {active.subjects.filter((subject) => !subject.pending && !subject.withheld)
+              .map((subject) => <option key={subject.subjectId} value={subject.subjectId}>{subject.name} · {subject.subjectId}</option>)}
+          </select></Field>
+          <Field label="Reason for revaluation"><textarea value={reason} disabled={applyBusy}
+            onChange={(event) => setReason(event.target.value)} /></Field>
+          <div className="form-actions"><button className="btn primary" disabled={applyBusy || !applySubject || !reason.trim()}
+            onClick={async () => {
+              if (applyBusy) return;
+              setApplyBusy(true); setApplyError('');
+              try {
+                await api.post('/api/student/results/revaluation-request', {
+                  subjectId: applySubject, sessionId: active.sessionId || active.semesterId, reason: reason.trim()
+                });
+                revaluations.reload(); setApplying(false);
+              } catch (err) { setApplyError(apiMessage(err, 'Could not submit revaluation request')); }
+              finally { setApplyBusy(false); }
+            }}>{applyBusy ? 'Submitting…' : 'Submit request'}</button></div>
+        </Modal>}
         {printing && active && (
           <Modal title="Marksheet" onClose={() => setPrinting(false)} width={900}>
             <div className="print-area">
@@ -241,7 +286,7 @@ function ResultTable({ result }) {
         </thead>
         <tbody>
           {subjects.length === 0 && (
-            <tr><td colSpan={7 + components.length} className="muted">No subjects in this published result.</td></tr>
+            <tr><td colSpan={8 + components.length} className="muted">No subjects in this published result.</td></tr>
           )}
           {subjects.map((s, i) => {
             const parts = asArray(s.parts);
@@ -253,7 +298,7 @@ function ResultTable({ result }) {
                 <td>{display(s.credits)}</td>
                 {components.map((c, ci) => (
                   <td key={c.key || ci} style={{ textAlign: 'center' }}>
-                    {s.withheld ? 'Withheld' : s.pending && /external|end/i.test(c.key)
+                    {s.withheld ? 'Withheld' : s.pending && byKey[c.key]?.score == null
                       ? 'Awaited'
                       : display(byKey[c.key]?.score ?? (asNumber(s.internal) !== null && /internal/i.test(c.key) ? s.internal : null))}
                   </td>

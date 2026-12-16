@@ -129,6 +129,7 @@ const NAVIGATION = {
   examCell: [
     { links: [
       { to: '/exam-cell', label: 'Examination Office', icon: '◷', end: true },
+      { to: '/exam-cell/results', label: 'Marks & Results', icon: '▤' },
       { to: '/exam-cell/service-authority', label: 'Docs & Result Authority', icon: '⚖' }
     ] }
   ],
