@@ -11,7 +11,8 @@ const adminSchema = new mongoose.Schema(
     activatedAt: { type: Date, default: Date.now },
     createdBy: { type: String, trim: true, default: '' },
     passwordChanged: { type: Boolean, default: false },
-    phone: { type: String, trim: true }
+    phone: { type: String, trim: true },
+    photo: { type: String, trim: true }
   },
   { timestamps: true }
 );

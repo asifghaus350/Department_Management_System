@@ -84,7 +84,9 @@ export async function createSlot(req, res) {
     if (!semesterId || !day || !time) {
       return res.status(400).json({ message: 'semesterId, day and time are required' });
     }
-    const effectiveStatus = (status || '').trim().toLowerCase() || 'Draft';
+    // An admin-entered slot is always a draft ('Pending'). It goes live only
+    // when the HOD publishes it (POST /hod/timetable/:id/publish).
+    const effectiveStatus = status === 'Rejected' ? 'Rejected' : 'Pending';
     const doc = await Timetable.create({
       semesterId,
       roomno,
@@ -99,16 +101,11 @@ export async function createSlot(req, res) {
       labGroup,
       classType,
       status: effectiveStatus,
-      // An admin-created slot starts as a draft; it becomes approved (and goes live)
-      // only when the HOD explicitly publishes it.
-      ...(effectiveStatus === 'Approved'
-        ? { publishedAt: new Date(), publishedBy: req.user.identifier, approvedBy: req.user.identifier, approvedAt: new Date() }
-        : {})
     });
     res.status(201).json(doc);
   } catch (error) {
     if (error.name === 'ValidationError') {
-      return res.status(400).json({ message: 'Invalid day value' });
+      return res.status(400).json({ message: Object.values(error.errors).map((e) => e.message).join(', ') });
     }
     sendError(res, error, 'Could not add timetable slot');
   }

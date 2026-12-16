@@ -7,7 +7,7 @@ import Dean from '../models/Dean.js';
 import ExamCell from '../models/ExamCell.js';
 import RoleAssignment from '../models/RoleAssignment.js';
 
-const ACCOUNT_MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean, examCell: ExamCell };
+export const ACCOUNT_MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean, examCell: ExamCell };
 
 const secret = () => process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -62,11 +62,6 @@ export async function liveUser(decoded) {
     const live = assignments.filter((row) => row.status === 'Active'
       && (!row.startDate || new Date(row.startDate).getTime() <= now)
       && (!row.endDate || new Date(row.endDate).getTime() > now));
-    if (!live.length) {
-      const error = new Error('Your role assignment has expired or been revoked');
-      error.status = 403;
-      throw error;
-    }
     const fresh = live.map((row) => ({
       role: row.role, scopeType: row.scopeType, scopeId: row.scopeId,
       reference: row.appointmentRef || ''
@@ -74,9 +69,19 @@ export async function liveUser(decoded) {
     // The account's own login role stays authorised even when it predates
     // the role-assignment table (same rule as login).
     (decoded.roles || [{ role: decoded.role }]).forEach((entry) => {
-      const explicitlyClosed = assignments.some((row) => row.role === entry.role && row.status !== 'Active');
+      // A role whose assignment was revoked or has run out (e.g. an ended acting HOD) is not re-added.
+      const explicitlyClosed = assignments.some((row) => row.role === entry.role && !live.includes(row));
       if (!explicitlyClosed && !fresh.some((row) => row.role === entry.role)) fresh.push(entry);
     });
+    // Reject the token when the role it is using was revoked or has expired,
+    // or when no role is left at all. An ended acting role does not lock out
+    // the person's own login role: they sign in again under that role.
+    const usingRole = decoded.activeRole || decoded.role;
+    if (!fresh.length || !fresh.some((row) => row.role === usingRole)) {
+      const error = new Error('Your role assignment has expired or been revoked');
+      error.status = 403;
+      throw error;
+    }
     user.roles = fresh;
     if (!fresh.some((row) => row.role === decoded.activeRole)) {
       user.activeRole = fresh[0].role;
