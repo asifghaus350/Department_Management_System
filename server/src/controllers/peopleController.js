@@ -84,15 +84,34 @@ export async function createStudent(req, res) {
     if (!rollno || !password) {
       return res.status(400).json({ message: 'rollno and password are required' });
     }
+    const now = new Date();
     const doc = await Student.create({
       ...req.body,
       collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       createdBy: req.user?.identifier || '',
+      enrolledOn: now,
       password: await bcrypt.hash(password, 10)
     });
     const result = doc.toObject();
     delete result.password;
     res.status(201).json(result);
+
+    // Notify the HOD of the student's department/school about the new admission
+    const student = doc;
+    const schoolId = student.schoolId || '';
+    const dean = await Dean.findOne({ schoolId }).select('deanId -_id').lean();
+    if (dean && dean.deanId) {
+      await Notification.create({
+        title: 'New Student Admission',
+        message: `Student ${student.rollno} (${student.name || ''}) has been enrolled in ${student.courseId || ''} ${student.semesterId || ''}.`,
+        audience: 'hod',
+        departmentId: student.departmentId || '',
+        category: 'admit-card',
+        link: `/admin/students/${student.rollno}`,
+        recordId: student.rollno,
+        createdBy: req.user?.identifier || ''
+      });
+    }
   } catch (error) {
     sendError(res, error, 'Could not create student');
   }

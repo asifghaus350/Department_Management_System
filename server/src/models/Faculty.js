@@ -22,7 +22,8 @@ const facultySchema = new mongoose.Schema(
     cabin: { type: String, trim: true },
     accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
     activatedAt: { type: Date, default: Date.now },
-    createdBy: { type: String, trim: true, default: '' }
+    createdBy: { type: String, trim: true, default: '' },
+    passwordChanged: { type: Boolean, default: false }
   },
   { timestamps: true }
 );
