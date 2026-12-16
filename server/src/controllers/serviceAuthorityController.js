@@ -5,7 +5,7 @@ import FeeComplaint from '../models/FeeComplaint.js';
 import DocumentComplaint from '../models/DocumentComplaint.js';
 import ExamSession from '../models/ExamSession.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
-import { getSettings, updateSettings } from '../utils/settings.js';
+import { getSettings, updateSettings, EDITABLE } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
 
 const text = (value) => String(value ?? '').trim();
@@ -28,7 +28,7 @@ export async function feeAuthority(req, res) {
       { collegeId: collegeOf(req), identifier },
       {
         $set: {
-          permittedSettings: Array.isArray(req.body.permittedSettings) ? req.body.permittedSettings : ['lateFinePerDay', 'maxLateFine', 'feePaymentInfo'],
+          permittedSettings: Array.isArray(req.body.permittedSettings) ? req.body.permittedSettings : ['feePaymentInfo'],
           allowedActions: Array.isArray(req.body.allowedActions) ? req.body.allowedActions : ['verifyPayment', 'concession', 'refund', 'manualPayment', 'complaintRouting'],
           appointmentRef: text(req.body.appointmentRef), grantedBy: text(req.body.grantedBy) || req.user.identifier,
           status: 'Active', createdBy: req.user.identifier
@@ -66,9 +66,19 @@ export async function updateFeeSettings(req, res) {
     }).lean();
     if (!authority) return res.status(403).json({ message: 'No Accounts authority record for this user' });
     const requested = Object.keys(req.body).filter((key) => !['authority', 'note'].includes(key));
+    if (!requested.length) return res.status(400).json({ message: 'No setting was provided' });
     const denied = requested.filter((key) => !authority.permittedSettings.includes(key));
     if (denied.length) {
       return res.status(403).json({ message: `Not permitted to change: ${denied.join(', ')}`, permitted: authority.permittedSettings });
+    }
+    // Permitted is not enough: a key must also be a real institution setting,
+    // otherwise the request would report success while saving nothing.
+    const unsupported = requested.filter((key) => !EDITABLE.includes(key));
+    if (unsupported.length) {
+      return res.status(400).json({
+        message: `Not an editable setting: ${unsupported.join(', ')}. Late fine is set on each fee structure.`,
+        editable: EDITABLE
+      });
     }
     const patch = Object.fromEntries(requested.map((key) => [key, req.body[key]]));
     const doc = await updateSettings(patch);
@@ -102,19 +112,26 @@ export async function routeFeeComplaint(req, res) {
   try {
     const queue = text(req.body.queue);
     if (!['Accounts', 'Examination', 'Technical'].includes(queue)) return res.status(400).json({ message: 'Invalid queue' });
+    const patch = { queue, routedBy: req.user.identifier };
+    if (req.body.verificationStatus) patch.verificationStatus = req.body.verificationStatus;
+    if (req.body.status && !['In review', 'Resolved', 'Rejected'].includes(req.body.status)) {
+      return res.status(400).json({ message: 'Invalid status' });
+    }
+    // Routing work to a queue puts an open complaint in review.
+    patch.status = req.body.status || 'In review';
+    // A routed complaint can only be moved while it is still open; a closed
+    // complaint must not be silently reopened by re-routing it.
     const doc = await FeeComplaint.findOneAndUpdate(
-      { _id: req.params.id },
-      {
-        $set: {
-          queue,
-          verificationStatus: req.body.verificationStatus || 'In verification',
-          routedBy: req.user.identifier,
-          status: req.body.status || 'In review'
-        }
-      },
+      { _id: req.params.id, status: { $in: ['Open', 'In review'] } },
+      { $set: patch },
       { new: true, runValidators: true }
     ).lean();
-    if (!doc) return res.status(404).json({ message: 'Complaint not found' });
+    if (!doc) {
+      const exists = await FeeComplaint.exists({ _id: req.params.id });
+      return res.status(exists ? 409 : 404).json({
+        message: exists ? 'This complaint is already closed' : 'Complaint not found'
+      });
+    }
     await recordAuthority(req, {
       action: 'route-fee-complaint', entityType: 'FeeComplaint', entityId: doc.reference,
       decisionBy: req.user.identifier, toStatus: queue, comment: req.body.note || ''

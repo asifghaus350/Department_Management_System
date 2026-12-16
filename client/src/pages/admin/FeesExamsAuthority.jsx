@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { useAuth } from '../../context/AuthContext';
@@ -17,24 +17,30 @@ export default function FeesExamsAuthority() {
   const fees = useFetch('/api/admin/authority/fees', isAdmin);
   const exam = useFetch('/api/admin/authority/exam-overview', isAdmin);
   const complaints = useFetch('/api/accounts/complaints', isAccounts);
+  const accountSettings = useFetch('/api/accounts/settings', isAccounts);
   const documents = useFetch('/api/document-complaints', isExamCell || isStudent);
-  const [access, setAccess] = useState({ identifier: '', name: '', appointmentRef: '', permittedSettings: 'lateFinePerDay,maxLateFine,feePaymentInfo' });
+  const [access, setAccess] = useState({ identifier: '', name: '', appointmentRef: '', permittedSettings: 'feePaymentInfo' });
   const [cell, setCell] = useState({ identifier: '', name: '', appointmentRef: '', departmentId: '' });
   const [session, setSession] = useState({ sessionId: '', name: '', academicYear: '', semesterId: '', courseId: '', centre: '', approvedBy: '' });
   const [route, setRoute] = useState({ queue: 'Accounts', verificationStatus: 'In verification' });
   const [complaint, setComplaint] = useState({ kind: 'admitCard', sessionId: '', semesterId: '', description: '' });
   const [message, setMessage] = useState('');
   const [issue, setIssue] = useState('');
+  const [paymentInfo, setPaymentInfo] = useState('');
   const [busy, setBusy] = useState(false);
 
-  if (fees.loading || exam.loading || complaints.loading || documents.loading) return <Loading />;
+  useEffect(() => {
+    if (accountSettings.data?.feePaymentInfo !== undefined) setPaymentInfo(accountSettings.data.feePaymentInfo);
+  }, [accountSettings.data?.feePaymentInfo]);
+
+  if (fees.loading || exam.loading || complaints.loading || documents.loading || accountSettings.loading) return <Loading />;
 
   const run = async (method, url, body, ok) => {
     setBusy(true); setMessage(''); setIssue('');
     try {
       const { data } = await api.request({ method, url, data: body });
       setMessage(ok || data.message || 'Saved');
-      fees.reload(); exam.reload(); complaints.reload(); documents.reload();
+      fees.reload(); exam.reload(); complaints.reload(); documents.reload(); accountSettings.reload();
       return data;
     } catch (err) { setIssue(apiMessage(err, 'Action failed')); return null; }
     finally { setBusy(false); }
@@ -123,11 +129,16 @@ export default function FeesExamsAuthority() {
             ]} rows={complaints.data || []} empty="No complaints in queue" />
           </Card>
           <Card className="form-card">
-            <div className="card-title"><h2>Permitted settings</h2><span>Only keys explicitly allowed by College Admin</span></div>
+            <div className="card-title"><h2>Payment instructions</h2><span>Shown to students with their fee account · late fine is set on each fee structure</span></div>
             <form className="form-grid" onSubmit={(e) => {
               e.preventDefault();
-              run('put', '/api/accounts/settings', { lateFinePerDay: 50, note: 'Accounts update' }, 'Settings updated');
-            }}><div className="form-actions"><button className="btn primary" disabled={busy}>Update permitted setting</button></div></form>
+              run('put', '/api/accounts/settings', { feePaymentInfo: paymentInfo, note: 'Accounts update' }, 'Payment instructions saved');
+            }}>
+              <Field label="Bank details / UPI ID / counter hours">
+                <textarea rows={3} value={paymentInfo} onChange={(e) => setPaymentInfo(e.target.value)} />
+              </Field>
+              <div className="form-actions"><button className="btn primary" disabled={busy}>Save payment instructions</button></div>
+            </form>
           </Card>
         </>
       )}

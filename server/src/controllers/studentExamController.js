@@ -123,10 +123,22 @@ export async function admitStateFor(student, session, registration, settings) {
 
   const latest = await AdmitCard.findOne({ rollno: student.rollno, sessionId: session.sessionId })
     .sort({ version: -1 }).lean();
+  const [status] = await eligibilityFor([student], settings);
+  const actionsFor = (reasons) => {
+    const nextActions = [];
+    if (reasons.some((r) => /fee/i.test(r))) nextActions.push({ label: 'Pay fees', to: '/student/fees' });
+    if (reasons.some((r) => /attendance/i.test(r))) nextActions.push({ label: 'View attendance', to: '/student/attendance' });
+    return nextActions;
+  };
 
   if (latest?.status === 'On hold') {
+    // Show the live reason when the hold comes from eligibility; the recorded
+    // reason explains a hold placed directly by the Exam Cell.
+    const reasons = status.reasons.length && !status.override
+      ? status.reasons
+      : [latest.holdReason || 'Held by the Exam Cell.'];
     return {
-      ...emptyAdmit([latest.holdReason || 'Held by the Exam Cell.']),
+      ...emptyAdmit(reasons),
       status: 'On hold',
       card: latest,
       version: latest.version,
@@ -134,7 +146,7 @@ export async function admitStateFor(student, session, registration, settings) {
       issuedAt: latest.issuedAt,
       snapshot: latest.snapshot,
       papers: latest.papers,
-      nextActions: [{ label: 'View details', to: 'admit' }]
+      nextActions: actionsFor(reasons).length ? actionsFor(reasons) : [{ label: 'View details', to: 'admit' }]
     };
   }
 
@@ -148,12 +160,8 @@ export async function admitStateFor(student, session, registration, settings) {
     ]);
   }
 
-  const [status] = await eligibilityFor([student], settings);
   if (status.reasons.length && !status.override) {
-    const nextActions = [];
-    if (status.reasons.some((r) => /fee/i.test(r))) nextActions.push({ label: 'Pay fees', to: '/student/fees' });
-    if (status.reasons.some((r) => /attendance/i.test(r))) nextActions.push({ label: 'View attendance', to: '/student/attendance' });
-    return { ...emptyAdmit(status.reasons), status: 'On hold', nextActions };
+    return { ...emptyAdmit(status.reasons), status: 'On hold', nextActions: actionsFor(status.reasons) };
   }
 
   if (!latest || ['Superseded', 'Not issued yet'].includes(latest.status)) {

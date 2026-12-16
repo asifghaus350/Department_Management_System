@@ -10,6 +10,7 @@ const EDITABLE = [
   'minAttendance', 'attendanceLockDays', 'odCountsAsPresent', 'leaveExcludedFromAttendance', 'admitRequireFees', 'admitRequireAttendance',
   'admitReleaseDate', 'examTitle', 'institutionName', 'feePaymentInfo', 'examRegistrationEnabled', 'services'
 ];
+export { EDITABLE };
 
 export async function updateSettings(body) {
   const patch = Object.fromEntries(Object.entries(body).filter(([k]) => EDITABLE.includes(k)));

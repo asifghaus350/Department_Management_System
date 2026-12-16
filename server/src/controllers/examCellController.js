@@ -12,6 +12,7 @@ import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import Notification from '../models/Notification.js';
 import { loadStudent } from './studentPortalController.js';
 import { eligibilityFor } from './admitController.js';
+import { admitStateFor } from './studentExamController.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
 import { buildPdf, pdfFilename } from '../utils/pdf.js';
@@ -315,6 +316,11 @@ export async function issueAdmit(req, res) {
     const blockersExist = blockers.length > 0 && !(eligibility.override && !holdReason);
 
     const { papers, snapshot } = await cardContent(full, session, registration, settings);
+    // A newer version always replaces the old one: an older available card must
+    // never stay printable after the student has been placed on hold.
+    await AdmitCard.updateMany(
+      { rollno, sessionId, version: { $lt: version } }, { $set: { status: 'Superseded' } }
+    );
     const doc = await AdmitCard.create({
       rollno,
       name: full.name,
@@ -349,9 +355,64 @@ export async function issueAdmit(req, res) {
   }
 }
 
+// A card may only be released when the student currently qualifies. An
+// approved override is the only exception.
+async function eligibilityBlockers(student, settings) {
+  const [row] = await eligibilityFor([student], settings);
+  return row.override ? [] : row.reasons;
+}
+
+// Creates the next version of a card. When the student is no longer eligible,
+// the new version is stored on hold instead of silently reviving access.
+export async function reissueCard(card, actor, { blockers = [], preserveSnapshot = false } = {}) {
+  const [session, student, settings] = await Promise.all([
+    ExamSession.findOne({ sessionId: card.sessionId }).lean(),
+    loadStudent(card.rollno),
+    getSettings()
+  ]);
+  if (!session || !student) return null;
+  const registration = await ExamRegistration.findOne({ rollno: card.rollno, sessionId: card.sessionId }).lean();
+  const { papers, snapshot: fresh } = await cardContent(student, session, registration, settings);
+  const snapshot = preserveSnapshot ? { ...fresh, ...(card.snapshot || {}) } : fresh;
+  const blocked = blockers.length > 0;
+  await AdmitCard.updateMany(
+    { rollno: card.rollno, sessionId: card.sessionId, version: { $lte: card.version } },
+    { $set: { status: 'Superseded' } }
+  );
+  const doc = await AdmitCard.create({
+    rollno: card.rollno,
+    name: student.name,
+    courseId: student.courseId,
+    semesterId: session.semesterId,
+    sessionId: card.sessionId,
+    version: card.version + 1,
+    status: blocked ? 'On hold' : 'Reissued',
+    holdReason: blocked ? blockers.join('; ') : '',
+    papers: blocked ? [] : papers,
+    // A reviewed correction is kept on the record even while the card is held.
+    snapshot: blocked ? (preserveSnapshot ? snapshot : {}) : snapshot,
+    issuedBy: actor,
+    issuedAt: new Date(),
+    registrationId: registration?._id || null
+  });
+  await notify(
+    card.rollno,
+    blocked ? 'Admit card on hold' : 'Admit card reissued',
+    blocked
+      ? `Your revised admit card for ${session.name} is on hold: ${blockers.join('; ')}`
+      : `A revised admit card (version ${doc.version}) is available for ${session.name}.`,
+    `/student/exams?sessionId=${encodeURIComponent(card.sessionId)}&tab=admit`,
+    'admit-card'
+  );
+  emitSync(blocked ? 'admitCard.revoked' : 'admitCard.published', { users: [card.rollno], roles: ['examCell', 'admin'] },
+    { resourceId: doc._id, version: doc.version });
+  return doc;
+}
+
 export async function reissueAdmit(req, res) {
   try {
     const { sessionId, rollno } = req.body;
+    if (!sessionId || !rollno) return res.status(400).json({ message: 'Session and roll number are required' });
     const current = await AdmitCard.findOne({ rollno, sessionId }).sort({ version: -1 }).lean();
     if (!current) return res.status(404).json({ message: 'No issued card to reissue' });
     const [session, student, settings] = await Promise.all([
@@ -360,38 +421,13 @@ export async function reissueAdmit(req, res) {
       getSettings()
     ]);
     if (!session || !student) return res.status(404).json({ message: 'Session or student not found' });
+    if (!session.schedulePublished) return res.status(400).json({ message: 'Publish the date sheet before issuing cards' });
     const registration = await ExamRegistration.findOne({ rollno, sessionId }).lean();
-    const { papers, snapshot } = await cardContent(student, session, registration, settings);
-    await AdmitCard.updateMany(
-      { rollno, sessionId, version: { $lt: current.version } },
-      { $set: { status: 'Superseded' } }
-    );
-    await AdmitCard.updateOne({ _id: current._id }, { $set: { status: 'Superseded' } });
-    const doc = await AdmitCard.create({
-      rollno,
-      name: student.name,
-      courseId: student.courseId,
-      semesterId: session.semesterId,
-      sessionId,
-      version: current.version + 1,
-      status: 'Reissued',
-      holdReason: '',
-      papers,
-      snapshot,
-      issuedBy: req.user.identifier,
-      issuedAt: new Date(),
-      registrationId: registration?._id || null
-    });
-    await notify(
-      rollno,
-      'Admit card reissued',
-      `A revised admit card (version ${doc.version}) is available for ${session.name}.`,
-      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
-      'admit-card'
-    );
-    emitSync('admitCard.published', { users: [rollno], roles: ['examCell', 'admin'] },
-      { resourceId: doc._id, version: doc.version });
-    res.status(201).json(doc);
+    if (!registration || registration.status !== 'Approved') {
+      return res.status(400).json({ message: 'The exam form is not approved yet' });
+    }
+    const blockers = await eligibilityBlockers(student, settings);
+    res.status(201).json(await reissueCard(current, req.user.identifier, { blockers }));
   } catch (error) {
     sendError(res, error, 'Could not reissue admit card');
   }
@@ -430,6 +466,25 @@ export async function admitCardPdf(req, res) {
     if (!sessionId) return res.status(400).json({ message: 'sessionId is required' });
     const rollno = req.user.role === 'student' ? req.user.identifier : String(req.query.rollno || '').trim();
     if (!rollno) return res.status(400).json({ message: 'rollno is required' });
+
+    // A stored available card is not enough: the student must still qualify
+    // today. This closes the direct-URL path around holds and eligibility.
+    if (req.user.role === 'student') {
+      const [student, session, settings] = await Promise.all([
+        loadStudent(rollno),
+        ExamSession.findOne({ sessionId }).lean(),
+        getSettings()
+      ]);
+      if (!student) return res.status(404).json({ message: 'Student not found' });
+      const registration = await ExamRegistration.findOne({ rollno, sessionId }).lean();
+      const state = await admitStateFor(student, session, registration, settings);
+      if (state.status === 'On hold') {
+        return res.status(409).json({ message: `Admit card is on hold: ${state.reasons[0] || 'contact the Exam Cell'}` });
+      }
+      if (!['Available', 'Reissued'].includes(state.status)) {
+        return res.status(404).json({ message: state.reasons[0] || 'No issued admit card is available' });
+      }
+    }
 
     const card = await AdmitCard.findOne({ rollno, sessionId, status: { $in: ['Available', 'Reissued'] } })
       .sort({ version: -1 }).lean();
@@ -492,15 +547,24 @@ export async function reviewCorrection(req, res) {
     if (!['Approved', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'Decision must be Approved or Rejected' });
     }
-    const doc = await AdmitCardCorrection.findByIdAndUpdate(req.params.id, {
-      $set: {
-        status,
-        remark: String(remark || '').trim(),
-        reviewedBy: req.user.identifier,
-        reviewedAt: new Date()
-      }
-    }, { new: true, runValidators: true }).lean();
-    if (!doc) return res.status(404).json({ message: 'Correction request not found' });
+    const doc = await AdmitCardCorrection.findOneAndUpdate(
+      { _id: req.params.id, status: 'Pending' },
+      {
+        $set: {
+          status,
+          remark: String(remark || '').trim(),
+          reviewedBy: req.user.identifier,
+          reviewedAt: new Date()
+        }
+      },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!doc) {
+      const exists = await AdmitCardCorrection.exists({ _id: req.params.id });
+      return res.status(exists ? 409 : 404).json({
+        message: exists ? 'This correction request is already decided' : 'Correction request not found'
+      });
+    }
 
     if (status === 'Approved') {
       const card = await AdmitCard.findOne({ rollno: doc.rollno, sessionId: doc.sessionId }).sort({ version: -1 }).lean();
@@ -529,36 +593,10 @@ export async function reviewCorrection(req, res) {
 }
 
 async function reissueInternal(card, actor) {
-  const [session, student, settings] = await Promise.all([
-    ExamSession.findOne({ sessionId: card.sessionId }).lean(),
-    loadStudent(card.rollno),
-    getSettings()
-  ]);
-  if (!session || !student) return;
-  const registration = await ExamRegistration.findOne({ rollno: card.rollno, sessionId: card.sessionId }).lean();
-  const { papers, snapshot: fresh } = await cardContent(student, session, registration, settings);
-  // Approved corrections override the values taken from the student record.
-  const snapshot = { ...fresh, ...(card.snapshot || {}) };
-  await AdmitCard.updateMany({ rollno: card.rollno, sessionId: card.sessionId }, { $set: { status: 'Superseded' } });
-  await AdmitCard.create({
-    rollno: card.rollno,
-    name: student.name,
-    courseId: student.courseId,
-    semesterId: session.semesterId,
-    sessionId: card.sessionId,
-    version: card.version + 1,
-    status: 'Reissued',
-    holdReason: '',
-    papers,
-    snapshot,
-    issuedBy: actor,
-    issuedAt: new Date(),
-    registrationId: registration?._id || null
-  });
-  await notify(
-    card.rollno,
-    'Admit card reissued',
-    `A revised admit card (version ${card.version + 1}) is available after your correction was approved.`,
-    `/student/exams?sessionId=${encodeURIComponent(card.sessionId)}&tab=admit`
-  );
+  const [student, settings] = await Promise.all([loadStudent(card.rollno), getSettings()]);
+  if (!student) return null;
+  const blockers = await eligibilityBlockers(student, settings);
+  // Approved corrections override the values taken from the student record and
+  // stay on the record even if the card is now held for another reason.
+  return reissueCard(card, actor, { blockers, preserveSnapshot: true });
 }
