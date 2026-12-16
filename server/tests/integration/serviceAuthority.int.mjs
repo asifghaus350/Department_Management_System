@@ -85,10 +85,10 @@ describe('Fees, exams & documents authority', () => {
   test('College Admin grants Accounts access with a whitelist of settings', async () => {
     const granted = await call('POST', '/api/admin/authority/fees', {
       token: tokens.admin,
-      json: { identifier: 'staff', name: 'Accounts & Exam Staff', appointmentRef: 'APPT-ACC-7', permittedSettings: ['lateFinePerDay'], grantedBy: 'Chairman' }
+      json: { identifier: 'staff', name: 'Accounts & Exam Staff', appointmentRef: 'APPT-ACC-7', permittedSettings: ['feePaymentInfo', 'lateFinePerDay'], grantedBy: 'Chairman' }
     });
     assert.equal(granted.status, 200, JSON.stringify(granted.data));
-    assert.deepEqual(granted.data.permittedSettings, ['lateFinePerDay']);
+    assert.deepEqual(granted.data.permittedSettings, ['feePaymentInfo', 'lateFinePerDay']);
     const login = await call('POST', '/api/auth/login', { json: { usertype: 'admin', username: 'staff', password: 'pass1234' } });
     assert.deepEqual(login.data.user.roles.map((r) => r.role).sort(), ['accounts', 'admin']);
     tokens.staff = login.data.token;
@@ -103,14 +103,24 @@ describe('Fees, exams & documents authority', () => {
     assert.equal(settings.status, 200);
 
     const allowed = await call('PUT', '/api/accounts/settings', {
-      token: tokens.staff, json: { lateFinePerDay: 50, note: 'Accounts update' }
+      token: tokens.staff, json: { feePaymentInfo: 'Pay at the Accounts counter, 10:00–16:00', note: 'Accounts update' }
     });
     assert.equal(allowed.status, 200, JSON.stringify(allowed.data));
+    assert.equal(allowed.data.feePaymentInfo, 'Pay at the Accounts counter, 10:00–16:00');
     const denied = await call('PUT', '/api/accounts/settings', {
       token: tokens.staff, json: { maxLateFine: 500 }
     });
     assert.equal(denied.status, 403);
     assert.match(denied.data.message, /Not permitted/i);
+    // Permitted by the College Admin but not a real institution setting: the
+    // request must be refused instead of reporting a no-op as success.
+    const unsupported = await call('PUT', '/api/accounts/settings', {
+      token: tokens.staff, json: { lateFinePerDay: 50 }
+    });
+    assert.equal(unsupported.status, 400, JSON.stringify(unsupported.data));
+    assert.match(unsupported.data.message, /Not an editable setting/i);
+    const fresh = await call('GET', '/api/accounts/settings', { token: tokens.staff });
+    assert.ok(!('lateFinePerDay' in fresh.data) || fresh.data.lateFinePerDay === 0);
     const audit = await AuditLog.findOne({ action: 'accounts-fee-settings' }).lean();
     assert.equal(audit.actingRole, 'accounts');
   });
@@ -148,6 +158,30 @@ describe('Fees, exams & documents authority', () => {
     const queue = await call('GET', '/api/accounts/complaints?queue=Technical', { token: tokens.staff });
     assert.equal(queue.data.length, 1);
     assert.equal((await AuditLog.countDocuments({ action: 'route-fee-complaint' })), 1);
+  });
+
+  test('re-routing keeps the verification state, and a closed complaint cannot be reopened', async () => {
+    const complaint = await FeeComplaint.findOne({ reference: 'FC-1' }).lean();
+    const rerouted = await call('PUT', `/api/accounts/complaints/${complaint._id}/route`, {
+      token: tokens.staff, json: { queue: 'Accounts' }
+    });
+    assert.equal(rerouted.status, 200, JSON.stringify(rerouted.data));
+    assert.equal(rerouted.data.verification, 'In verification', 'a route without a new verification state keeps the old one');
+    assert.equal(rerouted.data.status, 'In review');
+
+    const closed = await call('PUT', `/api/fees/complaints/${complaint._id}`, {
+      token: tokens.admin, json: { status: 'Resolved', response: 'Verification completed' }
+    });
+    assert.equal(closed.status, 200, JSON.stringify(closed.data));
+    const before = await AuditLog.countDocuments({ action: 'route-fee-complaint' });
+    const again = await call('PUT', `/api/accounts/complaints/${complaint._id}/route`, {
+      token: tokens.staff, json: { queue: 'Technical', status: 'In review' }
+    });
+    assert.equal(again.status, 409, 'a resolved complaint must not be silently reopened');
+    assert.equal((await AuditLog.countDocuments({ action: 'route-fee-complaint' })), before);
+    const stored = await FeeComplaint.findById(complaint._id).lean();
+    assert.equal(stored.status, 'Resolved');
+    assert.equal(stored.queue, 'Accounts');
   });
 
   test('approved exam session and designated Exam Cell actions; internal marks stay with faculty', async () => {

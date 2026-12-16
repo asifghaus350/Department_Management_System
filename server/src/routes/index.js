@@ -505,7 +505,7 @@ router.put('/fees/complaints/:id', admin, respondFeeComplaint);
 router.get('/results/me', student, myResults);
 router.get('/results/me/:semesterId/pdf', student, resultMarksheetPdf);
 router.get('/results/overview', admin, resultOverview);
-router.get('/results/scheme/:semesterId', requireRole('admin', 'faculty'), getScheme);
+router.get('/results/scheme/:semesterId', requireRole('admin', 'faculty', 'examCell'), getScheme);
 router.put('/results/scheme/:semesterId', admin, saveScheme);
 router.post('/results/publish/:semesterId', preferRole('examCell'), requireRole('admin', 'examCell'), publishResults);
 router.get('/marks/subjects', faculty, facultyMarkSubjects);
@@ -710,6 +710,7 @@ router.put('/dean/results/:id/decision', ...deanPublish, decideResultApproval);
 
 // Exam Cell — external marks entry and final result publication
 router.post('/exam-cell/results/external-marks', examOffice, enterExternalMarks);
+router.get('/exam-cell/results/revaluation-requests', examOffice, listRevaluationRequests);
 // Acting role matters here: an employee holding both College Admin and Exam Cell
 // must publish through the Exam Cell authority, and the audit records that role.
 router.post('/exam-cell/results/finalize/:semesterId', preferRole('examCell'), examOffice, finalizeResults);

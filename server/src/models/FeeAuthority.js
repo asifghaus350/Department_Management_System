@@ -8,7 +8,7 @@ const feeAuthoritySchema = new mongoose.Schema(
     identifier: { type: String, required: true, trim: true },
     permittedSettings: {
       type: [String],
-      default: ['lateFinePerDay', 'maxLateFine', 'feePaymentInfo']
+      default: ['feePaymentInfo']
     },
     allowedActions: {
       type: [String],

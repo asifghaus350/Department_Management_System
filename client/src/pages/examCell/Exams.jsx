@@ -415,7 +415,9 @@ function CorrectionPanel({ sessionId, setDecision }) {
           { key: 'reason', label: 'Reason', render: (r) => <span className="muted-sm">{r.reason}</span> },
           { key: 'document', label: 'Document', render: (r) => r.document ? <a href={r.document} target="_blank" rel="noreferrer">View</a> : '—' },
           { key: 'status', label: 'Status', render: (r) => <span className={`badge ${r.status === 'Approved' ? 'success' : r.status === 'Rejected' ? 'danger' : 'warning'}`}>{r.status}</span> },
-          { key: 'actions', label: 'Review', render: (r) => <button className="btn small ghost" onClick={() => setDecision({ kind: 'correction', id: r._id, label: `${r.reference} · ${r.field}` })}>Decide</button> }
+          { key: 'actions', label: 'Review', render: (r) => (r.status === 'Pending'
+            ? <button className="btn small ghost" onClick={() => setDecision({ kind: 'correction', id: r._id, label: `${r.reference} · ${r.field}` })}>Decide</button>
+            : <span className="muted-sm">Decided</span>) }
         ]}
       />
     </Card>

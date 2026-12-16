@@ -19,6 +19,7 @@ import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
+import { storePublication } from '../services/resultPublication.js';
 import { inDepartment } from '../middleware/hodAccess.js';
 import DeanPermission from '../models/DeanPermission.js';
 import ResultApproval from '../models/ResultApproval.js';
@@ -957,22 +958,17 @@ export async function publishInternalResults(req, res) {
         });
       });
       const prev = await ResultPublication.findOne({ semesterId }).lean();
-      await ResultPublication.findOneAndUpdate(
-        { semesterId },
-        {
-          $set: {
+      await storePublication({
             semesterId,
             version: (prev?.version || 0) + 1,
             scope: 'internal',
             publishedBy: req.user.identifier,
             publishedAt: new Date(),
             rows,
-            previousVersion: prev?.version || null
-          }
-        },
-        { upsert: true, new: true }
-      );
+            schemeSnapshot: { components: scheme, passPercent: doc.passPercent }
+      }, prev);
     }
+    if (!value) await ResultPublication.updateOne({ semesterId, scope: 'internal' }, { $set: { published: false } });
 
     res.json({ ...doc, message: value ? 'Internal results published' : 'Internal results unpublished' });
   } catch (error) {

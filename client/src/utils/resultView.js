@@ -63,7 +63,7 @@ export const subjectOf = (row, components) => {
   const parts = asArray(row?.parts);
   const partMap = asObject(parts);
   const withheld = Boolean(row?.withheld) || /withheld/i.test(String(row?.status || ''));
-  const pending = Boolean(row?.pending) || row?.status === 'Pending External' || row?.status === 'Result Awaited';
+   const pending = Boolean(row?.pending) || /^Pending/.test(row?.status || '') || row?.status === 'Result Awaited';
   const absent = Boolean(row?.absent);
   // Published internal marks stay visible even while the external result is
   // awaited — only withheld results hide marks entirely.
@@ -84,7 +84,7 @@ export const subjectOf = (row, components) => {
     parts: components.map((c) => {
       const source = partMap[c.key] ?? parts.find((p) => p.key === c.key);
       const raw = source && typeof source === 'object' ? (source.score ?? source.value) : source;
-      return { ...c, score: withheld || pending ? null : asNumber(raw) };
+      return { ...c, score: withheld ? null : asNumber(raw) };
     }),
     credits: asNumber(row?.credits) ?? 0,
     internal,

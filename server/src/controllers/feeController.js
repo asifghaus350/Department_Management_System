@@ -260,9 +260,13 @@ export async function myFees(req, res) {
 // POST /api/fees/payments (admin) — a payment received and verified at the counter / bank
 export async function recordPayment(req, res) {
   try {
-    const { rollno, amount, mode, reference = '', paidAt, note = '', semesterId } = req.body;
-    if (!rollno || !amount || !mode) {
+    const { rollno, mode, reference = '', paidAt, note = '', semesterId } = req.body;
+    const amount = Number(req.body.amount);
+    if (!rollno || !mode) {
       return res.status(400).json({ message: 'Roll number, amount and mode are required' });
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Amount must be more than 0' });
     }
     if (!OFFLINE_MODES.includes(mode)) return res.status(400).json({ message: 'Invalid payment mode' });
     const student = await Student.findOne(collegeStudentQuery(req, rollno)).lean();
@@ -271,11 +275,18 @@ export async function recordPayment(req, res) {
     if (!target) return res.status(400).json({ message: 'Student has no semester set' });
 
     // Re-posting the same counter entry (double click / retry) must not create
-    // a second Success row, receipt or balance change.
+    // a second Success row, receipt or balance change. A bank reference is
+    // unique across students too, so it is checked without the roll number.
     const cleanRef = String(reference).trim();
     if (cleanRef) {
-      const duplicate = await FeePayment.findOne({ rollno, reference: cleanRef, status: 'Success', source: 'offline' }).lean();
-      if (duplicate) return res.status(409).json({ message: 'This payment reference is already recorded', payment: duplicate });
+      const duplicate = await FeePayment.findOne({
+        reference: cleanRef,
+        status: { $in: ['Success', 'Pending'] },
+        source: 'offline'
+      }).lean();
+      if (duplicate) {
+        return res.status(409).json({ message: 'This payment reference is already recorded', payment: duplicate });
+      }
     }
 
     const doc = await FeePayment.create({
@@ -283,11 +294,10 @@ export async function recordPayment(req, res) {
       semesterId: target,
       reference: cleanRef,
       courseId: student.courseId,
-      amount: Number(amount),
+      amount,
       mode,
       source: 'offline',
       attemptRef: newAttemptRef(),
-      reference,
       note,
       paidAt: paidAt ? new Date(paidAt) : new Date(),
       receiptNo: newReceiptNo(),
@@ -739,7 +749,9 @@ export async function reportOfflinePayment(req, res) {
     if (reference.length < 4) return res.status(400).json({ message: 'Enter the transaction / UTR / DD number' });
     const student = await Student.findOne({ rollno: req.user.identifier }).lean();
     if (!student?.semesterId) return res.status(404).json({ message: 'Student not found' });
-    const duplicate = await FeePayment.exists({ rollno: student.rollno, reference, status: { $in: ['Pending', 'Success'] } });
+    // A bank/UTR reference identifies one real payment. It cannot be claimed
+    // again, either by the same student or by somebody else.
+    const duplicate = await FeePayment.exists({ reference, status: { $in: ['Pending', 'Success'] } });
     if (duplicate) return res.status(409).json({ message: 'A payment with this reference is already recorded' });
     const paidAt = req.body.paidOn ? new Date(req.body.paidOn) : new Date();
     if (Number.isNaN(paidAt.getTime()) || paidAt > new Date()) return res.status(400).json({ message: 'Invalid payment date' });

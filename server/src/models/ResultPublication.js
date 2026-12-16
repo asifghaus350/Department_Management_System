@@ -10,6 +10,11 @@ const resultPublicationSchema = new mongoose.Schema(
     syllabusVersion: { type: String, trim: true, default: '' },
     version: { type: Number, default: 1 },
     scope: { type: String, enum: ['internal', 'final'], default: 'internal' },
+    published: { type: Boolean, default: true },
+    sessionId: { type: String, default: '' },
+    schemeSnapshot: mongoose.Schema.Types.Mixed,
+    // Prior snapshots are appended atomically with replacement of the effective version.
+    revisions: { type: [mongoose.Schema.Types.Mixed], default: [] },
     publishedBy: { type: String, trim: true },
     publishedAt: { type: Date, default: Date.now },
     // Per-student published rows — the single source of truth for the result
@@ -20,6 +25,9 @@ const resultPublicationSchema = new mongoose.Schema(
       name: String,
       subjectId: String,
       subjectName: String,
+      credits: Number,
+      points: Number,
+      type: { type: String },
       marks: Number,
       max: Number,
       percentage: Number,

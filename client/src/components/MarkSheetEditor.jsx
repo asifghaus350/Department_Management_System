@@ -44,7 +44,8 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
   if (!data) return null;
 
   const { scheme, status, locked, subject } = data;
-  const max = scheme.components.reduce((n, c) => n + c.max, 0);
+  const components = scheme.components.filter((c) => isAdmin || !/external|end|final/i.test(c.key));
+  const max = components.reduce((n, c) => n + c.max, 0);
   const readOnly = (locked && !isAdmin) || conflict;
 
   const setScore = (i, key, value) => {
@@ -58,20 +59,23 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
     dirtyRef.current = true;
   };
 
-  const invalid = (c, v) => v !== '' && (Number.isNaN(Number(v)) || Number(v) < 0 || Number(v) > c.max);
-  const totalOf = (r) => scheme.components.reduce((n, c) => n + (Number(r.scores[c.key]) || 0), 0);
-  const filled = rows.filter((r) => r.absent || scheme.components.every((c) => r.scores[c.key] !== '')).length;
+  const invalid = (c, v) => v !== '' && (!Number.isFinite(Number(v)) || !Number.isInteger(Number(v)) || Number(v) < 0 || Number(v) > c.max);
+  const totalOf = (r) => components.reduce((n, c) => n + (Number(r.scores[c.key]) || 0), 0);
+  const filled = rows.filter((r) => r.absent || components.every((c) => r.scores[c.key] !== '' && !invalid(c, r.scores[c.key]))).length;
+  const invalidRows = rows.some((r) => !r.absent && components.some((c) => invalid(c, r.scores[c.key])));
 
   const save = async (submit) => {
-    if (conflict) return;
+    if (conflict || busy || invalidRows) return;
     setBusy(true);
     setMessage('');
     setErrorMessage('');
     try {
       const { data: res } = await api.put(`/api/marks/${encodeURIComponent(subjectId)}${query ? `?${query}` : ''}`, {
         submit,
+        revision: data.revision,
         ...context,
-        entries: rows.map((r) => ({ rollno: r.rollno, absent: r.absent, scores: r.scores }))
+        entries: rows.map((r) => ({ rollno: r.rollno, absent: r.absent,
+          scores: Object.fromEntries(components.map((c) => [c.key, r.scores[c.key]])) }))
       });
       setMessage(res.message);
       dirtyRef.current = false;
@@ -91,7 +95,7 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
         <div>
           <strong>{subject.name}</strong> <span className="pt-code">{subject.subjectId}</span>
           <div className="muted-sm">
-            {scheme.components.map((c) => `${c.name} ${c.max}`).join(' + ')} = {max} · pass {scheme.passPercent}%
+            {components.map((c) => `${c.name} ${c.max}`).join(' + ')} = {max} · Whole-number marks
           </div>
         </div>
         <span className="spacer" />
@@ -138,7 +142,7 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
               <tr>
                 <th>Roll no</th>
                 <th>Name</th>
-                {scheme.components.map((c) => <th key={c.key} style={{ textAlign: 'center' }}>{c.name}<br /><span className="muted-sm">/ {c.max}</span></th>)}
+                {components.map((c) => <th key={c.key} style={{ textAlign: 'center' }}>{c.name}<br /><span className="muted-sm">/ {c.max}</span></th>)}
                 <th style={{ textAlign: 'center' }}>Total<br /><span className="muted-sm">/ {max}</span></th>
                 <th style={{ textAlign: 'center' }}>Absent</th>
               </tr>
@@ -150,23 +154,25 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
                 <tr key={r.rollno} className={r.absent ? 'pt-absent' : ''}>
                   <td className="mono">{r.rollno}</td>
                   <td>{r.name}</td>
-                  {scheme.components.map((c) => (
+                  {components.map((c) => (
                     <td key={c.key} style={{ textAlign: 'center' }}>
                       <input
                         className={`pt-table-input ${invalid(c, r.scores[c.key]) ? 'bad' : ''}`}
                         type="number"
                         min="0"
                         max={c.max}
-                        step="0.5"
+                        step="1"
+                        aria-label={`${r.rollno} ${c.name}`}
+                        aria-invalid={invalid(c, r.scores[c.key])}
                         value={r.scores[c.key]}
-                        disabled={readOnly || r.absent}
+                        disabled={readOnly || busy || r.absent}
                         onChange={(e) => setScore(i, c.key, e.target.value)}
                       />
                     </td>
                   ))}
                   <td style={{ textAlign: 'center' }}><strong>{r.absent ? 'AB' : totalOf(r)}</strong></td>
                   <td style={{ textAlign: 'center' }}>
-                    <input type="checkbox" checked={r.absent} disabled={readOnly} onChange={(e) => setAbsent(i, e.target.checked)} />
+                    <input type="checkbox" aria-label={`${r.rollno} absent`} checked={r.absent} disabled={readOnly || busy} onChange={(e) => setAbsent(i, e.target.checked)} />
                   </td>
                 </tr>
               ))}
@@ -179,7 +185,7 @@ export default function MarkSheetEditor({ subjectId, context = {}, isAdmin = fal
       {!readOnly && rows.length > 0 && (
         <div className="form-actions" style={{ marginTop: 14 }}>
           {dirty && <span className="muted-sm" style={{ marginRight: 'auto' }}>Unsaved changes</span>}
-          <button className="btn ghost" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save draft'}</button>
+          <button className="btn ghost" disabled={busy || invalidRows} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save draft'}</button>
           {(!isAdmin || status !== 'Submitted') && (
             <button
               className="btn primary"

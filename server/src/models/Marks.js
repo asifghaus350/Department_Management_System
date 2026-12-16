@@ -32,7 +32,7 @@ const marksSchema = new mongoose.Schema(
     // Status tracking
     status: {
       type: String,
-      enum: ['Entered', 'Pending External', 'Complete', 'Published', 'Withheld', 'Absent'],
+      enum: ['Entered', 'Pending External', 'Pending Internal', 'Complete', 'Published', 'Withheld', 'Absent'],
       default: 'Entered'
     },
     // For revaluation / rechecking
@@ -43,6 +43,9 @@ const marksSchema = new mongoose.Schema(
       status: { type: String, enum: ['None', 'Applied', 'In Progress', 'Revised'], default: 'None' },
       revisedAt: { type: Date, default: null }
     },
+    revisedMarks: Number,
+    revisedPercentage: Number,
+    revisedGrade: String,
     uploadedBy: { type: String, trim: true }
   },
   { timestamps: true }

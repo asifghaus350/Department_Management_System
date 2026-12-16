@@ -77,6 +77,7 @@ import AdminPlacements from './pages/admin/Placements';
 import AdminProjects from './pages/admin/Projects';
 import AdminServices from './pages/admin/Services';
 import ExamCellExams from './pages/examCell/Exams';
+import ExamCellResults from './pages/examCell/Results';
 
 import FacultyDashboard from './pages/faculty/Dashboard';
 import FacultyAttendance from './pages/faculty/Attendance';
@@ -218,6 +219,7 @@ export default function App() {
 
       <Route path="/exam-cell" element={<ProtectedRoute roles={['examCell']}><Layout role="examCell" /></ProtectedRoute>}>
         <Route index element={<ExamCellExams />} />
+        <Route path="results" element={<ExamCellResults />} />
         <Route path="service-authority" element={<FeesExamsAuthority />} />
       </Route>
 
