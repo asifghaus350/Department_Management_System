@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import Admin from '../models/Admin.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
 import ExamCell from '../models/ExamCell.js';
@@ -10,6 +11,27 @@ import { crudHandlers, sendError } from '../utils/crud.js';
 import RoleAssignment from '../models/RoleAssignment.js';
 import ApprovalRule from '../models/ApprovalRule.js';
 import { collegeOf, recordAuthority } from '../utils/authority.js';
+
+const MODELS = {
+  admin: Admin,
+  student: Student,
+  faculty: Faculty,
+  hod: Hod,
+  dean: Dean,
+  examCell: ExamCell
+};
+const SENSITIVE = ['admin', 'dean', 'hod', 'examCell'];
+
+function guard(req, role, identifier, appointmentRef) {
+  if (String(identifier || '').trim() === req.user.identifier) {
+    return { status: 403, message: 'You cannot grant or change roles on your own account' };
+  }
+  if (!MODELS[role]) return { status: 400, message: 'Invalid role' };
+  if (SENSITIVE.includes(role) && String(appointmentRef || '').trim().length < 4) {
+    return { status: 400, message: `Role ${role} needs an authorised appointment / approval reference` };
+  }
+  return null;
+}
 
 export const hods = crudHandlers(Hod, 'hodId');
 export const deans = crudHandlers(Dean, 'deanId');
@@ -25,6 +47,9 @@ export async function createHod(req, res) {
     if (!hodId || !password || !departmentId) {
       return res.status(400).json({ message: 'hodId, password and departmentId are required' });
     }
+    // Sensitive role: must not self-grant and needs appointment reference
+    const blocked = guard(req, 'hod', hodId, req.body.appointmentRef);
+    if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     const doc = await Hod.create({
       ...req.body, collegeId: req.collegeId || 'MAIN',
       password: await bcrypt.hash(password, 10)
@@ -169,6 +194,9 @@ export async function createDean(req, res) {
     if (!deanId || !password) {
       return res.status(400).json({ message: 'deanId and password are required' });
     }
+    // Sensitive role: must not self-grant and needs appointment reference
+    const blocked = guard(req, 'dean', deanId, req.body.appointmentRef);
+    if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     const doc = await Dean.create({
       ...req.body, collegeId: req.collegeId || 'MAIN',
       password: await bcrypt.hash(password, 10)
@@ -204,6 +232,9 @@ export async function createExamCell(req, res) {
     if (!examCellId || !password) {
       return res.status(400).json({ message: 'examCellId and password are required' });
     }
+    // Sensitive role: must not self-grant and needs appointment reference
+    const blocked = guard(req, 'examCell', examCellId, req.body.appointmentRef);
+    if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     const doc = await ExamCell.create({
       ...req.body, collegeId: req.collegeId || 'MAIN',
       password: await bcrypt.hash(password, 10)

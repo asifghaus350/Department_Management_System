@@ -10,8 +10,8 @@ const adminSchema = new mongoose.Schema(
     accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
     activatedAt: { type: Date, default: Date.now },
     createdBy: { type: String, trim: true, default: '' },
-    phone: { type: String, trim: true },
-    photo: { type: String, trim: true }
+    passwordChanged: { type: Boolean, default: false },
+    phone: { type: String, trim: true }
   },
   { timestamps: true }
 );

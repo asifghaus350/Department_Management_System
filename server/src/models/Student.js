@@ -37,6 +37,12 @@ const studentSchema = new mongoose.Schema(
       default: 'Active'
     },
     accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
+    admissionRoute: {
+      type: String,
+      enum: ['fresh', 'lateral', 'transfer', 'entrance'],
+      default: 'fresh'
+    },
+    entranceExam: { type: String, trim: true }
     activatedAt: { type: Date, default: Date.now },
     // Earlier placements (semester / section / lab group), kept on promotion or transfer
     // so the old academic record stays reachable.
@@ -61,7 +67,8 @@ const studentSchema = new mongoose.Schema(
       fees: { type: Boolean, default: true },
       requests: { type: Boolean, default: true },
       email: { type: Boolean, default: false },
-      sms: { type: Boolean, default: false }
+      sms: { type: Boolean, default: false },
+      passwordChanged: { type: Boolean, default: false }
     }
   },
   { timestamps: true }
