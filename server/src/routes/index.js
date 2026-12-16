@@ -132,7 +132,7 @@ import {
 } from '../controllers/academicController.js';
 import {
   actionable, assignSection, createInvitation, decideInvitation, acceptInvitation,
-  resolveImport, createActingAssignment, decideActingAssignment, auditTrail
+  resolveImport, createActingAssignment, decideActingAssignment, acceptActingAssignment, auditTrail
 } from '../controllers/adminOperationsController.js';
 import {
   overview as setupOverview, getCollege, saveCollege, listSetup, createSetup,
@@ -305,6 +305,7 @@ router.post('/invitations/:id/accept', acceptInvitation);
 router.put('/admin/imports/:id/resolve', admin, resolveImport);
 router.post('/admin/acting-assignments', admin, createActingAssignment);
 router.put('/admin/acting-assignments/:id/decision', admin, decideActingAssignment);
+router.post('/acting-assignments/:id/accept', acceptActingAssignment);
 router.get('/admin/audit', admin, auditTrail);
 
 // Profile change requests (approval workflow for sensitive fields)

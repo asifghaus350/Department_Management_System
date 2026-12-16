@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
+import Notification from '../models/Notification.js';
 import { sendError, crudHandlers } from '../utils/crud.js';
 
 const studentCrud = crudHandlers(Student, 'rollno');
@@ -92,26 +93,26 @@ export async function createStudent(req, res) {
       enrolledOn: now,
       password: await bcrypt.hash(password, 10)
     });
+    // Tell the HOD of the student's department about the new admission.
+    // A notification failure must not fail the enrolment itself.
+    if (doc.courseId) {
+      try {
+        await Notification.create({
+          title: 'New student admission',
+          message: `Student ${doc.rollno} (${doc.name || ''}) has been enrolled in ${doc.courseId} ${doc.semesterId || ''}.`.trim(),
+          audience: 'hod',
+          departmentId: doc.courseId,
+          category: 'general',
+          recordId: doc.rollno,
+          createdBy: req.user?.identifier || ''
+        });
+      } catch (notifyError) {
+        console.error('New admission notification failed:', notifyError.message);
+      }
+    }
     const result = doc.toObject();
     delete result.password;
     res.status(201).json(result);
-
-    // Notify the HOD of the student's department/school about the new admission
-    const student = doc;
-    const schoolId = student.schoolId || '';
-    const dean = await Dean.findOne({ schoolId }).select('deanId -_id').lean();
-    if (dean && dean.deanId) {
-      await Notification.create({
-        title: 'New Student Admission',
-        message: `Student ${student.rollno} (${student.name || ''}) has been enrolled in ${student.courseId || ''} ${student.semesterId || ''}.`,
-        audience: 'hod',
-        departmentId: student.departmentId || '',
-        category: 'admit-card',
-        link: `/admin/students/${student.rollno}`,
-        recordId: student.rollno,
-        createdBy: req.user?.identifier || ''
-      });
-    }
   } catch (error) {
     sendError(res, error, 'Could not create student');
   }
@@ -171,6 +172,7 @@ export async function createFaculty(req, res) {
     sendError(res, error, 'Could not create faculty');
   }
 }
+
 
 export async function updateFaculty(req, res) {
   try {

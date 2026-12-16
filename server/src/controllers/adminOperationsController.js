@@ -4,10 +4,10 @@ import ImportBatch from '../models/ImportBatch.js';
 import ActingAssignment from '../models/ActingAssignment.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import AuditLog from '../models/AuditLog.js';
+import RoleAssignment from '../models/RoleAssignment.js';
+import { ACCOUNT_MODELS } from '../middleware/auth.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
-
-const ADMIN_COLLEGE = collegeOf;
 
 const KINDS = ['sectionPending', 'staffInvitations', 'importRejections', 'profileCorrections', 'actingExpiring'];
 const AUTHORITY = {
@@ -18,18 +18,24 @@ const AUTHORITY = {
   actingExpiring: 'College Admin'
 };
 const collegeFilter = (college) => (college === 'MAIN' ? { $in: ['MAIN', ''] } : { $in: [college, 'MAIN', ''] });
-// Filter rows to the requesting admin's college where applicable.
-const filterByAdminCollege = (rows, kind) => {
-  // profileCorrections and sectionPending are already college-scoped via the query,
-  // but we ensure only the admin's college appears by cross-checking createdBy/collegeId.
-  if (kind === 'profileCorrections') {
-    return rows.filter((r) => String(r.createdBy || '') === ADMIN_COLlege || ADMIN_COLlege === 'MAIN');
-  }
-  if (kind === 'sectionPending') {
-    return rows.filter((r) => String(r.createdBy || '') === ADMIN_COLlege || ADMIN_COLlege === 'MAIN');
-  }
-  return rows;
-};
+// Records owned by exactly this college. Older records saved before collegeId
+// existed count as MAIN.
+const ownCollege = (college) => (college === 'MAIN' ? { $in: ['MAIN', '', null] } : college);
+
+// Profile correction requests carry no collegeId: keep those whose account
+// belongs to the admin's college.
+async function profileRequestsForCollege(rows, college) {
+  const byRole = {};
+  rows.forEach((r) => { (byRole[r.role] ||= []).push(r.userId); });
+  const allowed = new Set();
+  await Promise.all(Object.entries(byRole).map(async ([role, ids]) => {
+    const Model = ACCOUNT_MODELS[role];
+    if (!Model) return;
+    const owners = await Model.find({ _id: { $in: ids }, collegeId: ownCollege(college) }).select('_id').lean();
+    owners.forEach((o) => allowed.add(String(o._id)));
+  }));
+  return rows.filter((r) => allowed.has(String(r.userId)));
+}
 
 const title = (row, kind) => {
   if (kind === 'sectionPending') return `${row.name} (${row.rollno})`;
@@ -66,7 +72,7 @@ export async function actionable(req, res) {
       profileCorrections,
       actingExpiring
     ] = await Promise.all([
-      Student.find({ $or: [{ section: { $exists: false } }, { section: '' }] })
+      Student.find({ collegeId: ownCollege(college), $or: [{ section: { $exists: false } }, { section: '' }] })
         .select('rollno name courseId semesterId enrolmentStatus createdBy -_id').sort({ rollno: 1 }).lean(),
       StaffInvitation.find({ collegeId: scope, status: 'Invited', $or: [{ expiresAt: null }, { expiresAt: { $gte: now } }] })
         .sort({ invitedAt: -1 }).lean(),
@@ -79,18 +85,14 @@ export async function actionable(req, res) {
       }).sort({ until: 1 }).lean()
     ]);
 
-    // Filter rows to the requesting admin's college.
-    const sectionPendingF = filterByAdminCollege(sectionPending, 'sectionPending');
-    const profileCorrectionsF = filterByAdminCollege(profileCorrections, 'profileCorrections');
+    const profileCorrectionsF = await profileRequestsForCollege(profileCorrections, college);
 
     const importsWithRejections = importRejections
       .filter((row) => row.rejectedRows.some((r) => !r.resolved))
       .map((row) => ({ ...row, rejectedRows: row.rejectedRows.filter((r) => !r.resolved) }));
 
-    // Use college-filtered rows for profileCorrections and sectionPending;
-    // other kinds keep their full lists.
     const groups = {
-      sectionPending: sectionPendingF,
+      sectionPending,
       staffInvitations,
       importRejections: importsWithRejections,
       profileCorrections: profileCorrectionsF,
@@ -136,12 +138,8 @@ export async function assignSection(req, res) {
     const section = String(req.body.section || '').trim();
     if (!section) return res.status(400).json({ message: 'Section is required' });
     // College isolation: only admins from the same college may assign sections.
-    const adminCollege = ADMIN_COLlege;
-    const collegeFilter = (adminCollege === 'MAIN'
-      ? { collegeId: { $in: ['MAIN', ''] } }
-      : { collegeId: adminCollege });
     const student = await Student.findOneAndUpdate(
-      { rollno: req.params.rollno, ...collegeFilter },
+      { rollno: req.params.rollno, collegeId: ownCollege(collegeOf(req)) },
       { $set: { section, labGroup: String(req.body.labGroup || '').trim() } },
       { new: true, runValidators: true }
     ).lean();
@@ -343,51 +341,43 @@ export async function createActingAssignment(req, res) {
   }
 }
 
+const actingScope = (doc) => {
+  if (doc.role === 'dean') return { scopeType: 'school', scopeId: doc.schoolId || '' };
+  if (doc.role === 'hod') return { scopeType: 'department', scopeId: doc.departmentId || '' };
+  return { scopeType: 'college', scopeId: '' };
+};
+
+// Close the time-bound role that an acting assignment granted.
+const closeActingRole = (doc, status) => RoleAssignment.updateMany(
+  { appointmentRef: doc.reference, identifier: doc.identifier, role: doc.role, status: 'Active' },
+  { $set: { status, endDate: new Date() } }
+);
+
+// PUT /api/admin/acting-assignments/:id/decision — the admin revokes (cancels) an acting role.
 export async function decideActingAssignment(req, res) {
   try {
     const { decision, note } = req.body;
-    if (!['Accepted', 'Revoked'].includes(decision)) return res.status(400).json({ message: 'Invalid decision' });
-    const doc = await ActingAssignment.findById(req.params.id);
-    if (!doc) return res.status(404).json({ message: 'Acting assignment not found' });
-    if (decision === 'Accepted' && (doc.identifier !== req.user.identifier || doc.role !== req.user.role)) {
-      return res.status(403).json({ message: 'This assignment is for another account' });
+    if (decision !== 'Revoked') {
+      return res.status(400).json({ message: 'Only the acting person can accept; the admin can revoke' });
     }
-    if (decision === 'Revoked' && !['Active', 'Accepted'].includes(doc.status)) {
+    const doc = await ActingAssignment.findOne({ _id: req.params.id, collegeId: ownCollege(collegeOf(req)) });
+    if (!doc) return res.status(404).json({ message: 'Acting assignment not found' });
+    if (!['Active', 'Accepted'].includes(doc.status)) {
       return res.status(409).json({ message: 'This assignment is already closed' });
     }
-    // When accepted, create a time-bound RoleAssignment that grants the role
-    // until the acting assignment's expiry date. This is the real authority;
-    // it will be revoked when the acting assignment ends or is cancelled.
-    if (decision === 'Accepted') {
-      const startDate = doc.from || new Date();
-      const endDate = doc.until;
-      await RoleAssignment.create({
-        collegeId: doc.collegeId,
-        identifier: doc.identifier,
-        userId: doc._id.toString(),
-        name: doc.name,
-        role: doc.role,
-        scopeType: roleScopeType(doc.role, doc.departmentId, doc.schoolId),
-        startDate: startDate,
-        endDate: endDate,
-        status: 'Active',
-        appointmentRef: doc.reference,
-        grantedBy: req.user.identifier,
-        reason: doc.reason || 'Acting assignment accepted',
-        createdBy: req.user.identifier
-      });
-    }
-    doc.status = decision;
-    if (decision === 'Accepted') { doc.acceptedBy = req.user.identifier; doc.acceptedAt = new Date(); }
-    else { doc.revokedBy = req.user.identifier; doc.revokedAt = new Date(); }
+    const fromStatus = doc.status;
+    doc.status = 'Revoked';
+    doc.revokedBy = req.user.identifier;
+    doc.revokedAt = new Date();
     await doc.save();
+    await closeActingRole(doc, 'Revoked');
     await recordAuthority(req, {
-      action: `acting-${decision.toLowerCase()}`,
+      action: 'acting-revoked',
       entityType: 'ActingAssignment',
       entityId: doc.reference,
-      decisionBy: decision === 'Revoked' ? req.user.identifier : doc.assignedBy,
-      fromStatus: 'Active',
-      toStatus: decision,
+      decisionBy: req.body.authority || req.user.identifier,
+      fromStatus,
+      toStatus: 'Revoked',
       comment: note || '',
       departmentId: doc.departmentId
     });
@@ -397,11 +387,55 @@ export async function decideActingAssignment(req, res) {
   }
 }
 
-// Helper: determine scopeType for a role.
-function roleScopeType(role, departmentId, schoolId) {
-  if (role === 'dean') return { scopeType: 'school', scopeId: schoolId || '' };
-  if (role === 'hod') return { scopeType: 'department', scopeId: departmentId || '' };
-  return { scopeType: 'college', scopeId: '' };
+// POST /api/acting-assignments/:id/accept — the acting person takes up the role.
+// Acceptance creates a time-bound RoleAssignment that gives real authority
+// until the assignment's end date (or until the admin revokes it).
+export async function acceptActingAssignment(req, res) {
+  try {
+    const doc = await ActingAssignment.findById(req.params.id);
+    if (!doc) return res.status(404).json({ message: 'Acting assignment not found' });
+    if (doc.identifier !== req.user.identifier) {
+      return res.status(403).json({ message: 'This assignment is for another account' });
+    }
+    if (doc.status !== 'Active') return res.status(409).json({ message: `This assignment is ${doc.status.toLowerCase()}` });
+    if (new Date(doc.until) <= new Date()) {
+      doc.status = 'Expired';
+      await doc.save();
+      return res.status(410).json({ message: 'This assignment has expired' });
+    }
+    await RoleAssignment.create({
+      collegeId: doc.collegeId,
+      identifier: doc.identifier,
+      userId: String(req.user.id || ''),
+      name: doc.name || req.user.name || '',
+      role: doc.role,
+      ...actingScope(doc),
+      startDate: doc.from || new Date(),
+      endDate: doc.until,
+      status: 'Active',
+      appointmentRef: doc.reference,
+      grantedBy: doc.assignedBy || '',
+      reason: doc.reason || 'Acting assignment accepted',
+      createdBy: req.user.identifier
+    });
+    doc.status = 'Accepted';
+    doc.acceptedBy = req.user.identifier;
+    doc.acceptedAt = new Date();
+    await doc.save();
+    await recordAuthority(req, {
+      action: 'acting-accepted',
+      entityType: 'ActingAssignment',
+      entityId: doc.reference,
+      decisionBy: doc.assignedBy,
+      fromStatus: 'Active',
+      toStatus: 'Accepted',
+      comment: `Accepted by ${req.user.identifier}`,
+      departmentId: doc.departmentId
+    });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not accept acting assignment');
+  }
 }
 
 // GET /api/admin/audit — decision authority vs. system entry, for every action.

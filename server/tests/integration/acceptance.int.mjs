@@ -243,6 +243,9 @@ describe('1. HOD allocation + published timetable (section A / lab A2)', () => {
     });
     assert.equal(lab.status, 201);
     ids.labSlot = lab.data._id;
+    // Admin-entered slots are drafts until the HOD publishes them.
+    const labPublished = await call('POST', `/api/hod/timetable/${ids.labSlot}/publish`, { token: tokens.hod });
+    assert.equal(labPublished.status, 200, JSON.stringify(labPublished.data));
     await call('POST', '/api/timetable', {
       token: tokens.admin,
       json: { semesterId: S3, courseId: 'CSE', subjectId: 'OS', day: 'WEDNESDAY', time: '10:00 AM - 11:00 AM', roomno: '305', section: 'B' }
@@ -695,10 +698,14 @@ describe('9. Semester promotion: new timetable, old receipts and results stay ac
     });
     assert.equal(bad.status, 404);
 
-    await call('POST', '/api/timetable', {
+    const s4Slot = await call('POST', '/api/timetable', {
       token: tokens.admin,
       json: { semesterId: S4, courseId: 'CSE', subjectId: 'SE', day: 'MONDAY', time: '11:00 AM - 12:00 PM', roomno: '401', section: 'A' }
     });
+    assert.equal(s4Slot.status, 201, JSON.stringify(s4Slot.data));
+    assert.equal(s4Slot.data.status, 'Pending', 'admin slot starts as a draft');
+    const s4Published = await call('POST', `/api/hod/timetable/${s4Slot.data._id}/publish`, { token: tokens.hod });
+    assert.equal(s4Published.status, 200, JSON.stringify(s4Published.data));
     const promoted = await call('POST', '/api/students/promote', {
       token: tokens.admin, json: { fromSemesterId: S3, toSemesterId: S4, section: 'A', session: '2026-27' }
     });
