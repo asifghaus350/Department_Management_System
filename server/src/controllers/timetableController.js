@@ -84,6 +84,7 @@ export async function createSlot(req, res) {
     if (!semesterId || !day || !time) {
       return res.status(400).json({ message: 'semesterId, day and time are required' });
     }
+    const effectiveStatus = (status || '').trim().toLowerCase() || 'Draft';
     const doc = await Timetable.create({
       semesterId,
       roomno,
@@ -97,9 +98,10 @@ export async function createSlot(req, res) {
       section,
       labGroup,
       classType,
-      status: status || 'Approved',
-      // The admin is the final authority: an approved slot goes live straight away.
-      ...((status || 'Approved') === 'Approved'
+      status: effectiveStatus,
+      // An admin-created slot starts as a draft; it becomes approved (and goes live)
+      // only when the HOD explicitly publishes it.
+      ...(effectiveStatus === 'Approved'
         ? { publishedAt: new Date(), publishedBy: req.user.identifier, approvedBy: req.user.identifier, approvedAt: new Date() }
         : {})
     });
