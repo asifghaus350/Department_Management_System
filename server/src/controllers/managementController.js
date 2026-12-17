@@ -22,13 +22,31 @@ const MODELS = {
 };
 const SENSITIVE = ['admin', 'dean', 'hod', 'examCell'];
 
-function guard(req, role, identifier, appointmentRef) {
+/**
+ * Shared guard for sensitive role creation:
+ *  - Self-grant blocked
+ *  - appointmentRef required (at least 4 chars) for SENSITIVE roles
+ *  - Delegation check via assertDelegated (from userAccountsController)
+ */
+function guard(req, role, identifier, appointmentRef, delegation) {
   if (String(identifier || '').trim() === req.user.identifier) {
     return { status: 403, message: 'You cannot grant or change roles on your own account' };
   }
-  if (!MODELS[role]) return { status: 400, message: 'Invalid role' };
+  if (!MODELS[role] && role !== 'accounts') return { status: 400, message: 'Invalid role' };
   if (SENSITIVE.includes(role) && String(appointmentRef || '').trim().length < 4) {
     return { status: 400, message: `Role ${role} needs an authorised appointment / approval reference` };
+  }
+  // Delegation check — only admins with an active delegation may grant sensitive roles
+  if (!delegation || !delegation.allowed.includes(role)) {
+    return { status: 403, message: `You are not delegated to grant the ${role} role` };
+  }
+  return null;
+}
+
+/** Shared delegation assertion pulled from userAccountsController logic */
+async function assertDelegated(req, role, delegation) {
+  if (!delegation || !delegation.allowed.includes(role)) {
+    return { status: 403, message: `You are not delegated to grant the ${role} role` };
   }
   return null;
 }
@@ -43,16 +61,50 @@ const collegeFilter = (req) => req.collegeId === 'MAIN'
 
 export async function createHod(req, res) {
   try {
-    const { hodId, password, departmentId } = req.body;
+    const { hodId, password, name, departmentId, schoolId, appointmentRef } = req.body;
     if (!hodId || !password || !departmentId) {
       return res.status(400).json({ message: 'hodId, password and departmentId are required' });
     }
-    // Sensitive role: must not self-grant and needs appointment reference
-    const blocked = guard(req, 'hod', hodId, req.body.appointmentRef);
+    // Get delegation for this admin
+    const { default: AdminDelegation } = await import('../models/AdminDelegation.js');
+    const delegation = await AdminDelegation.findOne({
+      collegeId: collegeOf(req), identifier: req.user.identifier, status: 'Active'
+    }).lean();
+    // Guard: self-grant, appointmentRef, delegation
+    const blocked = guard(req, 'hod', hodId, appointmentRef, delegation);
     if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     const doc = await Hod.create({
-      ...req.body, collegeId: req.collegeId || 'MAIN',
-      password: await bcrypt.hash(password, 10)
+      hodId: String(hodId).trim(),
+      password: await bcrypt.hash(String(password), 10),
+      name: name || hodId,
+      departmentId: String(departmentId).trim(),
+      schoolId: schoolId || '',
+      collegeId: req.collegeId || 'MAIN',
+      password: await bcrypt.hash(String(password), 10)
+    });
+    // Create RoleAssignment for the new HOD
+    await RoleAssignment.create({
+      collegeId: collegeOf(req),
+      identifier: hodId,
+      userId: doc._id.toString(),
+      name: doc.name,
+      role: 'hod',
+      scopeType: 'department',
+      scopeId: departmentId,
+      startDate: new Date(),
+      endDate: null,
+      status: 'Active',
+      appointmentRef: String(appointmentRef || '').trim(),
+      grantedBy: req.user.identifier,
+      delegatedBy: delegation?.reference || '',
+      reason: '',
+      isPrimary: true,
+      createdBy: req.user.identifier
+    });
+    await recordAuthority(req, {
+      action: 'create-hod', entityType: 'Hod', entityId: hodId,
+      decisionBy: req.user.identifier, toStatus: 'Active',
+      comment: `HOD ${hodId} appointed in department ${departmentId} under admin delegation`
     });
     const result = doc.toObject();
     delete result.password;
@@ -68,11 +120,16 @@ export async function updateHod(req, res) {
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
     delete data.collegeId;
+    // college-filtered update — protect against cross-college mutation
     const doc = await Hod.findOneAndUpdate({ _id: req.params.id, ...collegeFilter(req) }, data, {
-      new: true,
-      runValidators: true
+      new: true, runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'HOD not found' });
+    await recordAuthority(req, {
+      action: 'update-hod', entityType: 'Hod', entityId: doc.hodId,
+      decisionBy: req.user.identifier, toStatus: doc.accountStatus || 'Active',
+      comment: req.body.reason || 'HOD profile updated'
+    });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update HOD');
@@ -103,6 +160,7 @@ export async function changeHod(req, res) {
       Course.findOne({ courseId: departmentId, ...collegeFilter(req) }).select('schoolId -_id').lean()
     ]);
     if (!outgoing || !incoming) return res.status(404).json({ message: 'HOD account not found' });
+    if (!course) return res.status(404).json({ message: 'Course department not found' });
 
     await RoleAssignment.updateMany(
       { identifier: outgoingHodId, role: 'hod', status: 'Active' },
@@ -124,6 +182,7 @@ export async function changeHod(req, res) {
     await Hod.updateOne({ hodId: incomingHodId }, {
       $set: { departmentId, schoolId: course?.schoolId || incoming.schoolId || '' }
     });
+    // Revoke any older active HOD assignments for the incoming HOD, then create the new one
     await RoleAssignment.updateMany(
       { identifier: incomingHodId, role: 'hod', status: 'Active', endDate: { $lte: date } },
       { $set: { status: 'Inactive', endDate: date } }
@@ -137,6 +196,7 @@ export async function changeHod(req, res) {
       reason: note || `HOD handover effective ${date.toISOString().slice(0, 10)}`,
       createdBy: req.user.identifier
     });
+    await Hod.updateOne({ hodId: incomingHodId }, { $set: { departmentId, schoolId: course?.schoolId || incoming.schoolId || '' } });
     await recordAuthority(req, {
       action: 'hod-change', entityType: 'Hod', entityId: departmentId,
       decisionBy: approvedBy || req.user.identifier,
@@ -190,16 +250,49 @@ export async function approvalRules(req, res) {
 
 export async function createDean(req, res) {
   try {
-    const { deanId, password } = req.body;
+    const { deanId, password, name, schoolId, collegeId, appointmentRef } = req.body;
     if (!deanId || !password) {
       return res.status(400).json({ message: 'deanId and password are required' });
     }
-    // Sensitive role: must not self-grant and needs appointment reference
-    const blocked = guard(req, 'dean', deanId, req.body.appointmentRef);
+    // Get delegation for this admin
+    const { default: AdminDelegation } = await import('../models/AdminDelegation.js');
+    const delegation = await AdminDelegation.findOne({
+      collegeId: collegeOf(req), identifier: req.user.identifier, status: 'Active'
+    }).lean();
+    // Guard: self-grant, appointmentRef, delegation
+    const blocked = guard(req, 'dean', deanId, appointmentRef, delegation);
     if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     const doc = await Dean.create({
-      ...req.body, collegeId: req.collegeId || 'MAIN',
-      password: await bcrypt.hash(password, 10)
+      deanId: String(deanId).trim(),
+      password: await bcrypt.hash(String(password), 10),
+      name: name || deanId,
+      schoolId: schoolId || '',
+      collegeId: collegeId || req.collegeId || 'MAIN',
+      password: await bcrypt.hash(String(password), 10)
+    });
+    // Create RoleAssignment for the new Dean
+    await RoleAssignment.create({
+      collegeId: collegeOf(req),
+      identifier: deanId,
+      userId: doc._id.toString(),
+      name: doc.name,
+      role: 'dean',
+      scopeType: 'school',
+      scopeId: schoolId || '',
+      startDate: new Date(),
+      endDate: null,
+      status: 'Active',
+      appointmentRef: String(appointmentRef || '').trim(),
+      grantedBy: req.user.identifier,
+      delegatedBy: delegation?.reference || '',
+      reason: '',
+      isPrimary: true,
+      createdBy: req.user.identifier
+    });
+    await recordAuthority(req, {
+      action: 'create-dean', entityType: 'Dean', entityId: deanId,
+      decisionBy: req.user.identifier, toStatus: 'Active',
+      comment: `Dean ${deanId} appointed in school ${schoolId || 'N/A'} under admin delegation`
     });
     const result = doc.toObject();
     delete result.password;
@@ -215,11 +308,16 @@ export async function updateDean(req, res) {
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
     delete data.collegeId;
+    // college-filtered update — protect against cross-college mutation
     const doc = await Dean.findOneAndUpdate({ _id: req.params.id, ...collegeFilter(req) }, data, {
-      new: true,
-      runValidators: true
+      new: true, runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Dean not found' });
+    await recordAuthority(req, {
+      action: 'update-dean', entityType: 'Dean', entityId: doc.deanId,
+      decisionBy: req.user.identifier, toStatus: doc.accountStatus || 'Active',
+      comment: req.body.reason || 'Dean profile updated'
+    });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update Dean');
@@ -228,16 +326,49 @@ export async function updateDean(req, res) {
 
 export async function createExamCell(req, res) {
   try {
-    const { examCellId, password } = req.body;
+    const { examCellId, password, name, departmentId, collegeId, appointmentRef } = req.body;
     if (!examCellId || !password) {
       return res.status(400).json({ message: 'examCellId and password are required' });
     }
-    // Sensitive role: must not self-grant and needs appointment reference
-    const blocked = guard(req, 'examCell', examCellId, req.body.appointmentRef);
+    // Get delegation for this admin
+    const { default: AdminDelegation } = await import('../models/AdminDelegation.js');
+    const delegation = await AdminDelegation.findOne({
+      collegeId: collegeOf(req), identifier: req.user.identifier, status: 'Active'
+    }).lean();
+    // Guard: self-grant, appointmentRef, delegation
+    const blocked = guard(req, 'examCell', examCellId, appointmentRef, delegation);
     if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     const doc = await ExamCell.create({
-      ...req.body, collegeId: req.collegeId || 'MAIN',
-      password: await bcrypt.hash(password, 10)
+      examCellId: String(examCellId).trim(),
+      password: await bcrypt.hash(String(password), 10),
+      name: name || examCellId,
+      departmentId: departmentId || '',
+      collegeId: collegeId || req.collegeId || 'MAIN',
+      password: await bcrypt.hash(String(password), 10)
+    });
+    // Create RoleAssignment for the new Exam Cell
+    await RoleAssignment.create({
+      collegeId: collegeOf(req),
+      identifier: examCellId,
+      userId: doc._id.toString(),
+      name: doc.name,
+      role: 'examCell',
+      scopeType: 'college',
+      scopeId: collegeOf(req),
+      startDate: new Date(),
+      endDate: null,
+      status: 'Active',
+      appointmentRef: String(appointmentRef || '').trim(),
+      grantedBy: req.user.identifier,
+      delegatedBy: delegation?.reference || '',
+      reason: '',
+      isPrimary: true,
+      createdBy: req.user.identifier
+    });
+    await recordAuthority(req, {
+      action: 'create-exam-cell', entityType: 'ExamCell', entityId: examCellId,
+      decisionBy: req.user.identifier, toStatus: 'Active',
+      comment: `Exam Cell ${examCellId} appointed in college ${collegeOf(req)} under admin delegation`
     });
     const result = doc.toObject();
     delete result.password;
@@ -253,14 +384,19 @@ export async function updateExamCell(req, res) {
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     else delete data.password;
     delete data.collegeId;
+    // college-filtered update — protect against cross-college mutation
     const doc = await ExamCell.findOneAndUpdate({ _id: req.params.id, ...collegeFilter(req) }, data, {
-      new: true,
-      runValidators: true
+      new: true, runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Exam Cell account not found' });
+    await recordAuthority(req, {
+      action: 'update-exam-cell', entityType: 'ExamCell', entityId: doc.examCellId,
+      decisionBy: req.user.identifier, toStatus: doc.accountStatus || 'Active',
+      comment: req.body.reason || 'Exam Cell profile updated'
+    });
     res.json(doc);
   } catch (error) {
-    sendError(res, error, 'Could not update Exam Cell account');
+    sendError(res, error, 'Could not update Exam Cell');
   }
 }
 

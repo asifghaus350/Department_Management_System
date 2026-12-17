@@ -93,13 +93,22 @@ describe('User accounts & role assignments', () => {
   });
 
   test('delegation is recorded and enables sensitive roles only with an approval reference', async () => {
-    const granted = await call('POST', '/api/admin/users/delegation', {
-      token: tokens.admin,
-      json: {
-        identifier: 'admin2', allowedRoles: ['student', 'faculty', 'hod', 'examCell'],
-        reference: 'DEL-2026-01', grantedBy: 'Governing Body'
-      }
+    const permissions = ['student', 'faculty', 'hod', 'examCell'];
+    const grant = {
+      identifier: 'admin2', allowedRoles: permissions,
+      reference: 'DEL-2026-01', grantedBy: 'Governing Body'
+    };
+    const delegate = () => call('POST', '/api/admin/users/delegation', { token: tokens.admin, json: grant });
+    assert.equal((await delegate()).status, 403);
+    const authority = await AdminDelegation.create({
+      collegeId: COLLEGE, identifier: 'admin', allowedRoles: permissions,
+      reference: 'ROOT-01', grantedBy: 'Governing Body', validUntil: new Date(Date.now() - 60000)
     });
+    assert.equal((await delegate()).status, 403);
+    assert.equal(await AdminDelegation.countDocuments({ collegeId: COLLEGE, identifier: 'admin2' }), 0);
+    authority.validUntil = null;
+    await authority.save();
+    const granted = await delegate();
     assert.equal(granted.status, 200, JSON.stringify(granted.data));
     const delegation = await call('GET', '/api/admin/users/delegation', { token: tokens.admin2 });
     assert.deepEqual(delegation.data.allowedRoles.sort(), ['examCell', 'faculty', 'hod', 'student']);
@@ -113,6 +122,7 @@ describe('User accounts & role assignments', () => {
       json: { identifier: 'FT1', role: 'examCell', departmentId: 'CSE', appointmentRef: 'APPT-EC-17', reason: 'Exam cell support' }
     });
     assert.equal(assigned.status, 201, JSON.stringify(assigned.data));
+    assert.equal(assigned.data.userId, String((await Faculty.findOne({ facultyId: 'FT1' }))._id));
     assert.equal(assigned.data.scopeType, 'department');
     assert.equal(assigned.data.scopeId, 'CSE');
     assert.equal(assigned.data.appointmentRef, 'APPT-EC-17');
@@ -165,12 +175,15 @@ describe('User accounts & role assignments', () => {
     assert.equal(users.data.length, 4);
     assert.ok(users.data.every((u) => u.activationStatus === 'Active'));
 
+    const priorSession = await login('faculty', 'FT3');
     const suspended = await call('PUT', '/api/admin/users/FT3/status', {
       token: tokens.admin2, json: { role: 'faculty', status: 'Suspended' }
     });
     assert.equal(suspended.status, 200);
     const inactiveLogin = await call('POST', '/api/auth/login', { json: { usertype: 'faculty', username: 'FT3', password: 'pass1234' } });
-    assert.equal(inactiveLogin.status, 200, 'suspension does not block login until inactive');
+    assert.equal(inactiveLogin.status, 403);
+    assert.ok(!inactiveLogin.data.token);
+    assert.equal((await call('GET', '/api/auth/me', { token: priorSession })).status, 403);
 
     const recovery = await call('POST', '/api/admin/users/recovery', {
       token: tokens.admin2, json: { identifier: 'FT3', role: 'faculty', reason: 'Forgot password' }

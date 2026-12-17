@@ -6,6 +6,7 @@ import { sendError, crudHandlers } from '../utils/crud.js';
 
 const studentCrud = crudHandlers(Student, 'rollno');
 const facultyCrud = crudHandlers(Faculty, 'facultyId');
+
 /** Return the collegeId that applies to the current user's role. */
 function userCollegeId(req) {
   if (req.user.role === 'dean') return req.user.schoolId;
@@ -81,17 +82,35 @@ export async function facultyGetByCollege(req, res) {
 
 export async function createStudent(req, res) {
   try {
-    const { rollno, password } = req.body;
+    const { rollno, password, name, email, phone, courseId, semesterId, section, labGroup, admissionBatch, academicYear, dob, enrolmentStatus } = req.body;
     if (!rollno || !password) {
       return res.status(400).json({ message: 'rollno and password are required' });
     }
+    // Duplicate check — case-normalized and trimmed rollno against existing records
+    const exists = await Student.exists({ rollno: new RegExp('^' + String(rollno || '').trim() + '$', 'i') });
+    if (exists) return res.status(409).json({ message: 'A student with this roll number already exists' });
     const now = new Date();
     const doc = await Student.create({
-      ...req.body,
-      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
+      rollno: String(rollno).trim(),
+      password: await bcrypt.hash(String(password), 10),
+      name: name || rollno,
+      email: email || '',
+      phone: phone || '',
+      courseId: courseId || '',
+      schoolId: '',
+      collegeId: req.collegeId || 'MAIN',
       createdBy: req.user?.identifier || '',
       enrolledOn: now,
-      password: await bcrypt.hash(password, 10)
+      semesterId: semesterId || '',
+      section: section || '',
+      labGroup: labGroup || '',
+      admissionBatch: admissionBatch || '',
+      academicYear: academicYear || '',
+      dob: dob || null,
+      enrolmentStatus: enrolmentStatus || 'Active',
+      accountStatus: 'Active',
+      activatedAt: now,
+      passwordChanged: false
     });
     // Tell the HOD of the student's department about the new admission.
     // A notification failure must not fail the enrolment itself.
@@ -120,17 +139,26 @@ export async function createStudent(req, res) {
 
 export async function updateStudent(req, res) {
   try {
+    // Explicit allowlist — only these fields may be updated directly
+    const allowed = ['name', 'email', 'phone', 'dob', 'section', 'labGroup', 'admissionBatch', 'academicYear', 'dob', 'enrolmentStatus', 'address'];
     const data = { ...req.body };
-    if (data.password) data.password = await bcrypt.hash(data.password, 10);
-    else delete data.password;
-    if (data.dob === '') delete data.dob;
+    // Strip protected / institution-controlled fields that must never be client-controlled on update
+    delete data.collegeId;
+    delete data.createdBy;
+    delete data.accountStatus;
+    delete data.activatedAt;
+    delete data.passwordChanged;
     delete data.semesterHistory;
+    // Remove empty dob, parse dob to Date if present
+    if (data.dob === '') delete data.dob;
+    else if (data.dob) data.dob = new Date(data.dob);
     const collegeFilter = req.collegeId === 'MAIN'
       ? { collegeId: { $in: ['MAIN', ''] } }
       : { collegeId: req.collegeId };
     const before = await Student.findOne({ _id: req.params.id, ...collegeFilter })
-      .select('semesterId section labGroup academicYear').lean();
+      .select('semesterId section labGroup academicYear rollno courseId').lean();
     if (!before) return res.status(404).json({ message: 'Student not found' });
+    // Track field changes for semester history
     const moved = ['semesterId', 'section', 'labGroup']
       .some((k) => data[k] !== undefined && String(data[k] || '') !== String(before[k] || ''));
     if (moved && before.semesterId) {
@@ -141,10 +169,13 @@ export async function updateStudent(req, res) {
         }
       };
     }
-    if (data.collegeId !== undefined) delete data.collegeId;
-    const doc = await Student.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, data, {
-      new: true,
-      runValidators: true
+    // Apply only allowed fields; silently drop everything else
+    const updateData = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (allowed.includes(k)) updateData[k] = v;
+    }
+    const doc = await Student.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, updateData, {
+      new: true, runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Student not found' });
     res.json(doc);
@@ -155,15 +186,33 @@ export async function updateStudent(req, res) {
 
 export async function createFaculty(req, res) {
   try {
-    const { facultyId, password } = req.body;
+    const { facultyId, password, name, email, phone, departmentId, schoolId, qualification, address, dob, researchInterest, officeHours, cabin, photo } = req.body;
     if (!facultyId || !password) {
       return res.status(400).json({ message: 'facultyId and password are required' });
     }
+    // Duplicate check — case-normalized and trimmed facultyId against existing records
+    const exists = await Faculty.exists({ facultyId: new RegExp('^' + String(facultyId || '').trim() + '$', 'i') });
+    if (exists) return res.status(409).json({ message: 'A faculty member with this ID already exists' });
+    const now = new Date();
     const doc = await Faculty.create({
-      ...req.body,
+      facultyId: String(facultyId).trim(),
+      password: await bcrypt.hash(String(password), 10),
+      name: name || facultyId,
+      email: email || '',
+      phone: phone || '',
+      departmentId: departmentId || '',
+      schoolId: schoolId || '',
       collegeId: req.collegeId || 'MAIN',
       createdBy: req.user.identifier,
-      password: await bcrypt.hash(password, 10)
+      qualification: qualification || '',
+      address: address || '',
+      researchInterest: researchInterest || '',
+      officeHours: officeHours || '',
+      cabin: cabin || '',
+      photo: photo || '',
+      accountStatus: 'Active',
+      activatedAt: now,
+      passwordChanged: false
     });
     const result = doc.toObject();
     delete result.password;
@@ -171,21 +220,29 @@ export async function createFaculty(req, res) {
   } catch (error) {
     sendError(res, error, 'Could not create faculty');
   }
-}
-
+}
 
 export async function updateFaculty(req, res) {
   try {
+    // Explicit allowlist — only these fields may be updated directly
+    const allowed = ['name', 'email', 'phone', 'address', 'qualification', 'researchInterest', 'officeHours', 'cabin', 'photo'];
     const data = { ...req.body };
-    if (data.password) data.password = await bcrypt.hash(data.password, 10);
-    else delete data.password;
+    // Strip protected / institution-controlled fields
     delete data.collegeId;
+    delete data.createdBy;
+    delete data.accountStatus;
+    delete data.activatedAt;
+    delete data.passwordChanged;
+    // Apply only allowed fields; silently drop everything else
+    const updateData = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (allowed.includes(k)) updateData[k] = v;
+    }
     const collegeFilter = req.collegeId === 'MAIN'
       ? { collegeId: { $in: ['MAIN', ''] } }
       : { collegeId: req.collegeId };
-    const doc = await Faculty.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, data, {
-      new: true,
-      runValidators: true
+    const doc = await Faculty.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, updateData, {
+      new: true, runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Faculty not found' });
     res.json(doc);

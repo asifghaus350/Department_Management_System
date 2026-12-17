@@ -12,7 +12,6 @@ export const ACCOUNT_MODELS = { admin: Admin, student: Student, faculty: Faculty
 const secret = () => process.env.JWT_SECRET || 'dev-secret-change-me';
 
 export function signToken(user) {
-  // user: { id, role, identifier, name, departmentId }
   return jwt.sign(
     {
       id: user.id,
@@ -44,10 +43,9 @@ export async function liveUser(decoded) {
   const Model = ACCOUNT_MODELS[decoded.role];
   if (Model) {
     const account = await Model.findById(decoded.id).select('name accountStatus active departmentId courseId schoolId collegeId -_id').lean();
-    if (account && (account.accountStatus === 'Inactive' || account.active === false)) {
-      const error = new Error('This account has been deactivated');
-      error.status = 403;
-      throw error;
+    // Block both Inactive and Suspended accounts — Suspended users must not be able to authenticate
+    if (account && (account.accountStatus === 'Inactive' || account.accountStatus === 'Suspended' || account.active === false)) {
+      const error = new Error('This account has been deactivated or suspended'); error.status = 403; throw error;
     }
     if (account) {
       user.name = account.name || user.name;
@@ -67,7 +65,7 @@ export async function liveUser(decoded) {
       reference: row.appointmentRef || ''
     }));
     // The account's own login role stays authorised even when it predates
-    // the role-assignment table (same rule as login).
+    // the role-assignment table (e.g. seeded faculty accounts).
     (decoded.roles || [{ role: decoded.role }]).forEach((entry) => {
       // A role whose assignment was revoked or has run out (e.g. an ended acting HOD) is not re-added.
       const explicitlyClosed = assignments.some((row) => row.role === entry.role && !live.includes(row));
