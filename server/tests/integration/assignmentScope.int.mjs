@@ -279,4 +279,37 @@ describe('Faculty assignment scope', () => {
     assert.equal(scope.status, 200, JSON.stringify(scope.data));
     assert.ok(scope.data.some((s) => s.subjectId === 'DBMS' && s.section === 'A'));
   });
+
+  test('MAIN students and faculty can still see assignments saved before college scoping', async () => {
+    const { insertedId } = await FacultyAssignment.collection.insertOne({
+      createdBy: 'FK', assignmentName: 'Old assignment', subjectId: 'DBMS', maxMarks: 10, marksPublished: true
+    });
+    const { insertedId: rowId } = await Assignment.collection.insertOne({
+      rollno: 'ST1', facultyAssignmentId: insertedId, assignmentName: 'Old assignment', marks: 8
+    });
+    const student = await call('GET', '/api/assignments', { token: tokens.st1 });
+    assert.equal(student.data.find((row) => row._id === String(rowId))?.marks, 8);
+    const faculty = await call('GET', '/api/assignments', { token: tokens.khan });
+    assert.ok(faculty.data.some((row) => row._id === String(rowId)));
+  });
+
+  test('assignments are saved and distributed within the faculty college', async () => {
+    const password = await bcrypt.hash('pass1234', 4);
+    await Faculty.create({ facultyId: 'F-OTHER', name: 'Other faculty', password, departmentId: 'CSE', collegeId: 'OTHER' });
+    await Student.create({
+      rollno: 'ST-OTHER', name: 'Other student', password, courseId: 'CSE', semesterId: SEM, section: 'A', collegeId: 'OTHER'
+    });
+    await TeachingAllocation.create({
+      facultyId: 'F-OTHER', subjectId: 'DBMS', courseId: 'CSE', semesterId: SEM, section: 'A', status: 'Approved', collegeId: 'OTHER'
+    });
+    const faculty = await login('faculty', 'F-OTHER');
+    const student = await login('student', 'ST-OTHER');
+    const created = await create(faculty, { subjectId: 'DBMS', assignmentName: 'Other college assignment', collegeId: 'MAIN' });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    assert.deepEqual(await recipients(created.data._id), ['ST-OTHER']);
+    const { data: rows } = await call('GET', '/api/assignments', { token: student });
+    assert.ok(rows.some((row) => row.facultyAssignmentId === created.data._id));
+    const { data: mainRows } = await call('GET', '/api/assignments/master', { token: await login('admin', 'admin') });
+    assert.ok(mainRows.every((master) => master._id !== created.data._id));
+  });
 });

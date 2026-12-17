@@ -371,7 +371,7 @@ const actingScope = (doc) => {
 };
 
 // Close the time-bound role that an acting assignment granted.
-const closeActingRole = (doc, status) => RoleAssembly.updateMany(
+const closeActingRole = (doc, status) => RoleAssignment.updateMany(
   { appointmentRef: doc.reference, identifier: doc.identifier, role: doc.role, status: 'Active' },
   { $set: { status, endDate: new Date() } }
 );
@@ -392,8 +392,8 @@ export async function decideActingAssignment(req, res) {
     doc.status = 'Revoked';
     doc.revokedBy = req.user.identifier;
     doc.revokedAt = new Date();
-    await doc.save();
     await closeActingRole(doc, 'Revoked');
+    await doc.save();
     await recordAuthority(req, {
       action: 'acting-revoked',
       entityType: 'ActingAssignment',

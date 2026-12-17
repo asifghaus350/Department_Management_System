@@ -17,12 +17,13 @@ import { attendanceFor } from '../utils/attendancePolicy.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
 import AttendanceCorrection from '../models/AttendanceCorrection.js';
 import FeeComplaint from '../models/FeeComplaint.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
-export async function loadStudent(collegeId, rollno) {
-  const collegeFilter = collegeId === 'MAIN'
-    ? { collegeId: { $in: ['MAIN', ''] } }
-    : { collegeId };
-  const student = await Student.findOne({ rollno, ...collegeFilter }).select('-password').lean();
+export async function loadStudent(rollno, collegeId) {
+  if (!rollno) return null;
+  const query = { rollno };
+  if (collegeId !== undefined) query.collegeId = collegeIdQuery(collegeId);
+  const student = await Student.findOne(query).select('-password').lean();
   if (!student) return null;
   const [course, semester] = await Promise.all([
     Course.findOne({ courseId: student.courseId }).select('courseId name -_id').lean(),
@@ -71,7 +72,7 @@ export function placementFor(student, semesterId) {
 // GET /api/student/subjects?semesterId=
 export async function mySubjects(req, res) {
   try {
-    const student = await loadStudent(req.collegeId, req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
     const semesters = await studentSemesters(student);
@@ -166,7 +167,7 @@ export async function mySubjects(req, res) {
 // GET /api/student/electives
 export async function myElectives(req, res) {
   try {
-    const student = await loadStudent(req.collegeId, req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const [semester, options, registrations] = await Promise.all([
       Semester.findOne({ semesterId: student.semesterId }).lean(),
@@ -262,7 +263,7 @@ export async function withdrawElective(req, res) {
 // GET /api/student/timetable?from=YYYY-MM-DD&days=7
 export async function myTimetable(req, res) {
   try {
-    const student = await loadStudent(req.collegeId, req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const from = parseYmd(req.query.from) || new Date();
     const days = Math.min(42, Math.max(1, Number(req.query.days) || 7));
@@ -287,7 +288,7 @@ export async function myTimetable(req, res) {
 // GET /api/student/attendance — date-wise register + subject-wise summary under the college policy.
 export async function myAttendance(req, res) {
   try {
-    const student = await loadStudent(req.collegeId, req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const [subjects, settings] = await Promise.all([enrolledSubjects(student), getSettings()]);
     const { summary, records } = (await attendanceFor([student], () => subjects, settings))[student.rollno];

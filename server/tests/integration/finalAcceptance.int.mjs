@@ -18,6 +18,7 @@ const { default: Admin } = await import('../../src/models/Admin.js');
 const { default: Hod } = await import('../../src/models/Hod.js');
 const { default: Faculty } = await import('../../src/models/Faculty.js');
 const { default: Student } = await import('../../src/models/Student.js');
+const { default: ProfileChangeRequest } = await import('../../src/models/ProfileChangeRequest.js');
 const { default: Course } = await import('../../src/models/Course.js');
 const { default: Semester } = await import('../../src/models/Semester.js');
 const { default: Subject } = await import('../../src/models/Subject.js');
@@ -126,6 +127,17 @@ after(async () => {
 });
 
 describe('Final acceptance scenarios', () => {
+  test('HOD sees profile corrections from their college and department', async () => {
+    const students = await Student.find({ rollno: { $in: ['A-1', 'B-1'] } }).lean();
+    await ProfileChangeRequest.create(students.map((student) => ({
+      userId: student._id, role: 'student', identifier: student.rollno,
+      departmentId: student.courseId, field: 'name', requestedValue: `${student.name} Corrected`
+    })));
+    const response = await call('GET', '/api/hod/requests', { token: t.oldHod });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.deepEqual(response.data.profiles.map((request) => request.identifier), ['A-1']);
+  });
+
   test('1. HOD handover from effective date closes old approval access, keeps past approval name and faculty work', async () => {
     const changed = await call('POST', '/api/admin/hod-change', {
       token: t.adminA,

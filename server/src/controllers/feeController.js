@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { collegeQuery } from '../middleware/collegeScope.js';
 import FeeStructure, { FEE_CATEGORIES } from '../models/FeeStructure.js';
 import FeePayment, { PAYMENT_MODES } from '../models/FeePayment.js';
 import FeeAdjustment, { ADJUSTMENT_TYPES } from '../models/FeeAdjustment.js';
@@ -21,7 +22,7 @@ const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
 const isId = (id) => mongoose.isValidObjectId(id);
 const collegeStudentQuery = (req, rollno) => ({
   rollno,
-  collegeId: req.collegeId === 'MAIN' ? { $in: ['MAIN', ''] } : req.collegeId
+  collegeId: collegeQuery(req)
 });
 
 async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '') {
@@ -153,8 +154,8 @@ export async function feeStatusList(req, res) {
 
 /* ---------------- One student's account ---------------- */
 
-async function buildAccount(rollno, semesterId) {
-  const student = await loadStudent(rollno);
+async function buildAccount(rollno, collegeId, semesterId) {
+  const student = await loadStudent(rollno, collegeId);
   if (!student) return null;
   const history = await studentSemesters(student);
   const [payments, adjustments, complaints, settings] = await Promise.all([
@@ -233,10 +234,7 @@ async function buildAccount(rollno, semesterId) {
 // GET /api/fees/student/:rollno (admin)
 export async function studentFeeAccount(req, res) {
   try {
-    if (!await Student.exists(collegeStudentQuery(req, req.params.rollno))) {
-      return res.status(404).json({ message: 'Student not found' });
-    }
-    const account = await buildAccount(req.params.rollno, String(req.query.semesterId || ''));
+    const account = await buildAccount(req.params.rollno, req.collegeId, String(req.query.semesterId || ''));
     if (!account) return res.status(404).json({ message: 'Student not found' });
     res.json(account);
   } catch (error) {
@@ -247,7 +245,7 @@ export async function studentFeeAccount(req, res) {
 // GET /api/fees/me?semesterId=
 export async function myFees(req, res) {
   try {
-    const account = await buildAccount(req.user.identifier, String(req.query.semesterId || ''));
+    const account = await buildAccount(req.user.identifier, req.collegeId, String(req.query.semesterId || ''));
     if (!account) return res.status(404).json({ message: 'Student not found' });
     res.json(account);
   } catch (error) {
@@ -471,18 +469,16 @@ export async function receipt(req, res) {
     if (!isId(req.params.id)) return res.status(404).json({ message: 'Receipt not found' });
     const payment = await FeePayment.findById(req.params.id).lean();
     if (!payment || payment.status !== 'Success') return res.status(404).json({ message: 'Receipt not found' });
-    if (!await Student.exists(collegeStudentQuery(req, payment.rollno))) {
-      return res.status(404).json({ message: 'Receipt not found' });
-    }
     if (req.user.role === 'student' && payment.rollno !== req.user.identifier) {
       return res.status(404).json({ message: 'Receipt not found' });
     }
     const [student, structure, semester, settings] = await Promise.all([
-      loadStudent(payment.rollno),
+      loadStudent(payment.rollno, req.collegeId),
       FeeStructure.findOne({ semesterId: payment.semesterId }).lean(),
       Semester.findOne({ semesterId: payment.semesterId }).select('name -_id').lean(),
       getSettings()
     ]);
+    if (!student) return res.status(404).json({ message: 'Receipt not found' });
     res.json({
       payment: {
         _id: payment._id,
@@ -499,7 +495,7 @@ export async function receipt(req, res) {
         verifiedAt: payment.verifiedAt,
         note: payment.note
       },
-      student: student && { name: student.name, rollno: student.rollno, courseName: student.courseName, enroll: student.enroll },
+      student: { name: student.name, rollno: student.rollno, courseName: student.courseName, enroll: student.enroll },
       structure,
       institutionName: settings.institutionName
     });
@@ -592,7 +588,7 @@ export async function createOnlineOrder(req, res) {
     if (!onlineEnabled()) {
       return res.status(503).json({ message: 'Online payment is not available. Use the payment methods shown on the page.' });
     }
-    const account = await buildAccount(req.user.identifier);
+    const account = await buildAccount(req.user.identifier, req.collegeId);
     if (!account) return res.status(404).json({ message: 'Student not found' });
     const { summary, student } = account;
     if (!summary.configured || summary.balance <= 0) return res.status(400).json({ message: 'No fee is due' });

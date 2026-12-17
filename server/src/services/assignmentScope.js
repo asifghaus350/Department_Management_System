@@ -2,6 +2,7 @@ import TeachingAllocation from '../models/TeachingAllocation.js';
 import FacultySubject from '../models/FacultySubject.js';
 import Student from '../models/Student.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 // Sentinel the UI uses for "all sections this faculty is approved to teach".
 export const ALL_ASSIGNED = '__ALL_ASSIGNED__';
@@ -73,7 +74,7 @@ export async function scopeFor({ facultyId, subjectId, semesterId, now = new Dat
  * Returns {error} or a deterministic, de-duplicated recipient list.
  */
 export async function resolveRecipients({
-  facultyId, subjectId, semesterId,
+  facultyId, subjectId, semesterId, collegeId,
   section = '', labGroup = '', batch = '', rollnos = null,
   isElective = false, electiveGroup = '', now = new Date(), action = 'publication'
 }) {
@@ -124,6 +125,7 @@ export async function resolveRecipients({
   }
 
   const query = { semesterId };
+  if (collegeId !== undefined) query.collegeId = collegeIdQuery(collegeId);
   if (selectedSections.length) query.section = { $in: selectedSections };
   if (selectedLabGroups.length) query.labGroup = { $in: selectedLabGroups };
   if (scope.courseIds.length) query.courseId = { $in: scope.courseIds };

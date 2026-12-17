@@ -19,6 +19,7 @@ const { default: StaffInvitation } = await import('../../src/models/StaffInvitat
 const { default: ImportBatch } = await import('../../src/models/ImportBatch.js');
 const { default: ProfileChangeRequest } = await import('../../src/models/ProfileChangeRequest.js');
 const { default: ActingAssignment } = await import('../../src/models/ActingAssignment.js');
+const { default: RoleAssignment } = await import('../../src/models/RoleAssignment.js');
 const { default: AuditLog } = await import('../../src/models/AuditLog.js');
 
 const baseUri = (process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017').replace(/\/$/, '');
@@ -188,11 +189,15 @@ describe('College Admin actionable tasks', () => {
     const list = await call('GET', '/api/admin/actionable?kind=actingExpiring', { token: tokens.admin });
     assert.equal(list.data.counts.actingExpiring, 1);
     assert.equal(list.data.rows[0].decisionBy, 'College Admin');
+    const accepted = await call('POST', `/api/acting-assignments/${ids.acting}/accept`, { token: tokens.faculty2 });
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.data));
     const revoked = await call('PUT', `/api/admin/acting-assignments/${ids.acting}/decision`, {
       token: tokens.admin, json: { decision: 'Revoked', note: 'HOD returned' }
     });
     assert.equal(revoked.status, 200, JSON.stringify(revoked.data));
     assert.equal(revoked.data.status, 'Revoked');
+    const role = await RoleAssignment.findOne({ appointmentRef: created.data.reference }).lean();
+    assert.equal(role.status, 'Revoked');
     const audit = await AuditLog.findOne({ action: 'acting-revoked', entityId: created.data.reference }).lean();
     assert.equal(audit.enteredBy, 'admin');
   });

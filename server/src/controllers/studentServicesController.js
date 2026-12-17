@@ -138,7 +138,7 @@ export async function myPlacements(req, res) {
   try {
     const settings = await getSettings();
     if (settings.services?.placements === false) return res.status(403).json({ message: 'Placement service is not enabled' });
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const drives = await PlacementDrive.find({ status: 'Published' }).sort({ applicationDeadline: 1 }).lean();
     const eligible = [];
@@ -165,7 +165,7 @@ export async function applyToDrive(req, res) {
   try {
     const settings = await getSettings();
     if (settings.services?.placements === false) return res.status(403).json({ message: 'Placement service is not enabled' });
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const drive = await PlacementDrive.findOne({ driveId: req.params.driveId, status: 'Published' }).lean();
     if (!drive) return res.status(404).json({ message: 'Drive not found' });
