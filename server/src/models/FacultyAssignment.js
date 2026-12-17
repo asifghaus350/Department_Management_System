@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const facultyAssignmentSchema = new mongoose.Schema(
   {
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     semesterId: { type: String, trim: true },
     subjectId: { type: String, trim: true },
     assignmentName: { type: String, required: true, trim: true },

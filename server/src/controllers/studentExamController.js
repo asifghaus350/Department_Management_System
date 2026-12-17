@@ -196,7 +196,7 @@ async function notifyStudent(rollno, title, message, link) {
 // GET /api/student/exam-options
 export async function examOptions(req, res) {
   try {
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
     const sessions = await accessibleSessions(student);
@@ -231,7 +231,7 @@ export async function examOptions(req, res) {
 // GET /api/student/exams?sessionId=... — everything the page needs, one call.
 export async function examOverview(req, res) {
   try {
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
     const sessions = await accessibleSessions(student);
@@ -290,7 +290,7 @@ export async function submitRegistration(req, res) {
     if (!sessionId || !Array.isArray(subjectIds) || !subjectIds.length) {
       return res.status(400).json({ message: 'Select at least one paper' });
     }
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
     const session = await ExamSession.findOne({ sessionId, active: true }).lean();
@@ -367,7 +367,7 @@ export async function raiseAdmitCorrection(req, res) {
     if (!String(reason || '').trim() || String(reason).trim().length < 5) {
       return res.status(400).json({ message: 'Give a reason (at least 5 characters)' });
     }
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const session = await ExamSession.findOne({ sessionId, active: true }).lean();
     if (!session) return res.status(404).json({ message: 'Exam session not found' });

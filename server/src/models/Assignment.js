@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const assignmentSchema = new mongoose.Schema(
   {
     facultyAssignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'FacultyAssignment' },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     semesterId: { type: String, trim: true },
     rollno: { type: String, required: true, trim: true },
     subjectId: { type: String, trim: true },

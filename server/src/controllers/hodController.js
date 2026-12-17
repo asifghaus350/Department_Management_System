@@ -17,6 +17,7 @@ import ResultScheme from '../models/ResultScheme.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
 import { storePublication } from '../services/resultPublication.js';
@@ -59,6 +60,21 @@ async function deptContext(req) {
     .lean();
   const facultyMap = Object.fromEntries(faculty.map((f) => [f.facultyId, f.name]));
   return { departmentId, semesters, semesterIds, subjects, subjectIds, subjectMap, faculty, facultyMap };
+}
+
+async function departmentProfileRequests(req, departmentId) {
+  const collegeId = collegeQuery(req);
+  const [students, faculty] = await Promise.all([
+    Student.distinct('_id', { courseId: departmentId, collegeId }),
+    Faculty.distinct('_id', { departmentId, collegeId })
+  ]);
+  return ProfileChangeRequest.find({
+    status: 'pending',
+    $or: [
+      { role: 'student', userId: { $in: students } },
+      { role: 'faculty', userId: { $in: faculty } }
+    ]
+  }).lean();
 }
 
 const decorateAllocation = (a, ctx) => ({
@@ -106,7 +122,7 @@ export async function hodOverview(req, res) {
     if (filters.section) allocationQuery.section = filters.section;
     if (filters.subjectId) allocationQuery.subjectId = filters.subjectId;
 
-    const [allocations, pendingAllocations, timetable, pendingTimetable, corrections, pendingLeaves, pendingCertificates, pendingProfileRequests] =
+    const [allocations, pendingAllocations, timetable, pendingTimetable, corrections, pendingLeaves, pendingCertificates, scopedProfileRequests] =
       await Promise.all([
         TeachingAllocation.find(allocationQuery).lean(),
         TeachingAllocation.countDocuments({ courseId: ctx.departmentId, status: 'Proposed' }),
@@ -115,16 +131,8 @@ export async function hodOverview(req, res) {
         AttendanceCorrection.find({ status: 'Pending' }).lean(),
         LeaveRequest.find({ departmentId: ctx.departmentId, status: 'Pending' }).lean(),
         CertificateRequest.find({ courseId: ctx.departmentId, status: 'Pending' }).lean(),
-        ProfileChangeRequest.find({ status: 'pending' }).lean()
+        departmentProfileRequests(req, ctx.departmentId)
       ]);
-
-    const deptStudentIds = new Set(
-      (await Student.find({ courseId: ctx.departmentId }).select('rollno -_id').lean()).map((s) => s.rollno)
-    );
-    const deptFacultyIds = new Set(ctx.faculty.map((f) => f.facultyId));
-    const scopedProfileRequests = pendingProfileRequests.filter((r) =>
-      deptStudentIds.has(r.identifier) || deptFacultyIds.has(r.identifier)
-    );
 
     const decorated = allocations.map((a) => decorateAllocation(a, ctx));
 
@@ -1184,23 +1192,19 @@ export async function exportHodReport(req, res) {
 export async function hodRequests(req, res) {
   try {
     const ctx = await deptContext(req);
-    const studentIds = new Set(
-      (await Student.find({ courseId: ctx.departmentId }).select('rollno -_id').lean()).map((s) => s.rollno)
-    );
     const facultyIds = new Set(ctx.faculty.map((f) => f.facultyId));
     const [leaves, certificates, profiles, corrections] = await Promise.all([
       LeaveRequest.find({ departmentId: ctx.departmentId, status: 'Pending' }).lean(),
       CertificateRequest.find({ courseId: ctx.departmentId, status: 'Pending' }).lean(),
-      ProfileChangeRequest.find({ status: 'pending' }).lean(),
+      departmentProfileRequests(req, ctx.departmentId),
       AttendanceCorrection.find({ status: 'Pending' }).lean()
     ]);
-    const profileRows = profiles.filter((r) => studentIds.has(r.identifier) || facultyIds.has(r.identifier));
     const correctionRows = corrections.filter((c) => facultyIds.has(c.facultyId) || ctx.subjectIds.includes(c.subjectId));
 
     res.json({
       leave: leaves,
       certificates,
-      profiles: profileRows,
+      profiles,
       corrections: correctionRows
     });
   } catch (error) {

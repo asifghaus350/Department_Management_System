@@ -6,8 +6,11 @@ export function collegeScope(req, res, next) {
 }
 
 export function collegeQuery(req) {
-  const college = req.collegeId || 'MAIN';
-  return college === 'MAIN' ? { $in: ['MAIN', ''] } : college;
+  return collegeIdQuery(req.collegeId);
+}
+
+export function collegeIdQuery(collegeId = 'MAIN') {
+  return collegeId === 'MAIN' ? { $in: ['MAIN', '', null] } : collegeId;
 }
 
 export function sameCollege(req, recordCollegeId) {

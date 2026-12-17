@@ -130,7 +130,7 @@ export async function removeOverride(req, res) {
 // GET /api/admit/me — student's admit card (or why it is blocked)
 export async function myAdmitCard(req, res) {
   try {
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
     const [status] = await eligibilityFor([student], settings);

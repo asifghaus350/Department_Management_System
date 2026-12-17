@@ -9,6 +9,7 @@ import Student from '../models/Student.js';
 import FacultySubject from '../models/FacultySubject.js';
 import TeachingAllocation from '../models/TeachingAllocation.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 import { uploadDir } from '../config/upload.js';
 import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
@@ -72,11 +73,15 @@ async function teaches(facultyId, subjectId, semesterId) {
 }
 
 // The student's own assignment together with its master policy.
-async function loadOwn(id, rollno) {
+async function loadOwn(req) {
+  const id = req.params.id;
   if (!mongoose.isValidObjectId(id)) return null;
-  const row = await Assignment.findOne({ _id: id, rollno });
+  const collegeId = collegeQuery(req);
+  const row = await Assignment.findOne({ _id: id, rollno: req.user.identifier, collegeId });
   if (!row) return null;
-  const master = row.facultyAssignmentId ? await FacultyAssignment.findById(row.facultyAssignmentId).lean() : null;
+  const master = row.facultyAssignmentId
+    ? await FacultyAssignment.findOne({ _id: row.facultyAssignmentId, collegeId }).lean()
+    : null;
   return { row, master, policy: policyOf(master, row) };
 }
 
@@ -98,19 +103,22 @@ function studentView(row, master) {
 
 export async function listAssignments(req, res) {
   try {
+    const collegeId = collegeQuery(req);
     if (req.user.role === 'student') {
-      const rows = await Assignment.find({ rollno: req.user.identifier }).sort({ dueDate: 1, createdAt: -1 }).lean();
-      const masters = await FacultyAssignment.find({ _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) } }).lean();
+      const rows = await Assignment.find({ rollno: req.user.identifier, collegeId }).sort({ dueDate: 1, createdAt: -1 }).lean();
+      const masters = await FacultyAssignment.find({ _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) }, collegeId }).lean();
       const mMap = Object.fromEntries(masters.map((m) => [String(m._id), m]));
       const subjects = await Subject.find({ subjectId: { $in: rows.map((r) => r.subjectId) } }).select('subjectId name -_id').lean();
       const sMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
       return res.json(rows.map((r) => ({ ...studentView(r, mMap[String(r.facultyAssignmentId)]), subjectName: sMap[r.subjectId] || r.subjectId })));
     }
     if (req.user.role === 'faculty') {
-      const ids = (await FacultyAssignment.find({ createdBy: req.user.identifier }).select('_id').lean()).map((m) => m._id);
-      return res.json(await Assignment.find({ facultyAssignmentId: { $in: ids } }).sort({ createdAt: -1 }).lean());
+      const ids = (await FacultyAssignment.find({ createdBy: req.user.identifier, collegeId }).select('_id').lean()).map((m) => m._id);
+      return res.json(await Assignment.find({ facultyAssignmentId: { $in: ids }, collegeId }).sort({ createdAt: -1 }).lean());
     }
-    if (req.user.role === 'admin') return res.json(await Assignment.find().sort({ createdAt: -1 }).lean());
+    if (req.user.role === 'admin') {
+      return res.json(await Assignment.find({ collegeId }).sort({ createdAt: -1 }).lean());
+    }
     res.status(403).json({ message: 'You do not have permission for this action' });
   } catch (error) {
     sendError(res, error, 'Could not fetch assignments');
@@ -120,10 +128,11 @@ export async function listAssignments(req, res) {
 export async function listMasterAssignments(req, res) {
   try {
     if (!['faculty', 'admin'].includes(req.user.role)) return res.status(403).json({ message: 'You do not have permission for this action' });
-    const query = req.user.role === 'faculty' ? { createdBy: req.user.identifier } : {};
+    const query = { collegeId: collegeQuery(req) };
+    if (req.user.role === 'faculty') query.createdBy = req.user.identifier;
     const masters = await FacultyAssignment.find(query).sort({ createdAt: -1 }).lean();
     const counts = await Assignment.aggregate([
-      { $match: { facultyAssignmentId: { $in: masters.map((m) => m._id) } } },
+      { $match: { facultyAssignmentId: { $in: masters.map((m) => m._id) }, collegeId: query.collegeId } },
       {
         $group: {
           _id: '$facultyAssignmentId',
@@ -173,6 +182,7 @@ async function scopeFromRequest(req, b, subject) {
   if (req.user.role !== 'faculty') return null;
   return resolveRecipients({
     facultyId: req.user.identifier,
+    collegeId: req.collegeId,
     subjectId: subject.subjectId,
     semesterId: subject.semesterId,
     section: b.section,
@@ -271,7 +281,7 @@ export async function createAssignment(req, res) {
 
     // Double-click / network retry guard: identical request within 60 seconds.
     if (b.requestId) {
-      const duplicate = await FacultyAssignment.findOne({ requestId: String(b.requestId) }).lean();
+      const duplicate = await FacultyAssignment.findOne({ requestId: String(b.requestId), collegeId: collegeQuery(req) }).lean();
       if (duplicate) {
         const count = await Assignment.countDocuments({ facultyAssignmentId: duplicate._id });
         return res.status(409).json({ message: 'Assignment already created', assignmentId: duplicate._id, studentsAssigned: count, duplicate: true });
@@ -279,6 +289,7 @@ export async function createAssignment(req, res) {
     } else {
       const recent = await FacultyAssignment.findOne({
         createdBy: req.user.identifier,
+        collegeId: collegeQuery(req),
         subjectId,
         assignmentName: String(assignmentName).trim(),
         createdAt: { $gte: new Date(Date.now() - 60000) }
@@ -293,6 +304,7 @@ export async function createAssignment(req, res) {
       ? scoped.sections[0]
       : String(b.section || '').trim();
     const master = await FacultyAssignment.create({
+      collegeId: req.collegeId,
       semesterId: subject.semesterId,
       subjectId,
       assignmentName: String(assignmentName).trim(),
@@ -320,6 +332,7 @@ export async function createAssignment(req, res) {
     try {
       await Assignment.insertMany(students.map((student) => ({
         facultyAssignmentId: master._id,
+        collegeId: master.collegeId,
         semesterId: subject.semesterId,
         rollno: student.rollno,
         subjectId,
@@ -348,7 +361,7 @@ export async function createAssignment(req, res) {
 
 async function ownMaster(req, id) {
   if (!mongoose.isValidObjectId(id)) return null;
-  const query = { _id: id };
+  const query = { _id: id, collegeId: collegeQuery(req) };
   if (req.user.role === 'faculty') query.createdBy = req.user.identifier;
   return FacultyAssignment.findOne(query);
 }
@@ -358,7 +371,7 @@ export async function masterSubmissions(req, res) {
   try {
     const master = await ownMaster(req, req.params.id);
     if (!master) return notFound(res);
-    const rows = await Assignment.find({ facultyAssignmentId: master._id }).sort({ rollno: 1 }).lean();
+    const rows = await Assignment.find({ facultyAssignmentId: master._id, collegeId: collegeQuery(req) }).sort({ rollno: 1 }).lean();
     const students = await Student.find({ rollno: { $in: rows.map((r) => r.rollno) } })
       .select('rollno name courseId session semesterId section labGroup enrolmentStatus -_id').lean();
     const sMap = Object.fromEntries(students.map((s) => [s.rollno, s]));
@@ -404,7 +417,7 @@ export async function masterSubmissions(req, res) {
 export async function gradeSubmission(req, res) {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return notFound(res);
-    const row = await Assignment.findById(req.params.id);
+    const row = await Assignment.findOne({ _id: req.params.id, collegeId: collegeQuery(req) });
     if (!row) return notFound(res);
     const master = await ownMaster(req, row.facultyAssignmentId);
     if (!master) return notFound(res);
@@ -455,7 +468,7 @@ export async function updateAssignment(req, res) {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return notFound(res);
     if (req.user.role === 'student') {
-      const own = await loadOwn(req.params.id, req.user.identifier);
+      const own = await loadOwn(req);
       if (!own) return notFound(res);
       const { row, policy } = own;
       if (!windowFor(policy).open) return res.status(403).json({ message: 'The submission deadline has passed' });
@@ -470,9 +483,9 @@ export async function updateAssignment(req, res) {
     }
 
     const { answer, completionStatus } = req.body;
-    const query = { _id: req.params.id };
+    const query = { _id: req.params.id, collegeId: collegeQuery(req) };
     if (req.user.role === 'faculty') {
-      const mine = await FacultyAssignment.find({ createdBy: req.user.identifier }).select('_id').lean();
+      const mine = await FacultyAssignment.find({ createdBy: req.user.identifier, collegeId: query.collegeId }).select('_id').lean();
       query.facultyAssignmentId = { $in: mine.map((m) => m._id) };
     } else if (req.user.role !== 'admin') {
       return res.status(403).json({ message: 'You do not have permission for this action' });
@@ -513,7 +526,7 @@ async function setDraftFile(own, file) {
 }
 
 async function guardStudentWrite(req, res) {
-  const own = await loadOwn(req.params.id, req.user.identifier);
+  const own = await loadOwn(req);
   if (!own) { notFound(res); return null; }
   if (!windowFor(own.policy).open) {
     res.status(403).json({ message: 'The submission deadline has passed' });
@@ -625,7 +638,7 @@ export const submitAssignmentFile = [
 // GET /api/assignments/:id/receipt — the student's own submission receipt.
 export async function assignmentReceipt(req, res) {
   try {
-    const own = await loadOwn(req.params.id, req.user.identifier);
+    const own = await loadOwn(req);
     if (!own || !own.row.receiptNo) return notFound(res);
     const student = await Student.findOne({ rollno: req.user.identifier }).select('rollno name -_id').lean();
     const { row } = own;

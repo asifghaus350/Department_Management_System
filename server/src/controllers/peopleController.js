@@ -7,9 +7,12 @@ import { sendError, crudHandlers } from '../utils/crud.js';
 const studentCrud = crudHandlers(Student, 'rollno');
 const facultyCrud = crudHandlers(Faculty, 'facultyId');
 
-/** Return the collegeId that applies to the current user's role. */
+/** Return the collegeId that applies to the current user's role.
+ *  Uses the trusted college context from collegeScope middleware.
+ *  Dean roles use schoolId for narrower filtering, but collegeId is the primary scope.
+ */
 function userCollegeId(req) {
-  if (req.user.role === 'dean') return req.user.schoolId;
+  if (req.user.role === 'dean') return req.user.collegeId || req.user.schoolId;
   return req.collegeId;
 }
 

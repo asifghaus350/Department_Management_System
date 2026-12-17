@@ -607,8 +607,8 @@ function partsFor(row, publication, scheme, rollno) {
 }
 
 /** The one payload used by the result screen and the marksheet PDF. */
-export async function resultsPayload(rollno) {
-  const student = await loadStudent(rollno);
+export async function resultsPayload(rollno, collegeId) {
+  const student = await loadStudent(rollno, collegeId);
   if (!student) return null;
 
   const [publications, settings] = await Promise.all([
@@ -776,7 +776,7 @@ export async function resultsPayload(rollno) {
    published result. Students only ever see the published snapshot. */
 export async function myResults(req, res) {
   try {
-    const payload = await resultsPayload(req.user.identifier);
+    const payload = await resultsPayload(req.user.identifier, req.collegeId);
     if (!payload) return res.status(404).json({ message: 'Student not found' });
     res.json(payload);
   } catch (error) {
@@ -788,7 +788,7 @@ export async function myResults(req, res) {
    The lines are generated from the same snapshot as the result screen. */
 export async function resultMarksheetPdf(req, res) {
   try {
-    const payload = await resultsPayload(req.user.identifier);
+    const payload = await resultsPayload(req.user.identifier, req.collegeId);
     if (!payload) return res.status(404).json({ message: 'Student not found' });
     const semesterId = req.params.semesterId || payload.results.at(-1)?.semesterId;
     const result = payload.results.find((r) => r.semesterId === semesterId);
@@ -1103,7 +1103,7 @@ export async function applyRevaluation(req, res) {
     const exam = await ExamSession.findOne({ sessionId }).lean();
     const semesterId = exam?.semesterId || sessionId;
     if (req.user.role === 'student') {
-      const student = await loadStudent(rollno);
+      const student = await loadStudent(rollno, req.collegeId);
       if (!student) return res.status(404).json({ message: 'Student not found' });
       const semesters = await studentSemesters(student);
       if (!semesters.some((s) => s.semesterId === semesterId)) {

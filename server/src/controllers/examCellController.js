@@ -471,7 +471,7 @@ export async function admitCardPdf(req, res) {
     // today. This closes the direct-URL path around holds and eligibility.
     if (req.user.role === 'student') {
       const [student, session, settings] = await Promise.all([
-        loadStudent(rollno),
+        loadStudent(rollno, req.collegeId),
         ExamSession.findOne({ sessionId }).lean(),
         getSettings()
       ]);

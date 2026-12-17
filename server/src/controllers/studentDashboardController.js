@@ -1,4 +1,5 @@
 import Assignment from '../models/Assignment.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
 import Exam from '../models/Exam.js';
 import Event from '../models/Event.js';
 import Announcement from '../models/Announcement.js';
@@ -36,7 +37,7 @@ const startOfToday = () => {
 // GET /api/dashboard/student
 export async function studentDashboard(req, res) {
   try {
-    const student = await loadStudent(req.user.identifier);
+    const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
     const [subjects, settings] = await Promise.all([enrolledSubjects(student), getSettings()]);
@@ -71,7 +72,7 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('assignments', async () => {
-        const rows = await Assignment.find({ rollno: student.rollno, completionStatus: 'Incomplete' })
+        const rows = await Assignment.find({ rollno: student.rollno, collegeId: collegeQuery(req), completionStatus: 'Incomplete' })
           .select('assignmentName subjectId dueDate').sort({ dueDate: 1 }).lean();
         return {
           pending: rows.length,
