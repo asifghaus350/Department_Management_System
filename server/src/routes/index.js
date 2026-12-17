@@ -232,7 +232,8 @@ router.post('/admin/authority/exam-sessions', admin, examSessionApproval);
 router.post('/admin/authority/exam-cell-access', admin, examCellAccess);
 
 // Accounts service actions — College Admin alone is refused by the API.
-router.get('/accounts/settings', requireDesignated('accounts'), (req, res) => res.json(getSettings()));
+router.get('/accounts/settings', requireDesignated('accounts'), (req, res, next) =>
+  getSettings().then((settings) => res.json(settings)).catch(next));
 router.put('/accounts/settings', requireDesignated('accounts'), updateFeeSettings);
 router.get('/accounts/complaints', requireDesignated('accounts'), feeComplaintQueue);
 router.put('/accounts/complaints/:id/route', requireDesignated('accounts'), routeFeeComplaint);

@@ -99,8 +99,13 @@ describe('Fees, exams & documents authority', () => {
   test('API refuses College Admin for Accounts actions; designated staff passes', async () => {
     assert.equal((await call('GET', '/api/accounts/settings', { token: tokens.admin })).status, 403);
     assert.equal((await call('GET', '/api/accounts/complaints', { token: tokens.admin })).status, 403);
-    const settings = await call('GET', '/api/accounts/settings', { token: tokens.staff });
-    assert.equal(settings.status, 200);
+    const reads = await Promise.all(Array.from({ length: 4 }, () =>
+      call('GET', '/api/accounts/settings', { token: tokens.staff })));
+    for (const settings of reads) {
+      assert.equal(settings.status, 200);
+      assert.equal(settings.data.key, 'global');
+      assert.equal(settings.data._id, reads[0].data._id);
+    }
 
     const allowed = await call('PUT', '/api/accounts/settings', {
       token: tokens.staff, json: { feePaymentInfo: 'Pay at the Accounts counter, 10:00–16:00', note: 'Accounts update' }
@@ -120,6 +125,7 @@ describe('Fees, exams & documents authority', () => {
     assert.equal(unsupported.status, 400, JSON.stringify(unsupported.data));
     assert.match(unsupported.data.message, /Not an editable setting/i);
     const fresh = await call('GET', '/api/accounts/settings', { token: tokens.staff });
+    assert.equal(fresh.data.feePaymentInfo, allowed.data.feePaymentInfo);
     assert.ok(!('lateFinePerDay' in fresh.data) || fresh.data.lateFinePerDay === 0);
     const audit = await AuditLog.findOne({ action: 'accounts-fee-settings' }).lean();
     assert.equal(audit.actingRole, 'accounts');

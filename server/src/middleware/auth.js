@@ -107,6 +107,9 @@ export async function protect(req, res, next) {
     // An already-issued token must not keep permissions that were revoked or
     // expired after login. Enforcement happens on the next protected request.
     req.user = await liveUser(decoded);
+    // Only for explaining denials. Access always depends on the live roles.
+    req.removedRoles = (decoded.roles || []).map(({ role }) => role)
+      .filter((role) => !authorisedRoles(req.user).includes(role));
     next();
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.status ? error.message : 'Could not verify current access' });
