@@ -27,14 +27,14 @@ export function crudHandlers(Model, naturalKey) {
   return {
     list: async (req, res) => {
       try {
-        res.json(await Model.find(scoped(req)).sort({ createdAt: -1 }).lean());
+        res.json(await Model.find(scoped(req)).select('-password').sort({ createdAt: -1 }).lean());
       } catch (error) {
         sendError(res, error, 'Could not fetch records');
       }
     },
     get: async (req, res) => {
       try {
-        const doc = await Model.findOne({ _id: req.params.id, ...scoped(req) }).lean();
+        const doc = await Model.findOne({ _id: req.params.id, ...scoped(req) }).select('-password').lean();
         if (!doc) return res.status(404).json({ message: 'Record not found' });
         res.json(doc);
       } catch (error) {
@@ -65,7 +65,7 @@ export function crudHandlers(Model, naturalKey) {
         const doc = await Model.findOneAndUpdate({ _id: req.params.id, ...scoped(req) }, data, {
           new: true,
           runValidators: true
-        }).lean();
+        }).select('-password').lean();
         if (!doc) return res.status(404).json({ message: 'Record not found' });
         res.json(doc);
       } catch (error) {
