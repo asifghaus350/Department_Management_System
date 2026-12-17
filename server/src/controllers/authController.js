@@ -64,6 +64,9 @@ export async function login(req, res) {
     const ok = user && (await bcrypt.compare(password, user.password));
     if (!ok) return res.status(401).json({ message: 'Invalid username or password' });
 
+    if (user.accountStatus === 'Suspended') {
+      return res.status(403).json({ message: 'This account is suspended. Contact the College Admin.' });
+    }
     if (user.accountStatus === 'Inactive' || user.active === false) {
       return res.status(403).json({ message: 'This account is inactive. Contact the College Admin.' });
     }

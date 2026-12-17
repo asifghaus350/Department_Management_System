@@ -33,7 +33,7 @@ async function delegationFor(req) {
   const row = await AdminDelegation.findOne({
     collegeId: collegeOf(req), identifier: req.user.identifier, status: 'Active'
   }).lean();
-  if (!row || (row.validUntil && new Date(row.validUntil) < new Date())) {
+  if (!row || (row.validUntil && new Date(row.validUntil) <= new Date())) {
     return { allowed: DEFAULT_ALLOWED, reference: '', source: 'default' };
   }
   return { allowed: row.allowedRoles, reference: row.reference || '', source: 'delegation' };
@@ -393,7 +393,7 @@ export async function assignRole(req, res) {
     // Find the user across any staff model
     let foundUser = null;
     for (const config of Object.values(MODELS)) {
-      const candidate = await config.model.findOne({ [config.key]: identifier }).select(`${config.key} name -_id`).lean();
+      const candidate = await config.model.findOne({ [config.key]: identifier, collegeId: collegeOf(req) }).select(`${config.key} name _id`).lean();
       if (candidate) { foundUser = { ...candidate, config }; break; }
     }
     if (!foundUser) return res.status(404).json({ message: 'User account not found' });
@@ -472,12 +472,10 @@ export async function grantDelegation(req, res) {
       return res.status(400).json({ message: 'allowedRoles, reference and grantedBy are required' });
     }
     // Verify the caller may delegate these roles — check their own delegation
-    const callerDelegation = await AdminDelegation.findOne({
-      collegeId: collegeOf(req), identifier: req.user.identifier, status: 'Active'
-    }).lean();
-    if (!callerDelegation) return res.status(403).json({ message: 'Only admins with delegation rights may grant further delegation' });
+    const callerDelegation = await delegationFor(req);
+    if (callerDelegation.source !== 'delegation') return res.status(403).json({ message: 'Only admins with delegation rights may grant further delegation' });
     // Ensure the requested roles are within the caller's delegation
-    const allowedSet = new Set(callerDelegation.allowedRoles);
+    const allowedSet = new Set(callerDelegation.allowed);
     for (const r of req.body.allowedRoles) { if (!allowedSet.has(r)) return res.status(403).json({ message: `You are not delegated to grant the ${r} role` }); }
     const doc = await AdminDelegation.findOneAndUpdate(
       { collegeId: collegeOf(req), identifier },
