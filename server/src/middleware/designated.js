@@ -6,6 +6,9 @@ export function requireDesignated(...roles) {
     const mine = (req.user.roles?.length ? req.user.roles : [{ role: req.user.role }]).map((entry) => entry.role);
     const matched = roles.find((role) => mine.includes(role));
     if (!matched) {
+      if (roles.some((role) => req.removedRoles?.includes(role))) {
+        return res.status(403).json({ message: 'Your role assignment has expired or been revoked' });
+      }
       return res.status(403).json({
         message: `This action requires an authorised ${roles.join(' / ')} role; College Admin alone is not enough`
       });

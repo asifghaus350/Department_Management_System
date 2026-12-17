@@ -160,6 +160,9 @@ describe('Reports, exports and audit history', () => {
     const after = await call('GET', '/api/accounts/settings', { token: t.staff });
     assert.equal(after.status, 403);
     assert.match(after.data.message, /expired|revoked/i);
+    const own = await call('GET', '/api/auth/me', { token: t.staff });
+    assert.equal(own.status, 200, 'the primary admin session remains valid');
+    assert.ok(!own.data.user.roles.some(({ role }) => role === 'accounts'));
     const other = await call('GET', '/api/auth/me', { token: t.faculty });
     assert.equal(other.status, 200, 'other sessions unaffected');
   });

@@ -1,9 +1,16 @@
 import Setting from '../models/Setting.js';
 
 export async function getSettings() {
-  let doc = await Setting.findOne({ key: 'global' }).lean();
-  if (!doc) doc = (await Setting.create({ key: 'global' })).toObject();
-  return doc;
+  const doc = await Setting.findOne({ key: 'global' }).lean();
+  if (doc) return doc;
+  // First requests can arrive together. Wait for the unique index and
+  // initialise defaults only on insert, preserving any concurrent edits.
+  await Setting.init();
+  const now = new Date();
+  const initial = { key: 'global', createdAt: now, updatedAt: now };
+  return Setting.findOneAndUpdate({ key: 'global' }, { $setOnInsert: initial }, {
+    new: true, upsert: true, setDefaultsOnInsert: true, timestamps: false
+  }).lean();
 }
 
 const EDITABLE = [
