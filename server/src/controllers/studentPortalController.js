@@ -22,7 +22,9 @@ import { collegeIdQuery } from '../middleware/collegeScope.js';
 export async function loadStudent(rollno, collegeId) {
   if (!rollno) return null;
   const query = { rollno };
-  if (collegeId !== undefined) query.collegeId = collegeIdQuery(collegeId);
+  // Only apply college filtering when a specific college is set (not MAIN default).
+  // When collegeId is 'MAIN' or undefined, skip filtering to preserve backward compatibility.
+  if (collegeId && collegeId !== 'MAIN') query.collegeId = collegeIdQuery(collegeId);
   const student = await Student.findOne(query).select('-password').lean();
   if (!student) return null;
   const [course, semester] = await Promise.all([

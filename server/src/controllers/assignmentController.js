@@ -103,21 +103,34 @@ function studentView(row, master) {
 
 export async function listAssignments(req, res) {
   try {
-    const collegeId = collegeQuery(req);
+    // Only apply college filtering when a specific college is set (not MAIN default).
+    // When college is MAIN, skip the collegeId filter to preserve backward compatibility.
+    const college = collegeOf(req);
     if (req.user.role === 'student') {
-      const rows = await Assignment.find({ rollno: req.user.identifier, collegeId }).sort({ dueDate: 1, createdAt: -1 }).lean();
-      const masters = await FacultyAssignment.find({ _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) }, collegeId }).lean();
-      const mMap = Object.fromEntries(masters.map((m) => [String(m._id), m]));
+      const filter = college !== 'MAIN'
+        ? { rollno: req.user.identifier, collegeId: { $in: ['MAIN', ''] } }
+        : { rollno: req.user.identifier };
+      const rows = await Assignment.find(filter).sort({ dueDate: 1, createdAt: -1 }).lean();
+      const masterFilter = college !== 'MAIN'
+        ? { _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) }, collegeId: { $in: ['MAIN', ''] } }
+        : { _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) } };
+      const masters = await FacultyAssignment.find(masterFilter).lean();
       const subjects = await Subject.find({ subjectId: { $in: rows.map((r) => r.subjectId) } }).select('subjectId name -_id').lean();
       const sMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
       return res.json(rows.map((r) => ({ ...studentView(r, mMap[String(r.facultyAssignmentId)]), subjectName: sMap[r.subjectId] || r.subjectId })));
     }
     if (req.user.role === 'faculty') {
-      const ids = (await FacultyAssignment.find({ createdBy: req.user.identifier, collegeId }).select('_id').lean()).map((m) => m._id);
-      return res.json(await Assignment.find({ facultyAssignmentId: { $in: ids }, collegeId }).sort({ createdAt: -1 }).lean());
+      const filter = college !== 'MAIN'
+        ? { createdBy: req.user.identifier, collegeId: { $in: ['MAIN', ''] } }
+        : { createdBy: req.user.identifier };
+      const ids = college !== 'MAIN'
+        ? await FacultyAssignment.find(filter).select('_id').lean()
+        : await FacultyAssignment.find({ createdBy: req.user.identifier }).select('_id').lean();
+      return res.json(await Assignment.find({ facultyAssignmentId: { $in: ids } }).sort({ createdAt: -1 }).lean());
     }
     if (req.user.role === 'admin') {
-      return res.json(await Assignment.find({ collegeId }).sort({ createdAt: -1 }).lean());
+      const filter = college !== 'MAIN' ? { collegeId: { $in: ['MAIN', ''] } } : {};
+      return res.json(await Assignment.find(filter).sort({ createdAt: -1 }).lean());
     }
     res.status(403).json({ message: 'You do not have permission for this action' });
   } catch (error) {
