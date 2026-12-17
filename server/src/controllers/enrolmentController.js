@@ -116,7 +116,7 @@ export async function importEnrolments(req, res) {
         batchId: row.batchId,
         programmeApprovalId: row.programmeApprovalId,
         syllabusVersion: approval?.syllabusVersion || text(row.values.syllabusVersion),
-        collegeId: text(row.values.collegeId) || collegeOf(req),
+        collegeId: collegeOf(req),
         academicYear: text(row.values.academicYear),
         enrolledOn: row.values.enrolledOn ? new Date(row.values.enrolledOn) : new Date(),
         enrolmentStatus: text(row.values.enrolmentStatus) || 'Active',

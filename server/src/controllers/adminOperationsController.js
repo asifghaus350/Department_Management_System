@@ -5,6 +5,10 @@ import ActingAssignment from '../models/ActingAssignment.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import AuditLog from '../models/AuditLog.js';
 import RoleAssignment from '../models/RoleAssignment.js';
+import Faculty from '../models/Faculty.js';
+import Hod from '../models/Hod.js';
+import Dean from '../models/Dean.js';
+import ExamCell from '../models/ExamCell.js';
 import { ACCOUNT_MODELS } from '../middleware/auth.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
@@ -17,14 +21,33 @@ const AUTHORITY = {
   profileCorrections: 'College Admin / HOD / Dean',
   actingExpiring: 'College Admin'
 };
-const collegeFilter = (college) => (college === 'MAIN' ? { $in: ['MAIN', ''] } : { $in: [college, 'MAIN', ''] });
+const collegeFilter = (college) => (college === 'MAIN' ? { $in: ['MAIN', ''] } : college);
 // Records owned by exactly this college. Older records saved before collegeId
 // existed count as MAIN.
 const ownCollege = (college) => (college === 'MAIN' ? { $in: ['MAIN', '', null] } : college);
 
+/**
+ * Ensures profile correction requests are college-scoped.
+ * ProfileChangeRequest records may not have collegeId directly;
+ * ownership is resolved through the associated user account.
+ */
+async function profileRequestsForCollege(rows, college) {
+  const byRole = {};
+  rows.forEach((r) => { (byRole[r.role] ||= []).push(r.userId); });
+  const allowed = new Set();
+  await Promise.all(Object.entries(byRole).map(async ([role, ids]) => {
+    const Model = ACCOUNT_MODELS[role];
+    if (!Model) return;
+    // College-owned records — filter by the account's collegeId
+    const owners = await Model.find({ _id: { $in: ids }, collegeId: ownCollege(college) }).select('_id').lean();
+    owners.forEach((o) => allowed.add(String(o._id)));
+  }));
+  return rows.filter((r) => allowed.has(String(r.userId)));
+}
+
 // Profile correction requests carry no collegeId: keep those whose account
 // belongs to the admin's college.
-async function profileRequestsForCollege(rows, college) {
+/* async function profileRequestsForCollege(rows, college) {
   const byRole = {};
   rows.forEach((r) => { (byRole[r.role] ||= []).push(r.userId); });
   const allowed = new Set();
@@ -35,7 +58,7 @@ async function profileRequestsForCollege(rows, college) {
     owners.forEach((o) => allowed.add(String(o._id)));
   }));
   return rows.filter((r) => allowed.has(String(r.userId)));
-}
+} */
 
 const title = (row, kind) => {
   if (kind === 'sectionPending') return `${row.name} (${row.rollno})`;
@@ -207,7 +230,7 @@ export async function decideInvitation(req, res) {
       { _id: req.params.id, status: 'Invited' },
       {
         $set: {
-          status: decision === 'Approved' ? 'Invited' : decision === 'Revoked' ? 'Revoked' : 'Declined',
+          status: decision === 'Approved' ? 'Approved' : decision === 'Revoked' ? 'Revoked' : 'Declined',
           authorized: decision === 'Approved',
           decidedBy: String(authority || req.user.identifier),
           decidedAt: new Date(),
@@ -348,7 +371,7 @@ const actingScope = (doc) => {
 };
 
 // Close the time-bound role that an acting assignment granted.
-const closeActingRole = (doc, status) => RoleAssignment.updateMany(
+const closeActingRole = (doc, status) => RoleAssembly.updateMany(
   { appointmentRef: doc.reference, identifier: doc.identifier, role: doc.role, status: 'Active' },
   { $set: { status, endDate: new Date() } }
 );

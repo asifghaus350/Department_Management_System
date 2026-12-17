@@ -115,7 +115,7 @@ export async function hodOverview(req, res) {
         AttendanceCorrection.find({ status: 'Pending' }).lean(),
         LeaveRequest.find({ departmentId: ctx.departmentId, status: 'Pending' }).lean(),
         CertificateRequest.find({ courseId: ctx.departmentId, status: 'Pending' }).lean(),
-        ProfileChangeRequest.find({ status: 'pending' }).lean()
+        ProfileChangeRequest.find({ status: 'pending', collegeId: collegeOf(req) }).lean()
       ]);
 
     const deptStudentIds = new Set(
@@ -1191,7 +1191,7 @@ export async function hodRequests(req, res) {
     const [leaves, certificates, profiles, corrections] = await Promise.all([
       LeaveRequest.find({ departmentId: ctx.departmentId, status: 'Pending' }).lean(),
       CertificateRequest.find({ courseId: ctx.departmentId, status: 'Pending' }).lean(),
-      ProfileChangeRequest.find({ status: 'pending' }).lean(),
+      ProfileChangeRequest.find({ status: 'pending', collegeId: collegeOf(req) }).lean(),
       AttendanceCorrection.find({ status: 'Pending' }).lean()
     ]);
     const profileRows = profiles.filter((r) => studentIds.has(r.identifier) || facultyIds.has(r.identifier));

@@ -98,8 +98,11 @@ function studentView(row, master) {
 
 export async function listAssignments(req, res) {
   try {
+    const collegeFilter = req.collegeId === 'MAIN'
+      ? { collegeId: { $in: ['MAIN', ''] } }
+      : { collegeId: req.collegeId };
     if (req.user.role === 'student') {
-      const rows = await Assignment.find({ rollno: req.user.identifier }).sort({ dueDate: 1, createdAt: -1 }).lean();
+      const rows = await Assignment.find({ rollno: req.user.identifier, ...collegeFilter }).sort({ dueDate: 1, createdAt: -1 }).lean();
       const masters = await FacultyAssignment.find({ _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) } }).lean();
       const mMap = Object.fromEntries(masters.map((m) => [String(m._id), m]));
       const subjects = await Subject.find({ subjectId: { $in: rows.map((r) => r.subjectId) } }).select('subjectId name -_id').lean();
@@ -107,10 +110,18 @@ export async function listAssignments(req, res) {
       return res.json(rows.map((r) => ({ ...studentView(r, mMap[String(r.facultyAssignmentId)]), subjectName: sMap[r.subjectId] || r.subjectId })));
     }
     if (req.user.role === 'faculty') {
-      const ids = (await FacultyAssignment.find({ createdBy: req.user.identifier }).select('_id').lean()).map((m) => m._id);
+      const collegeFilter = req.collegeId === 'MAIN'
+        ? { collegeId: { $in: ['MAIN', ''] } }
+        : { collegeId: req.collegeId };
+      const ids = (await FacultyAssignment.find({ createdBy: req.user.identifier, ...collegeFilter }).select('_id').lean()).map((m) => m._id);
       return res.json(await Assignment.find({ facultyAssignmentId: { $in: ids } }).sort({ createdAt: -1 }).lean());
     }
-    if (req.user.role === 'admin') return res.json(await Assignment.find().sort({ createdAt: -1 }).lean());
+    if (req.user.role === 'admin') {
+      const collegeFilter = req.collegeId === 'MAIN'
+        ? { collegeId: { $in: ['MAIN', ''] } }
+        : { collegeId: req.collegeId };
+      return res.json(await Assignment.find({ ...collegeFilter }).sort({ createdAt: -1 }).lean());
+    }
     res.status(403).json({ message: 'You do not have permission for this action' });
   } catch (error) {
     sendError(res, error, 'Could not fetch assignments');
