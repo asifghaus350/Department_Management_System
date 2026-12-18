@@ -74,23 +74,25 @@ before(async () => {
     section, labGroup, session: '2025-29', enrolmentStatus: 'Active', ...extra
   });
   await Student.create([
-    student('ST1', 'A', 'A1'), student('ST2', 'A', 'A2'),
-    student('ST3', 'B', 'B1'), student('ST4', 'B', 'B2'),
-    student('ST5', 'C', 'C1'),
-    student('ST6', 'A', 'A2', { enrolmentStatus: 'Withdrawn' }),
-    student('STX', 'A', 'A1', { courseId: 'ECE', semesterId: OTHER }),
-    student('ST4SEM', 'A', 'A1', { semesterId: SEM4 })
+    { ...student('ST1', 'A', 'A1'), collegeId: 'MAIN' },
+    { ...student('ST2', 'A', 'A2'), collegeId: 'MAIN' },
+    { ...student('ST3', 'B', 'B1'), collegeId: 'MAIN' },
+    { ...student('ST4', 'B', 'B2'), collegeId: 'MAIN' },
+    { ...student('ST5', 'C', 'C1'), collegeId: 'MAIN' },
+    { ...student('ST6', 'A', 'A2', { enrolmentStatus: 'Withdrawn' }), collegeId: 'MAIN' },
+    { ...student('STX', 'A', 'A1', { courseId: 'ECE', semesterId: OTHER }), collegeId: 'MAIN' },
+    { ...student('ST4SEM', 'A', 'A1', { semesterId: SEM4 }), collegeId: 'MAIN' }
   ]);
   await Faculty.create([
-    { facultyId: 'FK', name: 'Prof Khan', password, departmentId: 'CSE' },
-    { facultyId: 'FA', name: 'Prof Ahmed', password, departmentId: 'CSE' },
-    { facultyId: 'FL', name: 'Prof Ali', password, departmentId: 'CSE' },
-    { facultyId: 'FLAB', name: 'Lab Faculty', password, departmentId: 'CSE' },
-    { facultyId: 'FPEND', name: 'Pending Faculty', password, departmentId: 'CSE' },
-    { facultyId: 'FEXP', name: 'Expired Faculty', password, departmentId: 'CSE' },
-    { facultyId: 'FREV', name: 'Revoked Faculty', password, departmentId: 'CSE' },
-    { facultyId: 'FELEC', name: 'Elective Faculty', password, departmentId: 'CSE' },
-    { facultyId: 'FLEG', name: 'Legacy Faculty', password, departmentId: 'CSE' }
+    { facultyId: 'FK', name: 'Prof Khan', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FA', name: 'Prof Ahmed', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FL', name: 'Prof Ali', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FLAB', name: 'Lab Faculty', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FPEND', name: 'Pending Faculty', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FEXP', name: 'Expired Faculty', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FREV', name: 'Revoked Faculty', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FELEC', name: 'Elective Faculty', password, departmentId: 'CSE', collegeId: 'MAIN' },
+    { facultyId: 'FLEG', name: 'Legacy Faculty', password, departmentId: 'CSE', collegeId: 'MAIN' }
   ]);
   await Admin.create({ username: 'admin', name: 'Admin', password });
 
@@ -243,6 +245,8 @@ describe('Faculty assignment scope', () => {
   test('TC18-19 submission and published marks stay with the correct owner', async () => {
     const created = await create(tokens.khan, { subjectId: 'DBMS', assignmentName: 'Graded', section: 'A', maxMarks: 10 });
     const mine = await call('GET', '/api/assignments', { token: tokens.st1 });
+    assert.equal(mine.status, 200, mine.data?.message);
+    assert.ok(Array.isArray(mine.data));
     const row = mine.data.find((a) => a.assignmentName === 'Graded');
     assert.ok(row);
     const other = await call('GET', '/api/assignments', { token: tokens.st3 });
@@ -263,6 +267,8 @@ describe('Faculty assignment scope', () => {
 
   test('TC24 another student cannot open another recipient submission receipt', async () => {
     const mine = await call('GET', '/api/assignments', { token: tokens.st1 });
+    assert.equal(mine.status, 200, mine.data?.message);
+    assert.ok(Array.isArray(mine.data));
     const row = mine.data.find((a) => a.assignmentName === 'A1');
     const denied = await call('GET', `/api/assignments/${row._id}/receipt`, { token: tokens.st3 });
     assert.equal(denied.status, 404);
@@ -307,8 +313,21 @@ describe('Faculty assignment scope', () => {
     const created = await create(faculty, { subjectId: 'DBMS', assignmentName: 'Other college assignment', collegeId: 'MAIN' });
     assert.equal(created.status, 201, JSON.stringify(created.data));
     assert.deepEqual(await recipients(created.data._id), ['ST-OTHER']);
-    const { data: rows } = await call('GET', '/api/assignments', { token: student });
-    assert.ok(rows.some((row) => row.facultyAssignmentId === created.data._id));
+    const list = async (token) => {
+      const result = await call('GET', '/api/assignments', { token });
+      assert.equal(result.status, 200, result.data?.message);
+      assert.ok(Array.isArray(result.data));
+      return result.data;
+    };
+    const otherAdmin = 'admin-other';
+    await Admin.create({ username: otherAdmin, password, name: 'Other Admin', collegeId: 'OTHER' });
+    for (const token of [student, faculty, await login('admin', otherAdmin)]) {
+      const rows = await list(token);
+      assert.ok(rows.some((row) => row.facultyAssignmentId === created.data._id));
+      assert.ok(rows.every((row) => row.collegeId === 'OTHER'));
+    }
+    const main = await list(await login('admin', 'admin'));
+    assert.ok(main.every((row) => row.collegeId !== 'OTHER'));
     const { data: mainRows } = await call('GET', '/api/assignments/master', { token: await login('admin', 'admin') });
     assert.ok(mainRows.every((master) => master._id !== created.data._id));
   });

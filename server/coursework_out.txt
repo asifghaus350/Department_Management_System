@@ -1,0 +1,95 @@
+▶ attendance policy
+  ✔ cancelled classes, pre-enrolment classes and OD are handled by policy (47.7699ms)
+  ✔ a subject with no eligible sessions is "not available", not 0% (15.9035ms)
+✔ attendance policy (881.657ms)
+▶ attendance corrections
+  ✔ a student cannot raise a correction on another student entry (12.5955ms)
+  ✔ an open register: faculty verification corrects it; figure unchanged while pending (178.9199ms)
+  ✔ a locked register goes to the HOD after faculty verification (123.9222ms)
+  ✔ a faculty rejection needs a reason and leaves the record unchanged (40.1197ms)
+✔ attendance corrections (356.2083ms)
+▶ faculty register
+  ✔ only the assigned faculty can open or submit a register (35.0336ms)
+  ✔ a section register saves the students of that section (47.4301ms)
+  ✔ a locked register cannot be resubmitted (9.9836ms)
+✔ faculty register (92.896ms)
+▶ study material
+  ✔ faculty can only publish for subjects they teach; a link needs no file (35.8628ms)
+  ✔ students see published material of their enrolled subjects only (137.5778ms)
+✔ study material (173.8607ms)
+▶ assignments
+  ✔ creation is limited to assigned faculty (6.7974ms)
+  ✖ draft, attachment rules, final submit with receipt, no resubmission (27.816ms)
+  ✖ marks and feedback appear only after the faculty publishes them (6.173ms)
+  ✖ late policy: accepted and marked late inside the late window, refused otherwise (39.5575ms)
+✖ assignments (80.8721ms)
+ℹ tests 15
+ℹ suites 5
+ℹ pass 12
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2551.4584
+
+✖ failing tests:
+
+test at tests\integration\coursework.int.mjs:299:3
+✖ draft, attachment rules, final submit with receipt, no resubmission (27.816ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      '.pdf',
+  +   '.doc',
+  +   '.docx',
+  +   '.zip'
+    ]
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/coursework.int.mjs:312:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ '.pdf', '.doc', '.docx', '.zip' ],
+    expected: [ '.pdf' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests\integration\coursework.int.mjs:351:3
+✖ marks and feedback appear only after the faculty publishes them (6.173ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  409 !== 400
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/coursework.int.mjs:353:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 409,
+    expected: 400,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\integration\coursework.int.mjs:367:3
+✖ late policy: accepted and marked late inside the late window, refused otherwise (39.5575ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/coursework.int.mjs:379:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

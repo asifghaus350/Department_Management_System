@@ -57,7 +57,7 @@ before(async () => {
     { rollno: 'ST2', name: 'Student Two', password, courseId: 'CSE', semesterId: 'CSE-S3', section: 'A', collegeId: 'COL-1' }
   ]);
   await Faculty.create({ facultyId: 'FT1', name: 'Faculty One', password, departmentId: 'CSE' });
-  await Faculty.create({ facultyId: 'FT2', name: 'Faculty Two', password, departmentId: 'CSE' });
+  await Faculty.create({ facultyId: 'FT2', name: 'Faculty Two', password, departmentId: 'CSE', collegeId: 'COL-1' });
   await ProfileChangeRequest.create({
     reference: 'PCR-1', userId: (await Student.findOne({ rollno: 'ST1' }).lean())._id,
     role: 'student', identifier: 'ST1', name: 'Student One', field: 'name',
@@ -186,11 +186,21 @@ describe('College Admin actionable tasks', () => {
     });
     assert.equal(created.status, 201, JSON.stringify(created.data));
     ids.acting = created.data._id;
+    assert.equal(created.data.status, 'Pending Approval');
+    const acceptUrl = `/api/acting-assignments/${ids.acting}/accept`;
+    assert.equal((await call('POST', acceptUrl, { token: tokens.faculty2 })).status, 400);
+    const approved = await call('PUT', `/api/admin/acting-assignments/${ids.acting}/decision`, {
+      token: tokens.admin, json: { decision: 'Approved' }
+    });
+    assert.equal(approved.status, 200, JSON.stringify(approved.data));
+    assert.equal((await call('POST', acceptUrl, { token: tokens.admin })).status, 403);
+    const accepted = await call('POST', `/api/acting-assignments/${ids.acting}/accept`, { token: tokens.faculty2 });
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.data));
+    assert.equal(accepted.data.status, 'Active');
+    assert.equal((await call('POST', acceptUrl, { token: tokens.faculty2 })).status, 400);
     const list = await call('GET', '/api/admin/actionable?kind=actingExpiring', { token: tokens.admin });
     assert.equal(list.data.counts.actingExpiring, 1);
     assert.equal(list.data.rows[0].decisionBy, 'College Admin');
-    const accepted = await call('POST', `/api/acting-assignments/${ids.acting}/accept`, { token: tokens.faculty2 });
-    assert.equal(accepted.status, 200, JSON.stringify(accepted.data));
     const revoked = await call('PUT', `/api/admin/acting-assignments/${ids.acting}/decision`, {
       token: tokens.admin, json: { decision: 'Revoked', note: 'HOD returned' }
     });

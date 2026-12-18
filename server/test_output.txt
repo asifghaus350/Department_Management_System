@@ -1,0 +1,17 @@
+▶ College Admin actionable tasks
+  ✔ dashboard groups all five actionable counts and is admin-only (47.8846ms)
+  ✔ section assignment is authorised by the admin and attributed to the logged-in user (45.944ms)
+  ✔ invitation created by admin is authorised and only the invited account can accept (59.8667ms)
+  ✔ rejected import rows can only be resolved by an admin (18.1441ms)
+  ✔ profile correction uses the existing review flow and now leaves an audit entry (33.2247ms)
+  ✔ acting HOD assignment appears as expiring and can be revoked with authority recorded (45.8705ms)
+  ✔ audit trail exposes decision authority and system entry for every action (26.5895ms)
+✔ College Admin actionable tasks (1144.294ms)
+ℹ tests 7
+ℹ suites 1
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2196.6445
