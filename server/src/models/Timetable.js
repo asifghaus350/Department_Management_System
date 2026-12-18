@@ -5,6 +5,7 @@ const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'
 const timetableSchema = new mongoose.Schema(
   {
     semesterId: { type: String, required: true, trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     roomno: { type: String, trim: true },
     day: { type: String, required: true, enum: DAYS, uppercase: true, trim: true },
     time: { type: String, required: true, trim: true },
@@ -19,7 +20,7 @@ const timetableSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ['Approved', 'Pending', 'Rejected'],
-      default: 'Approved'
+      default: 'Pending'
     },
     remark: { type: String, trim: true },
     approvedBy: { type: String, trim: true },
