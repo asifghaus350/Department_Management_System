@@ -1,0 +1,84 @@
+▶ Faculty assignment scope
+  ✔ TC01 single section: only section A students receive the assignment (46.5571ms)
+  ✔ TC02 empty section auto-resolves to the single assigned section (13.0548ms)
+  ✔ TC03 unauthorized section is rejected (5.6747ms)
+  ✔ TC04 another faculty gets only their own section (15.2329ms)
+  ✔ TC05-08 multiple sections: explicit A / C / All; empty requires selection (46.4698ms)
+  ✔ TC09 lab group A2 only, withdrawn student excluded (14.6122ms)
+  ✔ TC10-12 pending / expired / revoked allocations block creation (20.1235ms)
+  ✔ TC13 no eligible students returns a meaningful validation message (19.1128ms)
+  ✔ TC14 elective: only approved registrations in authorized scope (12.1419ms)
+  ✔ TC15 duplicate requestId prevents duplicate copies and notifications (21.7269ms)
+  ✔ TC21 semester isolation and cross-department exclusion (46.0647ms)
+  ✔ TC23 legacy FacultySubject cannot override a section-specific allocation (39.4447ms)
+  ✔ TC25 overlapping allocations produce exactly one copy per student (18.0497ms)
+  ✖ TC18-19 submission and published marks stay with the correct owner (139.4583ms)
+  ✔ TC24 another student cannot open another recipient submission receipt (12.3496ms)
+  ✔ preview uses the identical resolver as creation (32.0687ms)
+  ✖ MAIN students and faculty can still see assignments saved before college scoping (17.6095ms)
+  ✖ assignments are saved and distributed within the faculty college (79.008ms)
+✖ Faculty assignment scope (1508.9892ms)
+ℹ tests 18
+ℹ suites 1
+ℹ pass 15
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2533.2574
+
+✖ failing tests:
+
+test at tests\integration\assignmentScope.int.mjs:245:3
+✖ TC18-19 submission and published marks stay with the correct owner (139.4583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  null !== 8
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/assignmentScope.int.mjs:263:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: 8,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\integration\assignmentScope.int.mjs:285:3
+✖ MAIN students and faculty can still see assignments saved before college scoping (17.6095ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  null !== 8
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/assignmentScope.int.mjs:293:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: 8,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\integration\assignmentScope.int.mjs:298:3
+✖ assignments are saved and distributed within the faculty college (79.008ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(rows.some((row) => row.facultyAssignmentId === created.data._id))
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/assignmentScope.int.mjs:313:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

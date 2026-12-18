@@ -1,0 +1,45 @@
+✔ unauthenticated subscriptions are refused (767.6835ms)
+✔ subscription URLs cannot access external origins, files, auth or downloads (0.3749ms)
+✔ TEST01/05/53/54/55: authorized assignment query invalidates; other scopes receive no metadata (430.5448ms)
+ℹ Mutation start to authorized invalidation: 150ms
+✔ TEST15: submission invalidates the already subscribed faculty submissions query (175.9715ms)
+✖ TEST17: published evaluation invalidates recipient view, API exposes published grade (3083.4157ms)
+✔ TEST38/39: notification creation and read changes reach two sessions without duplicate records (345.3487ms)
+✔ TEST50: assignment mutation does not check unrelated fee/result APIs (0.3186ms)
+✔ TEST56: failed operation produces no success invalidation (432.0611ms)
+✔ TEST03: deletion invalidates the previous recipients even after the record is gone (221.4365ms)
+✖ TEST59: unsubscribed views are not checked or sent updates (569.5052ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 8
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6951.0642
+
+✖ failing tests:
+
+test at tests\integration\realtimeSync.int.mjs:135:1
+✖ TEST17: published evaluation invalidates recipient view, API exposes published grade (3083.4157ms)
+  Error: No invalidation for /api/assignments
+      at Timeout._onTimeout (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/realtimeSync.int.mjs:48:77)
+      at listOnTimeout (node:internal/timers:635:17)
+      at process.processTimers (node:internal/timers:571:7)
+
+test at tests\integration\realtimeSync.int.mjs:193:1
+✖ TEST59: unsubscribed views are not checked or sent updates (569.5052ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  19 !== 18
+  
+      at TestContext.<anonymous> (file:///C:/Users/asifg/Desktop/Department_Management_System/server/tests/integration/realtimeSync.int.mjs:202:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 19,
+    expected: 18,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

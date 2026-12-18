@@ -1,0 +1,17 @@
+▶ Cross-role connectivity
+  ✔ all six demo logins return their own portal redirect (51.0875ms)
+  ✔ HOD allocation → Faculty sees subject; Faculty attendance → Student sees it; correction reflects back (225.2503ms)
+  ✔ Faculty study material/assignment → Student portal sees published items (50.2956ms)
+  ✔ Admin draft + HOD publish → same published slot on Faculty and Student portals (38.5095ms)
+  ✔ Student exam form → Exam Cell admit → student sees; faculty internal + Exam Cell external → student result (213.1436ms)
+  ✔ Accounts verifies student payment → student balance updates and Admin fee status reflects it (105.3072ms)
+  ✔ HOD → receiving HOD → Dean shared request creates an allocation the faculty sees (92.3347ms)
+✔ Cross-role connectivity (1696.1454ms)
+ℹ tests 7
+ℹ suites 1
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2604.2194

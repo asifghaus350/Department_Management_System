@@ -103,6 +103,7 @@ function studentView(row, master) {
 
 export async function listAssignments(req, res) {
   try {
+    if (!req.collegeId) return res.status(403).json({ message: 'College context required' });
     const collegeId = collegeQuery(req);
     if (req.user.role === 'student') {
       const rows = await Assignment.find({ rollno: req.user.identifier, collegeId }).sort({ dueDate: 1, createdAt: -1 }).lean();
