@@ -490,6 +490,13 @@ export async function publishTimetableSlot(req, res) {
     if (!slot) return res.status(404).json({ message: 'Timetable slot not found' });
     assertDept(slot.courseId, req.user.departmentId, 'Timetable slot');
 
+    // Only slots in Pending status may be published — they must first be
+    // reviewed and approved by the HOD.  An Admin-created draft that remains
+    // Pending can be published by the HOD; an Admin may never publish directly.
+    if (slot.status !== 'Pending') {
+      return res.status(400).json({ message: 'Only Pending timetable slots may be published' });
+    }
+
     const parseRange = (value) => {
       if (!value) return { start: null, end: null };
       const parts = String(value).split(/\s*-\s*/);
