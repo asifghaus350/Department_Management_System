@@ -27,6 +27,7 @@ import { sendError } from '../utils/crud.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
 import { activeAllocations } from '../services/teachingScope.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const dayName = () => new Date().toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
@@ -40,7 +41,7 @@ export async function adminDashboard(req, res) {
         Course.countDocuments(),
         Semester.countDocuments(),
         Subject.countDocuments(),
-        Timetable.countDocuments(),
+        Timetable.countDocuments({ collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }),
         Announcement.countDocuments(),
         Assignment.countDocuments()
       ]);
@@ -79,7 +80,12 @@ export async function facultyDashboard(req, res) {
     const subjectIds = [...new Set(allocations.map((a) => a.subjectId))];
     const [subjects, slots, assignments, sessions] = await Promise.all([
       Subject.find({ subjectId: { $in: subjectIds } }).lean(),
-      Timetable.find({ subjectId: { $in: subjectIds } }).lean(),
+      Timetable.find({
+        subjectId: { $in: subjectIds },
+        status: 'Approved',
+        publishedAt: { $ne: null },
+        collegeId: collegeIdQuery(faculty.collegeId)
+      }).lean(),
       FacultyAssignment.find({ createdBy: faculty.facultyId }).sort({ createdAt: -1 }).limit(5).lean(),
       Attendance.countDocuments({ facultyId: faculty.facultyId })
     ]);
@@ -145,7 +151,7 @@ export async function hodDashboard(req, res) {
     const [facultyCount, slots, sessions, pendingLeaves, sharedPending, certificatesPending, correctionsPending, submittedSheets] =
       await Promise.all([
         Faculty.countDocuments({ departmentId }),
-        Timetable.countDocuments({ semesterId: { $in: semesterIds } }),
+        Timetable.countDocuments({ semesterId: { $in: semesterIds }, collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }),
         Attendance.countDocuments({ rollno: { $in: deptStudents.map((r) => r.rollno) } }),
         LeaveRequest.countDocuments({ departmentId, status: 'Pending' }),
         SharedFacultyRequest.countDocuments({ toDepartment: departmentId, status: 'Pending HOD' }),

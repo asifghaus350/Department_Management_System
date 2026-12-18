@@ -4,6 +4,8 @@ import TeachingAllocation from '../models/TeachingAllocation.js';
 import FacultySubject from '../models/FacultySubject.js';
 import Faculty from '../models/Faculty.js';
 import Subject from '../models/Subject.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 // Index matches Date#getDay().
 export const DAY_KEYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
@@ -49,11 +51,16 @@ const blank = (v) => !String(v || '').trim();
 export const isPublished = (slot) => slot.status === 'Approved' && Boolean(slot.publishedAt);
 
 // Section A + lab group A2 sees common (no section) classes, section A lectures,
-// and only the A2 practicals.
+// and only the A2 practicals. Batch/programme filters apply only when both the
+// slot and the student carry that context (legacy records stay readable).
 export function slotAppliesTo(slot, placement) {
   const sectionOk = blank(slot.section) || same(slot.section, placement.section);
   const labOk = blank(slot.labGroup) || same(slot.labGroup, placement.labGroup);
-  return sectionOk && labOk;
+  const batch = placement.batch || placement.batchId || '';
+  const programme = placement.programmeId || placement.programmeApprovalId || '';
+  const batchOk = blank(slot.batch) || blank(batch) || same(slot.batch, batch);
+  const programmeOk = blank(slot.programmeId) || blank(programme) || same(slot.programmeId, programme);
+  return sectionOk && labOk && batchOk && programmeOk;
 }
 
 function activeOn(allocation, date) {
@@ -65,13 +72,14 @@ function activeOn(allocation, date) {
 
 // Faculty for a class, from the HOD's approved teaching allocation.
 // Falls back to the plain subject allotment when no allocation exists.
-export async function facultyResolver(subjectIds, semesterId) {
+export async function facultyResolver(subjectIds, semesterId, collegeId = 'MAIN') {
+  const collegeFilter = { collegeId: collegeIdQuery(collegeId) };
   const [allocations, allotments] = await Promise.all([
-    TeachingAllocation.find({ subjectId: { $in: subjectIds }, status: 'Approved', ...(semesterId ? { semesterId } : {}) }).lean(),
+    TeachingAllocation.find({ subjectId: { $in: subjectIds }, status: 'Approved', ...collegeFilter, ...(semesterId ? { semesterId } : {}) }).lean(),
     FacultySubject.find({ subjectId: { $in: subjectIds } }).lean()
   ]);
   const ids = [...new Set([...allocations.map((a) => a.facultyId), ...allotments.map((a) => a.facultyId)])];
-  const faculty = await Faculty.find({ facultyId: { $in: ids } })
+  const faculty = await Faculty.find({ facultyId: { $in: ids }, ...collegeFilter })
     .select('facultyId name email cabin officeHours -_id').lean();
   const fMap = Object.fromEntries(faculty.map((f) => [f.facultyId, f]));
   const person = (id, fallbackName) => fMap[id] || { facultyId: id, name: fallbackName || id };
@@ -99,17 +107,30 @@ const sortSlots = (a, b) =>
  * Timetable for one placement (semester + section + lab group).
  * Returns the published weekly pattern and dated sessions with one-day changes applied.
  */
-export async function buildSchedule(placement, { from = new Date(), days = 7 } = {}) {
+export async function buildSchedule(placement, { from = new Date(), days = 7, collegeId = 'MAIN', rollno = '' } = {}) {
   const { semesterId } = placement;
-  const allSlots = semesterId ? await Timetable.find({ semesterId }).lean() : [];
+  const allSlots = semesterId
+    ? await Timetable.find({ semesterId, collegeId: collegeIdQuery(collegeId) }).lean()
+    : [];
   const published = allSlots.filter(isPublished);
-  const mine = published.filter((slot) => slotAppliesTo(slot, placement));
+  let mine = published.filter((slot) => slotAppliesTo(slot, placement));
+  // An elective is visible only to a student whose registration was approved.
+  if (rollno && semesterId && mine.length) {
+    const electives = await Subject.find({ semesterId, type: 'Elective' }).select('subjectId -_id').lean();
+    const electiveIds = new Set(electives.map((s) => s.subjectId));
+    if (electiveIds.size) {
+      const approved = await ElectiveRegistration.find({ rollno, semesterId, status: 'Approved' })
+        .select('subjectId -_id').lean();
+      const allowed = new Set(approved.map((r) => r.subjectId));
+      mine = mine.filter((slot) => !electiveIds.has(slot.subjectId) || allowed.has(slot.subjectId));
+    }
+  }
   const pendingCount = allSlots.filter((s) => !isPublished(s) && s.status !== 'Rejected').length;
 
   const subjectIds = [...new Set(mine.map((s) => s.subjectId).filter(Boolean))];
   const [subjects, resolve] = await Promise.all([
     Subject.find({ subjectId: { $in: subjectIds } }).select('subjectId name type -_id').lean(),
-    facultyResolver(subjectIds, semesterId)
+    facultyResolver(subjectIds, semesterId, collegeId)
   ]);
   const sMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
 

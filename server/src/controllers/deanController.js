@@ -26,6 +26,7 @@ import { sendError } from '../utils/crud.js';
 import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.js';
 import { emitSync } from '../realtime/index.js';
 import { inSchool } from '../middleware/deanAccess.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 async function audit(req, action, entityType, entityId, fromStatus, toStatus, comment, departmentId = '') {
   await AuditLog.create({
@@ -320,7 +321,10 @@ export async function sharedRequestContext(req, res) {
     const [faculty, classes, slots] = await Promise.all([
       Faculty.findOne({ facultyId: doc.proposedFacultyId }).select('name departmentId -_id').lean(),
       dedupeAllocations(await TeachingAllocation.find({ facultyId: doc.proposedFacultyId, status: 'Approved' }).lean()).length,
-      Timetable.find({ subjectId: doc.subjectId }).sort({ day: 1, time: 1 }).lean()
+      Timetable.find({
+        subjectId: doc.subjectId,
+        collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId)
+      }).sort({ day: 1, time: 1 }).lean()
     ]);
     res.json({
       facultyName: faculty?.name || doc.proposedFacultyName,

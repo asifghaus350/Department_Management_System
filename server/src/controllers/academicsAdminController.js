@@ -8,16 +8,20 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Notification from '../models/Notification.js';
 import { DAY_KEYS, isPublished, isYmd, parseYmd } from '../utils/schedule.js';
+import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 
-// HOD works inside their own department; admin sees everything.
-const deptScope = (user) => (user.role === 'hod' ? user.departmentId || '__none__' : null);
+// HOD works inside their own department (including an acting HOD whose login
+// role may be faculty); admin sees the whole college.
+const deptScope = (req) => ((req.actingRole || req.user?.role) === 'hod'
+  ? req.user?.departmentId || '__none__'
+  : null);
 const notFound = (res, what) => res.status(404).json({ message: `${what} not found` });
 
 const exact = (v) => new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
 
-async function notifyStudents(semesterId, filter, title, message, createdBy, category = 'general', link = '', recordId = '') {
-  const query = { semesterId };
+async function notifyStudents(semesterId, filter, title, message, createdBy, category = 'general', link = '', recordId = '', collegeId = 'MAIN') {
+  const query = { semesterId, collegeId: collegeIdQuery(collegeId) };
   if (filter.section) query.section = exact(filter.section);
   if (filter.labGroup) query.labGroup = exact(filter.labGroup);
   const students = await Student.find(query).select('rollno -_id').lean();
@@ -32,8 +36,9 @@ async function notifyStudents(semesterId, filter, title, message, createdBy, cat
 // GET /api/hod/timetable-changes?from=&to=
 export async function listTimetableChanges(req, res) {
   try {
-    const query = {};
-    const dept = deptScope(req.user);
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+    const query = { collegeId: collegeIdQuery(college) };
+    const dept = deptScope(req);
     if (dept) query.courseId = dept;
     if (isYmd(req.query.from) || isYmd(req.query.to)) {
       query.date = {};
@@ -41,7 +46,10 @@ export async function listTimetableChanges(req, res) {
       if (isYmd(req.query.to)) query.date.$lte = req.query.to;
     }
     const rows = await TimetableChange.find(query).sort({ date: -1 }).limit(300).lean();
-    const slots = await Timetable.find({ _id: { $in: rows.map((r) => r.slotId) } }).lean();
+    const slots = await Timetable.find({
+      _id: { $in: rows.map((r) => r.slotId) },
+      collegeId: collegeIdQuery(college)
+    }).lean();
     const subjects = await Subject.find({ subjectId: { $in: slots.map((s) => s.subjectId) } }).select('subjectId name -_id').lean();
     const sMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
     const slotMap = Object.fromEntries(slots.map((s) => [String(s._id), s]));
@@ -67,9 +75,10 @@ export async function listTimetableChanges(req, res) {
 export async function saveTimetableChange(req, res) {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Timetable slot');
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
     const slot = await Timetable.findById(req.params.id).lean();
-    if (!slot) return notFound(res, 'Timetable slot');
-    const dept = deptScope(req.user);
+    if (!slot || !collegeOwns(college, slot.collegeId)) return notFound(res, 'Timetable slot');
+    const dept = deptScope(req);
     if (dept && slot.courseId !== dept) return notFound(res, 'Timetable slot');
     if (!isPublished(slot)) return res.status(400).json({ message: 'Only published classes can be changed for a date' });
 
@@ -86,6 +95,7 @@ export async function saveTimetableChange(req, res) {
 
     const update = {
       slotId: slot._id,
+      collegeId: college,
       courseId: slot.courseId,
       semesterId: slot.semesterId,
       date: body.date,
@@ -102,7 +112,10 @@ export async function saveTimetableChange(req, res) {
     if (type !== 'Cancelled') {
       update.roomno = String(body.roomno || '').trim();
       if (body.substituteFacultyId) {
-        const sub = await Faculty.findOne({ facultyId: String(body.substituteFacultyId) }).select('facultyId name -_id').lean();
+        const sub = await Faculty.findOne({
+          facultyId: String(body.substituteFacultyId),
+          collegeId: collegeIdQuery(college)
+        }).select('facultyId name -_id').lean();
         if (!sub) return res.status(400).json({ message: 'Substitute faculty not found' });
         update.substituteFacultyId = sub.facultyId;
         update.substituteFacultyName = sub.name;
@@ -122,7 +135,7 @@ export async function saveTimetableChange(req, res) {
 
     const doc = await TimetableChange.findOneAndUpdate(
       { slotId: slot._id, date: body.date },
-      { $set: update },
+      { $set: { ...update, collegeId: college } },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
 
@@ -136,7 +149,7 @@ export async function saveTimetableChange(req, res) {
           .filter(Boolean).join(' and ');
     await notifyStudents(slot.semesterId, { section: slot.section, labGroup: slot.labGroup },
       `Timetable change: ${subject?.name || slot.subjectId || 'class'}`, `${label} ${what}. ${reason}`, req.user.identifier,
-      'class-reschedule', `/student/timetable?change=${encodeURIComponent(String(doc._id))}`, String(doc._id));
+      'class-reschedule', `/student/timetable?change=${encodeURIComponent(String(doc._id))}`, String(doc._id), college);
 
     res.status(201).json(doc);
   } catch (error) {
@@ -148,8 +161,9 @@ export async function saveTimetableChange(req, res) {
 export async function removeTimetableChange(req, res) {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Change');
-    const query = { _id: req.params.id };
-    const dept = deptScope(req.user);
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+    const query = { _id: req.params.id, collegeId: collegeIdQuery(college) };
+    const dept = deptScope(req);
     if (dept) query.courseId = dept;
     const doc = await TimetableChange.findOneAndDelete(query).lean();
     if (!doc) return notFound(res, 'Change');
@@ -161,15 +175,15 @@ export async function removeTimetableChange(req, res) {
 
 /* ---------------- Elective registrations ---------------- */
 
-async function scopedSemesters(user) {
-  const dept = deptScope(user);
+async function scopedSemesters(req) {
+  const dept = deptScope(req);
   return Semester.find(dept ? { courseId: dept } : {}).sort({ semesterId: 1 }).lean();
 }
 
 // GET /api/hod/electives?semesterId=&status=
 export async function listElectiveRegistrations(req, res) {
   try {
-    const semesters = await scopedSemesters(req.user);
+    const semesters = await scopedSemesters(req);
     const ids = semesters.map((s) => s.semesterId);
     const query = { semesterId: { $in: ids } };
     if (req.query.semesterId) query.semesterId = ids.includes(req.query.semesterId) ? req.query.semesterId : '__none__';
@@ -213,7 +227,7 @@ export async function reviewElectiveRegistration(req, res) {
     if (status === 'Rejected' && remark.length < 3) return res.status(400).json({ message: 'Give a reason for rejecting' });
     const doc = await ElectiveRegistration.findById(req.params.id);
     if (!doc) return notFound(res, 'Registration');
-    const ids = (await scopedSemesters(req.user)).map((s) => s.semesterId);
+    const ids = (await scopedSemesters(req)).map((s) => s.semesterId);
     if (!ids.includes(doc.semesterId)) return notFound(res, 'Registration');
 
     if (status === 'Approved') {
@@ -244,7 +258,7 @@ export async function reviewElectiveRegistration(req, res) {
 export async function saveElectiveWindow(req, res) {
   try {
     const { semesterId, open, deadline } = req.body;
-    const semester = (await scopedSemesters(req.user)).find((s) => s.semesterId === semesterId);
+    const semester = (await scopedSemesters(req)).find((s) => s.semesterId === semesterId);
     if (!semester) return notFound(res, 'Semester');
     const deadlineDate = deadline ? new Date(deadline) : null;
     if (deadline && Number.isNaN(deadlineDate.getTime())) return res.status(400).json({ message: 'Invalid deadline' });

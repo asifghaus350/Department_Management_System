@@ -1,6 +1,8 @@
+import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
+import Course from '../models/Course.js';
 import AcademicRoom from '../models/AcademicRoom.js';
 import Faculty from '../models/Faculty.js';
 import TeachingAllocation from '../models/TeachingAllocation.js';
@@ -9,6 +11,7 @@ import Timetable from '../models/Timetable.js';
 import SharedFacultyRequest from '../models/SharedFacultyRequest.js';
 import LabBooking from '../models/LabBooking.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
+import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/collegeScope.js';
 import { findClash, sortByDayTime } from '../utils/clash.js';
 import { sendError } from '../utils/crud.js';
 import { ensureAllocation, syncFacultySubject } from '../services/teachingScope.js';
@@ -19,7 +22,7 @@ const text = (value) => String(value ?? '').trim();
 /** Enrolled students for one class list (semester + section + lab group). */
 export async function classList(req, res) {
   try {
-    const query = {};
+    const query = { collegeId: collegeIdQuery(collegeOf(req)) };
     if (req.query.semesterId) query.semesterId = req.query.semesterId;
     if (req.query.section) query.section = req.query.section;
     if (req.query.labGroup) query.labGroup = req.query.labGroup;
@@ -54,7 +57,7 @@ export async function rooms(req, res) {
   try {
     if (req.method === 'GET') {
       return res.json(await AcademicRoom.find({
-        collegeId: { $in: [collegeOf(req), 'MAIN', ''] }
+        collegeId: collegeIdQuery(collegeOf(req))
       }).sort({ roomNo: 1 }).lean());
     }
     const roomNo = text(req.body.roomNo);
@@ -85,11 +88,22 @@ export async function rooms(req, res) {
 /** Approved subject catalogue (code/name/credits/type/syllabus version). */
 export async function approvedSubjects(req, res) {
   try {
+    const college = resolveCollegeId(collegeOf(req));
+    const courses = await Course.find({ collegeId: collegeIdQuery(college) })
+      .select('courseId -_id').lean();
+    const ownedCourseIds = new Set(courses.map((c) => c.courseId));
+    const courseFilter = req.query.courseId
+      ? (ownedCourseIds.has(String(req.query.courseId)) ? [String(req.query.courseId)] : [])
+      : [...ownedCourseIds];
+    const semesters = courseFilter.length
+      ? await Semester.find({ courseId: { $in: courseFilter } }).select('semesterId -_id').lean()
+      : [];
+    const semesterIds = new Set(semesters.map((s) => s.semesterId));
     const query = { status: 'Active' };
-    if (req.query.semesterId) query.semesterId = req.query.semesterId;
-    if (req.query.courseId) {
-      const semesters = await Semester.find({ courseId: req.query.courseId }).select('semesterId -_id').lean();
-      query.semesterId = { $in: semesters.map((s) => s.semesterId) };
+    if (req.query.semesterId) {
+      query.semesterId = semesterIds.has(String(req.query.semesterId)) ? String(req.query.semesterId) : '__none__';
+    } else {
+      query.semesterId = { $in: [...semesterIds] };
     }
     const rows = await Subject.find(query)
       .select('subjectId name credits type semesterId syllabusVersion effectiveTerm approvedBy approvedAt status -_id')
@@ -107,8 +121,10 @@ export async function createAllocation(req, res) {
     if (!facultyId || !subjectId || !semesterId) {
       return res.status(400).json({ message: 'facultyId, subjectId and semesterId are required' });
     }
+    const college = resolveCollegeId(collegeOf(req));
     const [faculty, subject, semester] = await Promise.all([
-      Faculty.findOne({ facultyId }).select('name departmentId -_id').lean(),
+      Faculty.findOne({ facultyId, collegeId: collegeIdQuery(college) })
+        .select('name departmentId -_id').lean(),
       Subject.findOne({ subjectId }).select('name semesterId -_id').lean(),
       Semester.findOne({ semesterId }).select('courseId -_id').lean()
     ]);
@@ -116,12 +132,19 @@ export async function createAllocation(req, res) {
     if (!subject.semesterId || subject.semesterId !== semesterId) {
       return res.status(409).json({ message: 'Subject does not belong to this semester/version' });
     }
+    const ownerCourse = semester.courseId
+      ? await Course.findOne({ courseId: semester.courseId }).select('courseId collegeId -_id').lean()
+      : null;
+    if (!ownerCourse) return res.status(400).json({ message: 'Course not found for this semester' });
+    if (!collegeOwns(college, ownerCourse.collegeId)) {
+      return res.status(403).json({ message: 'Semester/course does not belong to your college' });
+    }
     const decidedBy = text(req.body.approvedBy) || req.user.identifier;
     const { allocation } = await ensureAllocation({
       facultyId,
       facultyName: faculty.name,
-      courseId: semester.courseId || faculty.departmentId || '',
-      collegeId: req.user.collegeId || 'MAIN',
+      courseId: ownerCourse.courseId || semester.courseId || faculty.departmentId || '',
+      collegeId: college,
       semesterId,
       batch: text(batch),
       section: text(section),
@@ -170,14 +193,66 @@ export async function draftTimetable(req, res) {
   try {
     const { semesterId, day, time, startTime, endTime, roomno, courseId, subjectId, section, labGroup, batch, classType } = req.body;
     if (!semesterId || !day || !time) return res.status(400).json({ message: 'semesterId, day and time are required' });
+    const college = resolveCollegeId(collegeOf(req));
+    const editingId = req.params.id || null;
+    if (editingId && !mongoose.isValidObjectId(editingId)) {
+      return res.status(404).json({ message: 'Slot not found' });
+    }
+
+    // Admin edits are only allowed on unpublished drafts in the same college.
+    // Checked before any clash response so a foreign id always answers 404.
+    let existing = null;
+    if (editingId) {
+      existing = await Timetable.findById(editingId).lean();
+      if (!existing || !collegeOwns(college, existing.collegeId)) {
+        return res.status(404).json({ message: 'Slot not found' });
+      }
+      if (existing.status === 'Approved' && existing.publishedAt) {
+        return res.status(409).json({ message: 'Published timetable slots are protected; create a revision draft instead' });
+      }
+    }
+
+    // Resolve the owning course from trusted records and verify college ownership.
+    const subjectKey = text(subjectId);
+    const [semester, courseDoc, subjectDoc] = await Promise.all([
+      Semester.findOne({ semesterId: String(semesterId).trim() }).select('semesterId courseId -_id').lean(),
+      courseId ? Course.findOne({ courseId: String(courseId).trim() }).select('courseId collegeId -_id').lean() : null,
+      subjectKey ? Subject.findOne({ subjectId: subjectKey }).select('subjectId semesterId -_id').lean() : null
+    ]);
+    if (!semester) return res.status(400).json({ message: 'Semester not found' });
+    const requestedCourse = String(courseId || '').trim();
+    const semesterCourse = String(semester.courseId || '').trim();
+    if (semesterCourse && requestedCourse && semesterCourse !== requestedCourse) {
+      return res.status(403).json({ message: 'Course does not match the semester' });
+    }
+    const effectiveCourseId = semesterCourse || requestedCourse;
+    if (!effectiveCourseId) return res.status(400).json({ message: 'Course is required' });
+    const ownerCourse = courseDoc || await Course.findOne({ courseId: effectiveCourseId })
+      .select('courseId collegeId -_id').lean();
+    if (!ownerCourse) return res.status(400).json({ message: 'Course not found' });
+    if (!collegeOwns(college, ownerCourse.collegeId)) {
+      return res.status(403).json({ message: 'Semester/course does not belong to your college' });
+    }
+    if (!subjectKey) return res.status(400).json({ message: 'subjectId is required' });
+    if (!subjectDoc) return res.status(400).json({ message: 'Subject not found' });
+    if (subjectDoc.semesterId && String(subjectDoc.semesterId).trim() !== String(semesterId).trim()) {
+      return res.status(400).json({ message: 'Subject does not belong to the semester' });
+    }
+
     const slot = {
       semesterId, day: text(day).toUpperCase(), time, startTime: text(startTime), endTime: text(endTime),
-      roomno: text(roomno), courseId: text(courseId), subjectId: text(subjectId),
+      roomno: text(roomno), courseId: effectiveCourseId, subjectId: text(subjectId),
       section: text(section), labGroup: text(labGroup), batch: text(batch), classType: classType || 'Lecture'
     };
+    const collegeFilter = { collegeId: collegeIdQuery(college) };
     const [others, allocations] = await Promise.all([
-      Timetable.find({ semesterId, _id: { $ne: req.params.id || null }, status: { $ne: 'Rejected' } }).lean(),
-      TeachingAllocation.find({ status: 'Approved', semesterId }).lean()
+      Timetable.find({
+        semesterId,
+        _id: { $ne: editingId },
+        status: { $ne: 'Rejected' },
+        ...collegeFilter
+      }).lean(),
+      TeachingAllocation.find({ status: 'Approved', semesterId, ...collegeFilter }).lean()
     ]);
     const facultyFor = (subject) => allocations
       .filter((a) => a.subjectId === subject)
@@ -189,18 +264,48 @@ export async function draftTimetable(req, res) {
         clash: { day: clash.day, time: clash.time, roomno: clash.roomno, subjectId: clash.subjectId, section: clash.section }
       });
     }
-    const doc = req.params.id
-      ? await Timetable.findByIdAndUpdate(req.params.id, {
-        $set: { ...slot, status: 'Pending', publishedAt: null, publishedBy: '', remark: text(req.body.remark) }
-      }, { new: true, runValidators: true }).lean()
-      : await Timetable.create({ ...slot, status: 'Pending', remark: text(req.body.remark), createdBy: req.user.identifier });
+
+    // Changing a draft always returns it to Pending and clears prior approval
+    // metadata so an unapproved revision never replaces the live schedule.
+    let doc;
+    if (editingId) {
+      doc = await Timetable.findOneAndUpdate(
+        { _id: existing._id, ...collegeFilter },
+        {
+          $set: {
+            ...slot,
+            collegeId: college,
+            status: 'Pending',
+            remark: text(req.body.remark),
+            approvedBy: '',
+            approvedAt: null,
+            publishedBy: '',
+            publishedAt: null
+          }
+        },
+        { new: true, runValidators: true }
+      );
+    } else {
+      doc = await Timetable.create({
+        ...slot,
+        collegeId: college,
+        status: 'Pending',
+        remark: text(req.body.remark),
+        approvedBy: '',
+        approvedAt: null,
+        publishedBy: '',
+        publishedAt: null,
+        createdBy: req.user.identifier
+      });
+    }
     if (!doc) return res.status(404).json({ message: 'Slot not found' });
     await recordAuthority(req, {
       action: 'timetable-draft', entityType: 'Timetable', entityId: String(doc._id),
       decisionBy: req.body.authority || req.user.identifier, toStatus: 'Pending',
-      comment: 'Draft saved; awaiting HOD publish'
+      comment: editingId ? 'Draft updated; previous approval cleared, awaiting HOD review' : 'Draft saved; awaiting HOD review and publish',
+      departmentId: doc.courseId || req.user.departmentId || ''
     });
-    res.status(201).json({ ...doc.toObject(), status: doc.status, message: 'Draft saved — HOD publish will make it visible to portals' });
+    res.status(201).json({ ...doc.toObject(), status: doc.status, message: 'Draft saved — HOD approval and publish will make it visible to portals' });
   } catch (error) {
     sendError(res, error, 'Could not save timetable draft');
   }
@@ -225,7 +330,10 @@ export async function sharedOperations(req, res) {
 
 export async function allocationOverview(req, res) {
   try {
-    const rows = await TeachingAllocation.find({ status: 'Approved' })
+    const rows = await TeachingAllocation.find({
+      status: 'Approved',
+      collegeId: collegeIdQuery(collegeOf(req))
+    })
       .select('facultyId facultyName courseId semesterId batch section labGroup subjectId subjectName approvedBy decisionBy enteredBy authorityRef startDate endDate -_id')
       .sort({ semesterId: 1, section: 1 }).lean();
     res.json(rows);

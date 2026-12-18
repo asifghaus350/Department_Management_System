@@ -2,21 +2,30 @@ import { useState } from 'react';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
-  Alert, ConfirmDialog, DataTable, ErrorBox, Field, Loading, PageHeader
+  Alert, Badge, ConfirmDialog, DataTable, ErrorBox, Field, Loading, PageHeader
 } from '../../components/UI';
 
 const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const TIMES = ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '02:00 PM', '03:00 PM', '04:00 PM'];
+const EMPTY_FORM = {
+  semesterId: '', day: 'MONDAY', time: '09:00 AM', startTime: '', endTime: '',
+  roomno: '', courseId: '', subjectId: '', section: '', labGroup: '', batch: '',
+  classType: 'Lecture', remark: ''
+};
+const STATUS_TONE = { Pending: 'primary', Approved: 'success', Rejected: 'danger', Published: 'success' };
+
+// Admin-entered slots are always unpublished drafts. Approved-unpublished rows
+// wait for the HOD to publish; published rows are live and locked.
+const isPublishedRow = (row) => row.status === 'Approved' && Boolean(row.publishedAt);
+const statusLabel = (row) => (isPublishedRow(row) ? 'Published' : row.status);
 
 export default function AdminTimetable() {
   const timetable = useFetch('/api/timetable');
   const courses = useFetch('/api/courses');
   const semesters = useFetch('/api/semesters');
   const subjects = useFetch('/api/subjects');
-  const [form, setForm] = useState({
-    semesterId: '', day: 'MONDAY', time: '09:00 AM', startTime: '', endTime: '',
-    roomno: '', courseId: '', subjectId: '', section: '', labGroup: '', status: 'Pending'
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [editingId, setEditingId] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,7 +33,32 @@ export default function AdminTimetable() {
   if (timetable.loading) return <Loading />;
   if (timetable.error) return <ErrorBox message={timetable.error} onRetry={timetable.reload} />;
 
-  const addSlot = async (event) => {
+  const resetForm = () => {
+    setForm(EMPTY_FORM);
+    setEditingId(null);
+  };
+
+  const startEdit = (row) => {
+    setError('');
+    setEditingId(row._id);
+    setForm({
+      semesterId: row.semesterId || '',
+      day: row.day || 'MONDAY',
+      time: row.time || '09:00 AM',
+      startTime: row.startTime || '',
+      endTime: row.endTime || '',
+      roomno: row.roomno || '',
+      courseId: row.courseId || '',
+      subjectId: row.subjectId || '',
+      section: row.section || '',
+      labGroup: row.labGroup || '',
+      batch: row.batch || '',
+      classType: row.classType || 'Lecture',
+      remark: row.remark || ''
+    });
+  };
+
+  const saveDraft = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError('');
@@ -34,10 +68,15 @@ export default function AdminTimetable() {
       if (!payload.courseId) {
         payload.courseId = (semesters.data || []).find((s) => s.semesterId === payload.semesterId)?.courseId || '';
       }
-      await api.post('/api/timetable', payload);
+      if (editingId) {
+        await api.put(`/api/admin/academic/timetable/draft/${editingId}`, payload);
+      } else {
+        await api.post('/api/admin/academic/timetable/draft', payload);
+      }
+      resetForm();
       timetable.reload();
     } catch (err) {
-      setError(apiMessage(err, 'Could not add slot'));
+      setError(apiMessage(err, editingId ? 'Could not update draft' : 'Could not save draft'));
     } finally {
       setBusy(false);
     }
@@ -49,6 +88,7 @@ export default function AdminTimetable() {
       setDeleting(null);
       timetable.reload();
     } catch (err) {
+      setDeleting(null);
       setError(apiMessage(err, 'Could not delete slot'));
     }
   };
@@ -63,17 +103,28 @@ export default function AdminTimetable() {
     { key: 'labGroup', label: 'Lab group' },
     { key: 'courseId', label: 'Course' },
     {
-      key: 'actions', label: '', render: (row) => (
-        <button className="btn small danger-ghost" onClick={() => setDeleting(row)}>Delete</button>
+      key: 'status', label: 'Status', render: (row) => (
+        <Badge tone={STATUS_TONE[statusLabel(row)] || 'neutral'}>{statusLabel(row)}</Badge>
       )
+    },
+    { key: 'remark', label: 'Remark', render: (row) => row.remark || '—' },
+    {
+      key: 'actions', label: '', render: (row) => (isPublishedRow(row)
+        ? <small className="muted">Published · locked</small>
+        : (
+          <div className="row-actions">
+            <button type="button" className="btn small ghost" disabled={busy} onClick={() => startEdit(row)}>Edit draft</button>
+            <button type="button" className="btn small danger-ghost" disabled={busy} onClick={() => setDeleting(row)}>Delete</button>
+          </div>
+        ))
     }
   ];
 
   return (
     <>
-      <PageHeader title="Time table" subtitle="Create and manage class schedules" />
+      <PageHeader title="Time table" subtitle="Create drafts, resubmit corrections and track HOD review" />
       <Alert type="error" message={error} onClose={() => setError('')} />
-      <form className="slot-form" onSubmit={addSlot}>
+      <form className="slot-form" onSubmit={saveDraft}>
         <Field label="Semester">
           <select required value={form.semesterId} onChange={(e) => setForm({ ...form, semesterId: e.target.value })}>
             <option value="">Select semester</option>
@@ -107,11 +158,17 @@ export default function AdminTimetable() {
             {(subjects.data || []).map((s) => <option key={s._id} value={s.subjectId}>{s.name}</option>)}
           </select>
         </Field>
-        <button className="btn primary" disabled={busy}>{busy ? 'Adding…' : '+ Add slot'}</button>
+        <Field label="Remark"><input value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} placeholder="Optional note" /></Field>
+        <button className="btn primary" disabled={busy}>
+          {busy ? 'Saving…' : editingId ? 'Save draft / resubmit' : '+ Save draft'}
+        </button>
+        {editingId && (
+          <button type="button" className="btn ghost" disabled={busy} onClick={resetForm}>Cancel edit</button>
+        )}
       </form>
       <DataTable columns={columns} rows={timetable.data} empty="No timetable slots yet" />
       {deleting && (
-        <ConfirmDialog message="Delete this timetable slot?" onConfirm={confirmDelete} onCancel={() => setDeleting(null)} />
+        <ConfirmDialog message="Delete this unpublished timetable draft?" onConfirm={confirmDelete} onCancel={() => setDeleting(null)} />
       )}
     </>
   );

@@ -17,7 +17,8 @@ import ResultScheme from '../models/ResultScheme.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
-import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeQuery, collegeIdQuery, sameCollege, resolveCollegeId } from '../middleware/collegeScope.js';
+import { recordAuthority } from '../utils/authority.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
 import { storePublication } from '../services/resultPublication.js';
@@ -48,6 +49,7 @@ function assertDept(value, departmentId, label) {
 
 async function deptContext(req) {
   const departmentId = req.user.departmentId;
+  const collegeId = collegeIdQuery(req.collegeId ?? req.user?.collegeId);
   const semesters = await Semester.find({ courseId: departmentId })
     .select('semesterId name courseId -_id')
     .lean();
@@ -55,11 +57,11 @@ async function deptContext(req) {
   const subjects = await Subject.find({ semesterId: { $in: semesterIds } }).lean();
   const subjectIds = subjects.map((s) => s.subjectId);
   const subjectMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
-  const faculty = await Faculty.find({ departmentId })
+  const faculty = await Faculty.find({ departmentId, collegeId })
     .select('facultyId name qualification -_id')
     .lean();
   const facultyMap = Object.fromEntries(faculty.map((f) => [f.facultyId, f.name]));
-  return { departmentId, semesters, semesterIds, subjects, subjectIds, subjectMap, faculty, facultyMap };
+  return { departmentId, collegeId, semesters, semesterIds, subjects, subjectIds, subjectMap, faculty, facultyMap };
 }
 
 async function departmentProfileRequests(req, departmentId) {
@@ -124,10 +126,10 @@ export async function hodOverview(req, res) {
 
     const [allocations, pendingAllocations, timetable, pendingTimetable, corrections, pendingLeaves, pendingCertificates, scopedProfileRequests] =
       await Promise.all([
-        TeachingAllocation.find(allocationQuery).lean(),
-        TeachingAllocation.countDocuments({ courseId: ctx.departmentId, status: 'Proposed' }),
-        Timetable.find({ courseId: ctx.departmentId, semesterId: { $in: ctx.semesterIds } }).lean(),
-        Timetable.countDocuments({ courseId: ctx.departmentId, status: 'Pending' }),
+        TeachingAllocation.find({ ...allocationQuery, collegeId: ctx.collegeId }).lean(),
+        TeachingAllocation.countDocuments({ courseId: ctx.departmentId, status: 'Proposed', collegeId: ctx.collegeId }),
+        Timetable.find({ courseId: ctx.departmentId, semesterId: { $in: ctx.semesterIds }, collegeId: ctx.collegeId }).lean(),
+        Timetable.countDocuments({ courseId: ctx.departmentId, status: 'Pending', collegeId: ctx.collegeId }),
         AttendanceCorrection.find({ status: 'Pending' }).lean(),
         LeaveRequest.find({ departmentId: ctx.departmentId, status: 'Pending' }).lean(),
         CertificateRequest.find({ courseId: ctx.departmentId, status: 'Pending' }).lean(),
@@ -156,6 +158,7 @@ export async function hodOverview(req, res) {
       decorated.map(async (a) => {
         const studentsInScope = await Student.countDocuments({
           semesterId: a.semesterId,
+          collegeId: ctx.collegeId,
           ...(a.section ? { section: a.section } : {})
         });
         const marked = await Attendance.countDocuments({
@@ -182,9 +185,9 @@ export async function hodOverview(req, res) {
 
     // Concrete approval items with labels for the dashboard.
     const approvals = [
-      ...(await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Proposed' }).lean())
+      ...(await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Proposed', collegeId: ctx.collegeId }).lean())
         .map((a) => ({ type: 'Teaching allocation', id: a._id, label: `${decorateAllocation(a, ctx).facultyName} → ${decorateAllocation(a, ctx).subjectName}`, detail: `${a.semesterId} · ${a.section || 'All'}` })),
-      ...(await Timetable.find({ courseId: ctx.departmentId, status: 'Pending' }).lean())
+      ...(await Timetable.find({ courseId: ctx.departmentId, status: 'Pending', collegeId: ctx.collegeId }).lean())
         .map((t) => ({ type: 'Timetable', id: t._id, label: `${ctx.subjectMap[t.subjectId]?.name || t.subjectId}`, detail: `${t.day} ${t.time} · Room ${t.roomno || '—'}` })),
       ...corrections.map((c) => ({ type: 'Attendance correction', id: c._id, label: `${c.rollno} · ${c.oldStatus} → ${c.newStatus}`, detail: c.reason })),
       ...pendingLeaves.map((r) => ({ type: 'Leave / OD', id: r._id, label: `${r.applicantName}`, detail: r.reason })),
@@ -214,9 +217,9 @@ export async function hodOverview(req, res) {
       approvals,
       stats: {
         faculty: ctx.faculty.length,
-        students: await Student.countDocuments({ courseId: ctx.departmentId }),
+        students: await Student.countDocuments({ courseId: ctx.departmentId, collegeId: ctx.collegeId }),
         subjects: ctx.subjects.length,
-        labs: await Timetable.countDocuments({ courseId: ctx.departmentId, classType: 'Lab' }),
+        labs: await Timetable.countDocuments({ courseId: ctx.departmentId, classType: 'Lab', collegeId: ctx.collegeId }),
         pendingAllocations,
         pendingTimetable,
         pendingRegisters: pendingRegisters.length,
@@ -235,7 +238,7 @@ export async function hodOverview(req, res) {
 export async function listAllocations(req, res) {
   try {
     const ctx = await deptContext(req);
-    const query = { courseId: ctx.departmentId };
+    const query = { courseId: ctx.departmentId, collegeId: ctx.collegeId };
     if (req.query.status) query.status = req.query.status;
     const rows = await TeachingAllocation.find(query).sort({ createdAt: -1 }).lean();
     res.json(dedupeAllocations(rows).map((a) => decorateAllocation(a, ctx)));
@@ -251,11 +254,19 @@ export async function createAllocation(req, res) {
     if (!body.facultyId || !body.subjectId || !body.semesterId) {
       return res.status(400).json({ message: 'facultyId, subjectId and semesterId are required' });
     }
+    // A department may host shared faculty from another department, but its
+    // allocations must reference subjects/semesters owned by this department.
+    if (!ctx.subjectIds.includes(body.subjectId)) {
+      return res.status(403).json({ message: 'Subject is outside your department' });
+    }
+    if (!ctx.semesterIds.includes(body.semesterId)) {
+      return res.status(403).json({ message: 'Semester is outside your department' });
+    }
     const { allocation: doc } = await ensureAllocation({
       ...body,
       subjectType: ctx.subjectMap[body.subjectId]?.type || '',
       courseId: ctx.departmentId,
-      collegeId: req.user.collegeId || 'MAIN',
+      collegeId: resolveCollegeId(req.collegeId ?? req.user?.collegeId),
       facultyName: ctx.facultyMap[body.facultyId] || body.facultyName || body.facultyId,
       subjectName: ctx.subjectMap[body.subjectId]?.name || body.subjectName || body.subjectId,
       batch: body.batch || '',
@@ -299,7 +310,9 @@ export async function reviewAllocation(req, res) {
     }
     const allocation = await TeachingAllocation.findById(req.params.id);
     if (!allocation) return res.status(404).json({ message: 'Allocation not found' });
+    if (!sameCollege(req, allocation.collegeId)) return res.status(404).json({ message: 'Allocation not found' });
     assertDept(allocation.courseId, req.user.departmentId, 'Allocation');
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
 
     if (status === 'Approved') {
       if (allocation.status === 'Approved') {
@@ -309,6 +322,7 @@ export async function reviewAllocation(req, res) {
         {
           _id: { $ne: allocation._id },
           courseId: allocation.courseId,
+          collegeId: collegeIdQuery(college),
           facultyId: allocation.facultyId,
           subjectId: allocation.subjectId,
           section: allocation.section || '',
@@ -332,7 +346,8 @@ export async function reviewAllocation(req, res) {
     // A withdrawn allocation must disappear from the faculty and student views.
     if (wasApproved && status !== 'Approved') {
       const stillTeaching = await TeachingAllocation.exists({
-        facultyId: allocation.facultyId, subjectId: allocation.subjectId, status: 'Approved'
+        facultyId: allocation.facultyId, subjectId: allocation.subjectId, status: 'Approved',
+        collegeId: collegeIdQuery(college)
       });
       if (!stillTeaching) await FacultySubject.deleteOne({ facultyId: allocation.facultyId, subjectId: allocation.subjectId });
     }
@@ -349,8 +364,13 @@ export async function removeAllocation(req, res) {
   try {
     const existing = await TeachingAllocation.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: 'Allocation not found' });
+    if (!sameCollege(req, existing.collegeId)) return res.status(404).json({ message: 'Allocation not found' });
     assertDept(existing.courseId, req.user.departmentId, 'Allocation');
-    const doc = await TeachingAllocation.findByIdAndDelete(req.params.id);
+    const doc = await TeachingAllocation.findOneAndDelete({
+      _id: existing._id,
+      collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId)
+    });
+    if (!doc) return res.status(404).json({ message: 'Allocation not found' });
     emitSync('allocation.revoked', {
       users: [existing.facultyId], roles: ['hod', 'dean']
     }, { resourceId: doc._id, version: Date.now() });
@@ -363,15 +383,18 @@ export async function removeAllocation(req, res) {
 // Faculty view: approved allocations + their timetable slots for "My Subjects".
 export async function facultyAllocations(req, res) {
   try {
+    const college = collegeIdQuery(req.collegeId ?? req.user?.collegeId);
     const allocations = await TeachingAllocation.find({
       facultyId: req.user.identifier,
-      status: 'Approved'
+      status: 'Approved',
+      collegeId: college
     }).lean();
     const uniqueAllocations = dedupeAllocations(allocations);
     const slots = await Timetable.find({
       subjectId: { $in: allocations.map((a) => a.subjectId) },
       status: 'Approved',
-      publishedAt: { $ne: null }
+      publishedAt: { $ne: null },
+      collegeId: college
     }).lean();
     res.json({ allocations: uniqueAllocations, slots });
   } catch (error) {
@@ -387,9 +410,10 @@ export async function hodTimetable(req, res) {
     const [slots, allocations] = await Promise.all([
       Timetable.find({
         courseId: ctx.departmentId,
-        semesterId: { $in: ctx.semesterIds }
+        semesterId: { $in: ctx.semesterIds },
+        collegeId: ctx.collegeId
       }).lean(),
-      TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean()
+      TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved', collegeId: ctx.collegeId }).lean()
     ]);
     const facultyBySubject = {};
     allocations.forEach((a) => {
@@ -437,7 +461,8 @@ export async function hodTimetable(req, res) {
         total: enriched.length,
         labs: enriched.filter((s) => s.classType === 'Lab').length,
         pending: enriched.filter((s) => s.status === 'Pending').length,
-        approved: enriched.filter((s) => s.status === 'Approved').length
+        approved: enriched.filter((s) => s.status === 'Approved').length,
+        published: enriched.filter((s) => s.status === 'Approved' && s.publishedAt).length
       }
     });
   } catch (error) {
@@ -453,18 +478,51 @@ export async function reviewTimetableSlot(req, res) {
     }
     const existing = await Timetable.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: 'Timetable slot not found' });
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+    // Cross-college ids are hidden as not found.
+    if (!sameCollege(req, existing.collegeId)) {
+      return res.status(404).json({ message: 'Timetable slot not found' });
+    }
     assertDept(existing.courseId, req.user.departmentId, 'Timetable slot');
-    const doc = await Timetable.findByIdAndUpdate(
-      req.params.id,
+    if (existing.status === 'Approved' && existing.publishedAt) {
+      return res.status(409).json({ message: 'Published timetable slots are locked; create a revision draft instead' });
+    }
+    if (existing.status === 'Rejected' && status === 'Approved') {
+      return res.status(409).json({ message: 'Rejected timetable slots must be corrected and resubmitted before approval' });
+    }
+    const note = String(remark || '').trim();
+    if (status === 'Rejected' && !note) {
+      return res.status(400).json({ message: 'A rejection reason is required' });
+    }
+    const now = new Date();
+    const doc = await Timetable.findOneAndUpdate(
+      { _id: existing._id, collegeId: collegeIdQuery(college) },
       {
-        status,
-        remark: remark || '',
-        approvedBy: status === 'Approved' ? req.user.identifier : '',
-        approvedAt: status === 'Approved' ? new Date() : null
+        $set: {
+          status,
+          remark: note,
+          approvedBy: status === 'Approved' ? req.user.identifier : '',
+          approvedAt: status === 'Approved' ? now : null,
+          // Review never publishes; only publishTimetableSlot sets publication data.
+          publishedBy: '',
+          publishedAt: null
+        }
       },
       { new: true, runValidators: true }
     ).lean();
     if (!doc) return res.status(404).json({ message: 'Timetable slot not found' });
+    await recordAuthority(req, {
+      action: status === 'Approved'
+        ? 'timetable-approved'
+        : status === 'Rejected' ? 'timetable-rejected' : 'timetable-returned',
+      entityType: 'Timetable',
+      entityId: String(doc._id),
+      decisionBy: req.user.identifier,
+      fromStatus: existing.status,
+      toStatus: status,
+      comment: note || (status === 'Approved' ? 'Timetable slot approved; awaiting publication' : 'Timetable slot returned for correction'),
+      departmentId: req.user.departmentId || ''
+    });
     emitSync('timetable.updated', {
       departments: [doc.courseId || req.user.departmentId], roles: ['faculty', 'student', 'hod']
     }, { resourceId: doc._id, version: Date.now() });
@@ -484,17 +542,32 @@ const toMinutes = (value) => {
 };
 
 // Publish only after room / faculty / section(lab group) overlap checks pass.
+// Authorised HODs may publish a Pending draft (combined approve + publish) or
+// an already Approved but unpublished slot. Rejected slots cannot be published.
 export async function publishTimetableSlot(req, res) {
   try {
     const slot = await Timetable.findById(req.params.id);
     if (!slot) return res.status(404).json({ message: 'Timetable slot not found' });
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+    if (!sameCollege(req, slot.collegeId)) {
+      return res.status(404).json({ message: 'Timetable slot not found' });
+    }
     assertDept(slot.courseId, req.user.departmentId, 'Timetable slot');
 
-    // Only slots in Pending status may be published — they must first be
-    // reviewed and approved by the HOD.  An Admin-created draft that remains
-    // Pending can be published by the HOD; an Admin may never publish directly.
-    if (slot.status !== 'Pending') {
-      return res.status(400).json({ message: 'Only Pending timetable slots may be published' });
+    if (slot.status === 'Rejected') {
+      return res.status(400).json({ message: 'Rejected timetable slots cannot be published; correct and resubmit first' });
+    }
+    if (slot.status === 'Approved' && slot.publishedAt) {
+      // Idempotent repeated publication — never creates a duplicate live record.
+      // Repair legacy records that were published without a publisher record.
+      if (!slot.publishedBy) {
+        slot.publishedBy = req.user.identifier;
+        await slot.save();
+      }
+      return res.json({ ...slot.toObject(), message: 'Timetable already published' });
+    }
+    if (!['Pending', 'Approved'].includes(slot.status)) {
+      return res.status(400).json({ message: 'Only Pending or Approved timetable slots may be published' });
     }
 
     const parseRange = (value) => {
@@ -511,15 +584,17 @@ export async function publishTimetableSlot(req, res) {
       return res.status(400).json({ message: 'Slot needs a valid start time before publishing' });
     }
 
-  const published = await Timetable.find({
+    const published = await Timetable.find({
       _id: { $ne: slot._id },
       courseId: req.user.departmentId,
+      collegeId: collegeIdQuery(college),
       status: 'Approved',
       publishedAt: { $ne: null }
     }).lean();
 
     const allocations = await TeachingAllocation.find({
       courseId: req.user.departmentId,
+      collegeId: collegeIdQuery(college),
       status: 'Approved'
     }).lean();
     const facultyFor = (subjectId) => allocations.filter((a) => a.subjectId === subjectId).map((a) => a.facultyId);
@@ -533,12 +608,40 @@ export async function publishTimetableSlot(req, res) {
       });
     }
 
+    const now = new Date();
+    const previousStatus = slot.status;
+    // An approved-but-unpublished slot keeps its earlier approver; a Pending
+    // draft is approved now by the HOD performing the combined publish.
+    const approvedNow = previousStatus !== 'Approved' || !slot.approvedBy || !slot.approvedAt;
+    if (previousStatus !== 'Approved' || !slot.approvedBy) slot.approvedBy = req.user.identifier;
+    if (previousStatus !== 'Approved' || !slot.approvedAt) slot.approvedAt = now;
     slot.status = 'Approved';
-    slot.publishedAt = new Date();
     slot.publishedBy = req.user.identifier;
-    slot.approvedBy = req.user.identifier;
-    slot.approvedAt = new Date();
+    slot.publishedAt = now;
     await slot.save();
+
+    if (approvedNow) {
+      await recordAuthority(req, {
+        action: 'timetable-approved',
+        entityType: 'Timetable',
+        entityId: String(slot._id),
+        decisionBy: req.user.identifier,
+        fromStatus: previousStatus,
+        toStatus: 'Approved',
+        comment: 'Approved by HOD as part of publication',
+        departmentId: req.user.departmentId || ''
+      });
+    }
+    await recordAuthority(req, {
+      action: 'timetable-published',
+      entityType: 'Timetable',
+      entityId: String(slot._id),
+      decisionBy: req.user.identifier,
+      fromStatus: previousStatus,
+      toStatus: 'Approved',
+      comment: `Timetable slot published by ${req.user.identifier} (approved by ${slot.approvedBy})`,
+      departmentId: req.user.departmentId || ''
+    });
     emitSync('timetable.published', {
       departments: [slot.courseId || req.user.departmentId], roles: ['faculty', 'student', 'hod']
     }, { resourceId: slot._id, version: Date.now() });
@@ -556,11 +659,12 @@ export async function attendanceRegisters(req, res) {
     const date = dateParam(req.query.date);
     const allocations = await TeachingAllocation.find({
       courseId: ctx.departmentId,
-      status: 'Approved'
+      status: 'Approved',
+      collegeId: ctx.collegeId
     }).lean();
 
     const rows = await Promise.all(allocations.map(async (a) => {
-      const studentQuery = { semesterId: a.semesterId };
+      const studentQuery = { semesterId: a.semesterId, collegeId: ctx.collegeId };
       if (a.section) studentQuery.section = a.section;
       const [students, marked] = await Promise.all([
         Student.countDocuments(studentQuery),
@@ -648,7 +752,7 @@ export async function remindAttendance(req, res) {
     const ctx = await deptContext(req);
     const { allocationId, date, message } = req.body;
     const allocation = await TeachingAllocation.findById(allocationId);
-    if (!allocation || allocation.courseId !== ctx.departmentId) {
+    if (!allocation || allocation.courseId !== ctx.departmentId || !sameCollege(req, allocation.collegeId)) {
       return res.status(404).json({ message: 'Allocation not found in your department' });
     }
     const doc = await AttendanceReminder.create({
@@ -1055,7 +1159,8 @@ export async function facultyWorkload(req, res) {
     const ctx = await deptContext(req);
     const allocations = await TeachingAllocation.find({
       courseId: ctx.departmentId,
-      status: 'Approved'
+      status: 'Approved',
+      collegeId: ctx.collegeId
     }).lean();
     const rows = ctx.faculty.map((f) => {
       const mine = allocations.filter((a) => a.facultyId === f.facultyId);
@@ -1083,6 +1188,7 @@ export async function allocationOptions(req, res) {
     const assigned = await TeachingAllocation.find({
       courseId: ctx.departmentId,
       status: 'Approved',
+      collegeId: ctx.collegeId,
       ...(semesterId ? { semesterId } : {}),
       ...(section ? { section } : {}),
       ...(labGroup ? { labGroup } : {})
@@ -1100,7 +1206,11 @@ export async function allocationOptions(req, res) {
 }
 
 async function facultyWorkloadData(ctx) {
-  const allocations = await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean();
+  const allocations = await TeachingAllocation.find({
+    courseId: ctx.departmentId,
+    status: 'Approved',
+    collegeId: ctx.collegeId
+  }).lean();
   return ctx.faculty.map((f) => ({
     facultyId: f.facultyId,
     name: f.name,
@@ -1155,15 +1265,15 @@ export async function exportHodReport(req, res) {
       rows = workloads.map((w) => [w.name, w.facultyId, w.classes, w.subjects?.join('; ') || '']);
     } else if (type === 'unassigned') {
       header = ['Subject', 'Code', 'Semester'];
-      const assignedIds = new Set((await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean()).map((a) => a.subjectId));
+      const assignedIds = new Set((await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved', collegeId: ctx.collegeId }).lean()).map((a) => a.subjectId));
       rows = ctx.subjects.filter((s) => !assignedIds.has(s.subjectId) && (!semesterId || s.semesterId === semesterId))
         .map((s) => [s.name, s.subjectId, s.semesterId]);
     } else if (type === 'attendance') {
       header = ['Subject', 'Faculty', 'Semester', 'Section', 'Marked', 'Students', 'Status', 'Date'];
       const date = dateParam(req.query.date);
-      const allocations = await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved' }).lean();
+      const allocations = await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved', collegeId: ctx.collegeId }).lean();
       rows = await Promise.all(allocations.filter((a) => !semesterId || a.semesterId === semesterId).map(async (a) => {
-        const students = await Student.countDocuments({ semesterId: a.semesterId, ...(a.section ? { section: a.section } : {}) });
+        const students = await Student.countDocuments({ semesterId: a.semesterId, collegeId: ctx.collegeId, ...(a.section ? { section: a.section } : {}) });
         const marked = await Attendance.countDocuments({ subjectId: a.subjectId, attendanceDate: { $gte: date, $lt: new Date(date.getTime() + 86400000) } });
         return [a.subjectName || a.subjectId, a.facultyName || a.facultyId, a.semesterId, a.section || '', marked, students, students === 0 ? 'No students' : marked >= students ? 'Submitted' : 'Pending', date.toISOString().slice(0, 10)];
       }));

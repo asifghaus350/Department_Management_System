@@ -48,7 +48,7 @@ export async function studentDashboard(req, res) {
 
     const [schedule, attendance, assignments, exams, fees, admit, result, requests, announcements, events] = await Promise.all([
       widget('schedule', async () => {
-        const data = await buildSchedule(placementFor(student, student.semesterId), { from: today, days: 8 });
+        const data = await buildSchedule(placementFor(student, student.semesterId), { from: today, days: 8, collegeId: req.collegeId, rollno: student.rollno });
         const todayKey = ymd(now);
         return {
           published: data.published,
