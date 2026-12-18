@@ -8,7 +8,10 @@ const RESTRICTED = ['finalResult', 'payroll', 'feeRefund', 'roleManagement'];
 
 export function requireHodPermission(...actions) {
   return async (req, res, next) => {
-    if (req.user?.role !== 'hod') {
+    // An acting HOD may hold the faculty login role while using the granted
+    // (and still live) HOD role; requireRole already verified that authority.
+    const acting = req.actingRole || req.user?.role;
+    if (acting !== 'hod' && req.user?.role !== 'hod') {
       return res.status(403).json({ message: 'HOD access required' });
     }
     const doc = await HodPermission.findOne({ departmentId: req.user.departmentId }).lean();

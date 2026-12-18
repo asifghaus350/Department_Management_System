@@ -62,11 +62,15 @@ export async function studentSemesters(student) {
 
 // The section / lab group the student had in a given semester.
 export function placementFor(student, semesterId) {
+  const context = {
+    batch: student.batchId || student.admissionBatch || '',
+    programmeId: student.programmeApprovalId || ''
+  };
   if (!semesterId || semesterId === student.semesterId) {
-    return { semesterId: student.semesterId, section: student.section || '', labGroup: student.labGroup || '', current: true };
+    return { semesterId: student.semesterId, section: student.section || '', labGroup: student.labGroup || '', ...context, current: true };
   }
   const past = [...(student.semesterHistory || [])].reverse().find((h) => h.semesterId === semesterId);
-  return { semesterId, section: past?.section || '', labGroup: past?.labGroup || '', current: false };
+  return { semesterId, section: past?.section || '', labGroup: past?.labGroup || '', ...context, current: false };
 }
 
 // GET /api/student/subjects?semesterId=
@@ -100,8 +104,8 @@ export async function mySubjects(req, res) {
     const ids = subjects.map((s) => s.subjectId);
 
     const [resolve, schedule] = await Promise.all([
-      facultyResolver(ids, requested),
-      placement.current ? buildSchedule(placement, { days: 1 }) : Promise.resolve(null)
+      facultyResolver(ids, requested, req.collegeId),
+      placement.current ? buildSchedule(placement, { days: 1, collegeId: req.collegeId, rollno: student.rollno }) : Promise.resolve(null)
     ]);
     const { summary: attendance } = (await attendanceFor(
       [{ ...student, section: placement.section, labGroup: placement.labGroup }], () => subjects, settings
@@ -267,7 +271,7 @@ export async function myTimetable(req, res) {
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const from = parseYmd(req.query.from) || new Date();
     const days = Math.min(42, Math.max(1, Number(req.query.days) || 7));
-    const schedule = await buildSchedule(placementFor(student, student.semesterId), { from, days });
+    const schedule = await buildSchedule(placementFor(student, student.semesterId), { from, days, collegeId: req.collegeId, rollno: student.rollno });
     const now = new Date();
     res.json({
       ...schedule,

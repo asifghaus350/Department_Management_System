@@ -18,6 +18,13 @@ function nextDateFor(day) {
 
 const EMPTY_CHANGE = { date: '', type: 'Cancelled', roomno: '', substituteFacultyId: '', newDate: '', newStartTime: '', newEndTime: '', reason: '' };
 const CHANGE_TONE = { Cancelled: 'warning', Changed: 'primary', Rescheduled: 'primary' };
+const isPublished = (row) => row.status === 'Approved' && Boolean(row.publishedAt);
+// Pending drafts may be approved + published in one action; Approved-unpublished
+// slots keep their recorded approval and await publication. Rejected and already
+// published slots never show a publish action.
+const canPublish = (row) => !isPublished(row) && ['Pending', 'Approved'].includes(row.status);
+const statusTone = (row) => (isPublished(row) || row.status === 'Approved'
+  ? 'success' : row.status === 'Rejected' ? 'danger' : 'primary');
 
 export default function HodTimetable() {
   const { data, loading, error, reload } = useFetch('/api/hod/timetable', {
@@ -49,6 +56,10 @@ export default function HodTimetable() {
 
   const review = async (event) => {
     event.preventDefault();
+    if (form.status === 'Rejected' && !String(form.remark || '').trim()) {
+      setErrorMessage('Please give a reason for rejection');
+      return;
+    }
     setBusy(true);
     setErrorMessage('');
     try {
@@ -99,13 +110,20 @@ export default function HodTimetable() {
     { key: 'labGroup', label: 'Lab group', render: (r) => r.labGroup || '—' },
     { key: 'roomno', label: 'Room', render: (r) => r.roomno || '—' },
     { key: 'section', label: 'Sec', render: (r) => r.section || '—' },
-    { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Approved' ? 'success' : r.status === 'Rejected' ? 'warning' : 'primary'}>{r.status}</Badge> },
+    { key: 'status', label: 'Status', render: (r) => <Badge tone={statusTone(r)}>{isPublished(r) ? 'Published' : r.status}</Badge> },
+    { key: 'remark', label: 'Remark', render: (r) => r.remark || '—' },
     { key: 'actions', label: 'Actions', render: (r) => (
       <div className="row-actions">
-        <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: r.status === 'Pending' ? 'Approved' : 'Pending', remark: r.remark || '' }); }}>Review</button>
-        {!r.publishedAt && <button className="btn small primary" disabled={busy} onClick={() => publish(r)}>Publish</button>}
-        {r.publishedAt && r.status === 'Approved' && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
-        {r.publishedAt && <Badge tone="success">Published</Badge>}
+        {!isPublished(r) && (
+          <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: 'Approved', remark: r.remark || '' }); setErrorMessage(''); }}>Review</button>
+        )}
+        {canPublish(r) && (
+          <button className="btn small primary" disabled={busy} onClick={() => publish(r)}>
+            {r.status === 'Approved' ? 'Publish approved' : 'Approve & publish'}
+          </button>
+        )}
+        {isPublished(r) && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
+        {isPublished(r) && <Badge tone="success">Published</Badge>}
       </div>
     ) }
   ];
@@ -167,12 +185,14 @@ export default function HodTimetable() {
           <form onSubmit={review} className="form-grid">
             <Field label="Decision">
               <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="Approved">Approve</option>
+                <option value="Approved">Approve (awaits publish)</option>
                 <option value="Pending">Send back for correction</option>
                 <option value="Rejected">Reject</option>
               </select>
             </Field>
-            <Field label="Remark"><textarea rows="3" value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} /></Field>
+            <Field label={`Remark${form.status === 'Rejected' ? ' (rejection reason required)' : ''}`}>
+              <textarea rows="3" value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />
+            </Field>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save decision'}</button>

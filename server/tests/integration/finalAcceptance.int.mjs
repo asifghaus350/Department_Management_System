@@ -98,8 +98,8 @@ before(async () => {
     entityType: 'TeachingAllocation', entityId: 'DBMS', decisionBy: 'HD-OLD', at: new Date(Date.now() - 10 * 864e5)
   });
   await Timetable.create([
-    { semesterId: SEM, courseId: 'CSE', subjectId: 'DBMS', day: 'MONDAY', time: '10:00 AM - 11:00 AM', roomno: '204', section: 'A', status: 'Approved', publishedAt: new Date() },
-    { semesterId: SEM, courseId: 'CSE', subjectId: 'DBMS', day: 'TUESDAY', time: '11:00 AM - 12:00 PM', roomno: '305', section: 'B', status: 'Approved', publishedAt: new Date() }
+    { semesterId: SEM, collegeId: 'COL-A', courseId: 'CSE', subjectId: 'DBMS', day: 'MONDAY', time: '10:00 AM - 11:00 AM', roomno: '204', section: 'A', status: 'Approved', publishedAt: new Date() },
+    { semesterId: SEM, collegeId: 'COL-A', courseId: 'CSE', subjectId: 'DBMS', day: 'TUESDAY', time: '11:00 AM - 12:00 PM', roomno: '305', section: 'B', status: 'Approved', publishedAt: new Date() }
   ]);
   await Attendance.create({
     facultyId: 'FT1', rollno: 'A-1', semesterId: SEM, section: 'A', subjectId: 'DBMS',
