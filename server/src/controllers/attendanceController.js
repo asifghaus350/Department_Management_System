@@ -1,28 +1,45 @@
 import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
-import FacultySubject from '../models/FacultySubject.js';
-import TeachingAllocation from '../models/TeachingAllocation.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import Semester from '../models/Semester.js';
+import Course from '../models/Course.js';
 import { sendError } from '../utils/crud.js';
 import { getSettings } from '../utils/settings.js';
 import { isRegisterLocked, todayKey } from '../utils/attendancePolicy.js';
 import { setupSnapshotFor } from '../utils/authority.js';
 import { emitSync } from '../realtime/index.js';
+import { canTeach } from '../services/teachingScope.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
-// Faculty may only open registers of subjects they are assigned to.
-async function teaches(facultyId, subjectId) {
-  const [allotted, allocated] = await Promise.all([
-    FacultySubject.exists({ facultyId, subjectId }),
-    TeachingAllocation.exists({ facultyId, subjectId, status: 'Approved' })
-  ]);
-  return Boolean(allotted || allocated);
+// The roster belongs to the college that owns the semester's programme, not
+// necessarily to the collegeId stored on a legacy faculty account.
+async function rosterCollege(subject, fallback) {
+  const semester = await Semester.findOne({ semesterId: subject.semesterId }).select('courseId -_id').lean();
+  if (!semester?.courseId) return fallback;
+  const course = await Course.findOne({ courseId: semester.courseId }).select('collegeId -_id').lean();
+  return course?.collegeId || fallback;
+}
+
+// Faculty may only open registers of subjects they are currently authorized
+// to teach. Subject-only matching (or an older FacultySubject row) can never
+// override a pending, expired, rejected or revoked allocation.
+async function teaches(facultyId, subjectId, options = {}) {
+  return canTeach({ role: 'faculty', identifier: facultyId, collegeId: options.collegeId }, subjectId, options);
 }
 
 // Students on a subject's register: the semester (and section), and for an
-// elective only the students whose choice was approved.
-async function registerStudents(subject, section, labGroup) {
-  const query = { semesterId: subject.semesterId };
+// elective only the students whose choice was approved. Withdrawn/transferred
+// students and future enrolments are excluded by the same eligibility rule
+// used for assignments, materials and marks.
+async function registerStudents(subject, section, labGroup, collegeId) {
+  const now = new Date();
+  const query = {
+    semesterId: subject.semesterId,
+    enrolmentStatus: { $in: ['Active', 'Provisional'] },
+    $or: [{ enrolledOn: null }, { enrolledOn: { $exists: false } }, { enrolledOn: { $lte: now } }]
+  };
+  if (collegeId !== undefined) query.collegeId = collegeId;
   if (section) query.section = section;
   if (labGroup) query.labGroup = labGroup;
   if (subject.type === 'Elective') {
@@ -51,10 +68,18 @@ export async function studentsForSubject(req, res) {
     if (!subjectId) return res.status(400).json({ message: 'subjectId is required' });
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-    if (req.user.role === 'faculty' && !(await teaches(req.user.identifier, subjectId))) {
-      return res.status(403).json({ message: 'You are not assigned to this subject' });
+    const college = collegeIdQuery(await rosterCollege(subject, req.collegeId));
+    if (req.user.role === 'faculty') {
+      const authority = await teaches(req.user.identifier, subjectId, {
+        collegeId: req.collegeId,
+        section: req.query.section, labGroup: req.query.labGroup,
+        semesterId: subject.semesterId
+      });
+      if (!authority.allowed) {
+        return res.status(403).json({ message: authority.reason || 'You are not assigned to this subject' });
+      }
     }
-    const students = await registerStudents(subject, req.query.section, req.query.labGroup);
+    const students = await registerStudents(subject, req.query.section, req.query.labGroup, college);
 
     let existing = [];
     if (date) {
@@ -87,8 +112,11 @@ export async function submitAttendance(req, res) {
     }
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-    if (!(await teaches(req.user.identifier, subjectId))) {
-      return res.status(403).json({ message: 'You are not assigned to this subject' });
+    const authority = await teaches(req.user.identifier, subjectId, {
+      collegeId: req.collegeId, section, labGroup, semesterId: subject.semesterId
+    });
+    if (!authority.allowed) {
+      return res.status(403).json({ message: authority.reason || 'You are not assigned to this subject' });
     }
     const present = new Set(presentRollnos);
     const day = new Date(`${attendanceDate}T00:00:00.000Z`);
@@ -103,7 +131,9 @@ export async function submitAttendance(req, res) {
     }
 
     // The student query already applies the section (and elective) filter.
-    const filteredStudents = await registerStudents(subject, section, labGroup);
+    const filteredStudents = await registerStudents(
+      subject, section, labGroup, collegeIdQuery(await rosterCollege(subject, req.collegeId))
+    );
     const setup = await setupSnapshotFor(subjectId);
     const ops = filteredStudents.map((student) => ({
       updateOne: {

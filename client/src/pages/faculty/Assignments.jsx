@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
@@ -135,6 +136,15 @@ export default function FacultyAssignments() {
     events: ['allocation.approved', 'allocation.revoked', 'sharedRequest.approved']
   });
   const [creating, setCreating] = useState(null);
+  const [params] = useSearchParams();
+  useEffect(() => {
+    const subjectId = params.get('subject');
+    if (!subjectId) return;
+    setCreating({
+      ...EMPTY, subjectId, section: params.get('section') || '', labGroup: params.get('labGroup') || '',
+      batch: params.get('batch') || '', requestId: newRequestId()
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [deleting, setDeleting] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [preview, setPreview] = useState(null);

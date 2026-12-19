@@ -14,7 +14,7 @@ import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import ProjectSubmission from '../models/ProjectSubmission.js';
 import Project from '../models/Project.js';
 import Announcement from '../models/Announcement.js';
-import FacultySubject from '../models/FacultySubject.js';
+import { canTeach } from '../services/teachingScope.js';
 import { studentMaterialQuery, isMaterialVisible } from './materialController.js';
 import { audienceFilter } from './announcementController.js';
 
@@ -88,7 +88,10 @@ export async function canAccessFile(user, url) {
   const assignment = await Assignment.findOne(ownsAssignment(url)).select('rollno subjectId -_id').lean();
   if (assignment) {
     if (user.role === 'student') return assignment.rollno === user.identifier;
-    if (user.role === 'faculty') return Boolean(await FacultySubject.exists({ facultyId: user.identifier, subjectId: assignment.subjectId }));
+    if (user.role === 'faculty') {
+      const authority = await canTeach(user, assignment.subjectId, { collegeId: user.collegeId });
+      return Boolean(authority.allowed);
+    }
     if (user.role === 'hod') {
       const student = await Student.findOne({ rollno: assignment.rollno }).select('courseId -_id').lean();
       return student?.courseId === user.departmentId;
