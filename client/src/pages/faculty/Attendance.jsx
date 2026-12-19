@@ -91,7 +91,8 @@ export default function FacultyAttendance() {
   const dashboard = useFetch('/api/faculty/allocations');
   const [searchParams] = useSearchParams();
   const [subjectId, setSubjectId] = useState(searchParams.get('subject') || '');
-  const [section, setSection] = useState('');
+  const [section, setSection] = useState(searchParams.get('section') || '');
+  const [labGroup, setLabGroup] = useState(searchParams.get('labGroup') || '');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [students, setStudents] = useState([]);
   const [lock, setLock] = useState({ locked: false, lockDays: 3 });
@@ -99,7 +100,7 @@ export default function FacultyAttendance() {
   const dirty = useRef(false);
   const [conflict, setConflict] = useState(false);
   const rosterUrl = subjectId && date
-    ? `/api/attendance/students?subjectId=${subjectId}&date=${date}${section ? `&section=${section}` : ''}` : '';
+    ? `/api/attendance/students?subjectId=${subjectId}&date=${date}${section ? `&section=${encodeURIComponent(section)}` : ''}${labGroup ? `&labGroup=${encodeURIComponent(labGroup)}` : ''}` : '';
   const roster = useFetch(rosterUrl);
   const loadingStudents = roster.loading;
   const [message, setMessage] = useState('');
@@ -136,7 +137,7 @@ export default function FacultyAttendance() {
     setErrorMessage('');
     setBusy(true);
     try {
-      const { data } = await api.post('/api/attendance', { subjectId, attendanceDate: date, presentRollnos: present, section });
+      const { data } = await api.post('/api/attendance', { subjectId, attendanceDate: date, presentRollnos: present, section, labGroup });
       setMessage(`Saved ${data.present} present / ${data.total} students`);
       dirty.current = false;
       setStudents((current) => current.map((s) => ({
@@ -169,6 +170,7 @@ export default function FacultyAttendance() {
             <select value={subjectId} onChange={(e) => {
               const allocation = (dashboard.data.allocations || []).find((a) => a.subjectId === e.target.value);
               setSection(allocation?.section || '');
+              setLabGroup(allocation?.labGroup || '');
               setSubjectId(e.target.value);
             }}>
               <option value="">Select subject</option>

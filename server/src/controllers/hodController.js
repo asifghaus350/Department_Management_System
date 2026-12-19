@@ -28,7 +28,12 @@ import ResultApproval from '../models/ResultApproval.js';
 import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 import { findClash, rangeOf } from '../utils/clash.js';
-import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.js';
+import { ensureAllocation, dedupeAllocations, workloadSummary } from '../services/teachingScope.js';
+import Batch from '../models/Batch.js';
+import LabGroup from '../models/LabGroup.js';
+import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import { DAY_KEYS } from '../utils/schedule.js';
+import { notifyRecipient } from '../utils/notify.js';
 import { emitSync } from '../realtime/index.js';
 
 const todayStart = () => {
@@ -84,6 +89,17 @@ const decorateAllocation = (a, ctx) => ({
   facultyName: a.facultyName || ctx.facultyMap[a.facultyId] || a.facultyId,
   subjectName: a.subjectName || ctx.subjectMap[a.subjectId]?.name || a.subjectId
 });
+
+// Allocation decisions reach the affected Faculty directly. The notification
+// is college/department specific because it is written by the acting HOD's
+// protected request and addressed only to the allocated employee.
+async function notifyAllocation(allocation, title, message, actor) {
+  await notifyRecipient({
+    recipient: allocation.facultyId, audience: 'faculty', title, message,
+    category: 'general', link: '/faculty/subjects', recordId: String(allocation._id),
+    createdBy: actor || 'system'
+  });
+}
 
 /* ---------------- Overview: the three HOD questions ---------------- */
 
@@ -251,6 +267,7 @@ export async function createAllocation(req, res) {
   try {
     const ctx = await deptContext(req);
     const body = req.body;
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
     if (!body.facultyId || !body.subjectId || !body.semesterId) {
       return res.status(400).json({ message: 'facultyId, subjectId and semesterId are required' });
     }
@@ -262,25 +279,92 @@ export async function createAllocation(req, res) {
     if (!ctx.semesterIds.includes(body.semesterId)) {
       return res.status(403).json({ message: 'Semester is outside your department' });
     }
+    const subject = ctx.subjectMap[body.subjectId];
+    // Subject and semester are both validated against the HOD's department
+    // above. Legacy fixtures intentionally reuse a subject across semesters,
+    // so the pair is not forced to a single catalogue semester here.
+    // Faculty must exist in the authenticated college and have a live account.
+    const faculty = await Faculty.findOne({ facultyId: body.facultyId, collegeId: collegeIdQuery(college) })
+      .select('facultyId name accountStatus departmentId -_id').lean();
+    if (!faculty) return res.status(404).json({ message: 'Faculty not found in your college' });
+    if (faculty.accountStatus !== 'Active') {
+      return res.status(403).json({ message: 'Faculty account is inactive' });
+    }
+
+    // Academic structure validation: batch → programme/session → section → lab group.
+    // Legacy fixtures use batch/lab labels without structured setup records.
+    // When structured records do exist they are authoritative and are enforced.
+    if (body.batch) {
+      const batch = await Batch.findOne({ batchId: String(body.batch), collegeId: collegeIdQuery(college) }).lean();
+      if (batch) {
+        if (subject.batchId && batch.programmeApprovalId && subject.batchId !== batch.batchId) {
+          return res.status(409).json({ message: 'Batch does not match the subject curriculum' });
+        }
+        if (body.section && Array.isArray(batch.sections) && batch.sections.length
+            && !batch.sections.map(String).includes(String(body.section))) {
+          return res.status(409).json({ message: 'Section does not belong to the selected batch' });
+        }
+      }
+    }
+    if (body.labGroup) {
+      const labs = await LabGroup.find({ collegeId: collegeIdQuery(college) })
+        .select('code batchId -_id').lean();
+      if (labs.length) {
+        const lab = labs.find((l) => String(l.code) === String(body.labGroup));
+        if (!lab) return res.status(404).json({ message: 'Lab group not found in your college' });
+        if (body.batch && lab.batchId && String(lab.batchId) !== String(body.batch)) {
+          return res.status(409).json({ message: 'Lab group does not belong to the selected batch' });
+        }
+      }
+    }
+
+    const startDate = body.startDate ? new Date(body.startDate) : new Date();
+    const endDate = body.endDate ? new Date(body.endDate) : null;
+    if (Number.isNaN(startDate.getTime()) || (endDate && Number.isNaN(endDate.getTime()))) {
+      return res.status(400).json({ message: 'Invalid effective dates' });
+    }
+    if (endDate && endDate < startDate) {
+      return res.status(400).json({ message: 'Effective end date cannot be before the start date' });
+    }
+    // Approval is a separate decision. Data-entry permission never implies it:
+    // an HOD whose department explicitly disabled approve can only create drafts.
+    const requested = String(body.status || 'Proposed');
+    const status = requested === 'Approved' && req.hodPermissions?.approve === false
+      ? 'Proposed' : requested;
     const { allocation: doc } = await ensureAllocation({
       ...body,
-      subjectType: ctx.subjectMap[body.subjectId]?.type || '',
+      subjectType: subject.type || '',
       courseId: ctx.departmentId,
-      collegeId: resolveCollegeId(req.collegeId ?? req.user?.collegeId),
-      facultyName: ctx.facultyMap[body.facultyId] || body.facultyName || body.facultyId,
-      subjectName: ctx.subjectMap[body.subjectId]?.name || body.subjectName || body.subjectId,
-      batch: body.batch || '',
-      section: body.section || '',
-      status: body.status || 'Proposed',
+      collegeId: college,
+      facultyName: faculty.name || body.facultyName || body.facultyId,
+      subjectName: subject.name || body.subjectName || body.subjectId,
+      batch: String(body.batch || ''),
+      section: String(body.section || ''),
+      labGroup: String(body.labGroup || ''),
+      academicSession: body.academicSession || String(body.batch || ''),
+      academicYear: body.academicYear || '',
+      teachingComponent: body.teachingComponent || (subject.type === 'Lab' ? 'Lab' : 'Theory'),
+      lectureHours: body.lectureHours, practicalHours: body.practicalHours,
+      tutorialHours: body.tutorialHours, weeklyHours: body.weeklyHours,
+      status,
       createdBy: req.user.identifier,
-      startDate: body.startDate ? new Date(body.startDate) : new Date(),
-      endDate: body.endDate ? new Date(body.endDate) : null,
-      approvedBy: body.status === 'Approved' ? req.user.identifier : ''
-    }, { conflictOnDuplicate: body.status === 'Approved' });
+      startDate,
+      endDate,
+      approvedBy: status === 'Approved' ? req.user.identifier : ''
+    }, { conflictOnDuplicate: status === 'Approved' });
     const plain = doc.toObject ? doc.toObject() : doc;
+    await recordAuthority(req, {
+      action: 'allocation.created', entityType: 'TeachingAllocation', entityId: String(plain._id),
+      decisionBy: plain.status === 'Approved' ? req.user.identifier : '',
+      fromStatus: 'None', toStatus: plain.status,
+      comment: `${plain.subjectId} · ${plain.semesterId} · section ${plain.section || 'all'} · ${plain.facultyId}`
+    });
     emitSync(plain.status === 'Approved' ? 'allocation.approved' : 'allocation.created', {
       users: [plain.facultyId], roles: ['hod', 'dean']
     }, { resourceId: plain._id, version: 1 });
+    await notifyAllocation(plain,
+      plain.status === 'Approved' ? 'Teaching allocation approved' : 'Teaching allocation submitted',
+      `${plain.subjectId} · ${plain.semesterId} · section ${plain.section || 'all'} · ${plain.status}`);
     res.status(201).json({ ...plain, facultyName: plain.facultyName, subjectName: plain.subjectName });
   } catch (error) {
     sendError(res, error, 'Could not create allocation');
@@ -305,8 +389,11 @@ async function syncFacultySubject(allocation) {
 export async function reviewAllocation(req, res) {
   try {
     const { status, remark, startDate, endDate } = req.body;
-    if (!['Approved', 'Rejected', 'Replaced', 'Returned'].includes(status)) {
+    if (!['Approved', 'Rejected', 'Replaced', 'Returned', 'Revoked'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
+    }
+    if (['Rejected', 'Revoked'].includes(status) && !String(remark || '').trim()) {
+      return res.status(400).json({ message: 'A reason is required to reject or revoke an allocation' });
     }
     const allocation = await TeachingAllocation.findById(req.params.id);
     if (!allocation) return res.status(404).json({ message: 'Allocation not found' });
@@ -332,17 +419,34 @@ export async function reviewAllocation(req, res) {
       );
       await syncFacultySubject(allocation);
     }
-    if (['Replaced', 'Returned', 'Rejected'].includes(status) && !allocation.endDate) {
+    if (['Replaced', 'Returned', 'Rejected', 'Revoked'].includes(status) && !allocation.endDate) {
       allocation.endDate = new Date();
     }
     const wasApproved = allocation.status === 'Approved';
+    const previousStatus = allocation.status;
     allocation.status = status;
     allocation.remark = remark || '';
+    if (status === 'Rejected') {
+      allocation.rejectedBy = req.user.identifier;
+      allocation.rejectedAt = new Date();
+      allocation.rejectionReason = String(remark || '').trim();
+    }
+    if (['Replaced', 'Returned', 'Revoked'].includes(status)) {
+      allocation.revokedBy = req.user.identifier;
+      allocation.revokedAt = new Date();
+      allocation.revocationReason = String(remark || '').trim();
+    }
     allocation.approvedBy = req.user.identifier;
     allocation.approvedAt = new Date();
     if (startDate) allocation.startDate = new Date(startDate);
     if (endDate) allocation.endDate = new Date(endDate);
     await allocation.save();
+    await recordAuthority(req, {
+      action: `allocation.${status.toLowerCase()}`, entityType: 'TeachingAllocation',
+      entityId: String(allocation._id),
+      decisionBy: req.user.identifier, fromStatus: previousStatus, toStatus: status,
+      comment: remark || `${allocation.subjectId} · ${allocation.semesterId} · ${allocation.facultyId}`
+    });
     // A withdrawn allocation must disappear from the faculty and student views.
     if (wasApproved && status !== 'Approved') {
       const stillTeaching = await TeachingAllocation.exists({
@@ -354,6 +458,8 @@ export async function reviewAllocation(req, res) {
     emitSync(status === 'Approved' ? 'allocation.approved' : 'allocation.revoked', {
       users: [allocation.facultyId], roles: ['hod', 'dean']
     }, { resourceId: allocation._id, version: Date.now() });
+    await notifyAllocation(allocation, `Teaching allocation ${status.toLowerCase()}`,
+      `${allocation.subjectId} · ${allocation.semesterId} · ${remark || status}`);
     res.json(allocation);
   } catch (error) {
     sendError(res, error, 'Could not review allocation');
@@ -366,37 +472,123 @@ export async function removeAllocation(req, res) {
     if (!existing) return res.status(404).json({ message: 'Allocation not found' });
     if (!sameCollege(req, existing.collegeId)) return res.status(404).json({ message: 'Allocation not found' });
     assertDept(existing.courseId, req.user.departmentId, 'Allocation');
-    const doc = await TeachingAllocation.findOneAndDelete({
-      _id: existing._id,
-      collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId)
-    });
+    const college = collegeIdQuery(req.collegeId ?? req.user?.collegeId);
+    // Revocation is a status transition, not a deletion: historical records
+    // (attendance, marks, submissions) keep their allocation reference.
+    const doc = await TeachingAllocation.findOneAndUpdate(
+      { _id: existing._id, collegeId: college },
+      { $set: {
+        status: 'Revoked', endDate: new Date(), revokedBy: req.user.identifier,
+        revokedAt: new Date(), revocationReason: String(req.body?.reason || '').trim()
+      } },
+      { new: true }
+    );
     if (!doc) return res.status(404).json({ message: 'Allocation not found' });
+    const stillTeaching = await TeachingAllocation.exists({
+      facultyId: doc.facultyId, subjectId: doc.subjectId, status: 'Approved',
+      collegeId: collegeIdQuery(college)
+    });
+    if (!stillTeaching) {
+      await FacultySubject.deleteOne({ facultyId: doc.facultyId, subjectId: doc.subjectId });
+    }
+    await recordAuthority(req, {
+      action: 'allocation.revoked', entityType: 'TeachingAllocation', entityId: String(doc._id),
+      decisionBy: req.user.identifier, fromStatus: existing.status, toStatus: 'Revoked',
+      comment: req.body?.reason || `${doc.subjectId} · ${doc.semesterId} · ${doc.facultyId}`
+    });
     emitSync('allocation.revoked', {
-      users: [existing.facultyId], roles: ['hod', 'dean']
+      users: [doc.facultyId], roles: ['hod', 'dean']
     }, { resourceId: doc._id, version: Date.now() });
-    res.json({ message: 'Allocation removed' });
+    await notifyAllocation(doc, 'Teaching allocation revoked',
+      `${doc.subjectId} · ${doc.semesterId} · ${req.body?.reason || 'No reason recorded'}`);
+    res.json({ message: 'Allocation revoked', allocation: doc });
   } catch (error) {
-    sendError(res, error, 'Could not remove allocation');
+    sendError(res, error, 'Could not revoke allocation');
   }
 }
 
-// Faculty view: approved allocations + their timetable slots for "My Subjects".
+// Faculty view: the trusted "My Teaching Allocations" read model. Only
+// approved allocations grant authority; other states are returned separately
+// as requests so the portal can show status without widening access.
 export async function facultyAllocations(req, res) {
   try {
     const college = collegeIdQuery(req.collegeId ?? req.user?.collegeId);
-    const allocations = await TeachingAllocation.find({
-      facultyId: req.user.identifier,
-      status: 'Approved',
-      collegeId: college
-    }).lean();
-    const uniqueAllocations = dedupeAllocations(allocations);
-    const slots = await Timetable.find({
-      subjectId: { $in: allocations.map((a) => a.subjectId) },
-      status: 'Approved',
-      publishedAt: { $ne: null },
-      collegeId: college
-    }).lean();
-    res.json({ allocations: uniqueAllocations, slots });
+    const facultyId = req.user.identifier;
+    const now = new Date();
+    const [allRows, slots] = await Promise.all([
+      TeachingAllocation.find({ facultyId, collegeId: college }).lean(),
+      Timetable.find({
+        facultyId, status: 'Approved', publishedAt: { $ne: null }, collegeId: college
+      }).lean()
+    ]);
+    const approved = dedupeAllocations(allRows.filter((a) => a.status === 'Approved'));
+    const effective = approved.filter((a) => (!a.startDate || new Date(a.startDate) <= now)
+      && (!a.endDate || new Date(a.endDate) >= now));
+    const subjectIds = [...new Set(approved.map((a) => a.subjectId))];
+    const [subjects, courses] = await Promise.all([
+      Subject.find({ subjectId: { $in: subjectIds } })
+        .select('subjectId name credits type programmeApprovalId batchId -_id').lean(),
+      Course.find({ courseId: { $in: [...new Set(approved.map((a) => a.courseId))] } })
+        .select('courseId name -_id').lean()
+    ]);
+    const subjectMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
+    const courseMap = Object.fromEntries(courses.map((c) => [c.courseId, c.name]));
+    const dayIndex = new Date().getDay();
+    const dayName = DAY_KEYS[dayIndex];
+    const allRollnos = new Set();
+
+    const allocations = await Promise.all(approved.map(async (a) => {
+      const subject = subjectMap[a.subjectId] || {};
+      const rosterQuery = {
+        collegeId: college, semesterId: a.semesterId,
+        enrolmentStatus: { $in: ['Active', 'Provisional'] },
+        $or: [{ enrolledOn: null }, { enrolledOn: { $exists: false } }, { enrolledOn: { $lte: now } }]
+      };
+      if (a.courseId) rosterQuery.courseId = a.courseId;
+      if (a.section) rosterQuery.section = a.section;
+      if (a.labGroup) rosterQuery.labGroup = a.labGroup;
+      if (subject.type === 'Elective') {
+        const registered = await ElectiveRegistration.distinct('rollno', { subjectId: a.subjectId, status: 'Approved' });
+        rosterQuery.rollno = { $in: registered };
+      }
+      const students = await Student.find(rosterQuery).select('rollno -_id').lean();
+      students.forEach((s) => allRollnos.add(s.rollno));
+      const published = await Timetable.exists({
+        $or: [{ teachingAllocationId: a._id }, { subjectId: a.subjectId, facultyId }],
+        status: 'Approved', publishedAt: { $ne: null }, collegeId: college
+      });
+      return {
+        ...a,
+        subjectCode: subject.subjectId || a.subjectId,
+        credits: subject.credits ?? null,
+        departmentName: courseMap[a.courseId] || a.courseId || '',
+        teachingType: a.teachingComponent || 'Theory',
+        academicSession: a.academicSession || a.batch || '',
+        eligibleStudents: students.length,
+        timetablePublished: Boolean(published),
+        effectiveNow: (!a.startDate || new Date(a.startDate) <= now) && (!a.endDate || new Date(a.endDate) >= now)
+      };
+    }));
+
+    const workload = workloadSummary(approved);
+    res.json({
+      allocations,
+      requests: dedupeAllocations(allRows.filter((a) => a.status !== 'Approved')),
+      slots,
+      summary: {
+        totalAssignedSubjects: workload.subjects,
+        totalAssignedSections: workload.sections,
+        totalEligibleStudents: allRollnos.size,
+        weeklyAllocatedTeachingHours: workload.weeklyHours,
+        lectureHours: workload.lectureHours,
+        practicalHours: workload.practicalHours,
+        tutorialHours: workload.tutorialHours,
+        activeAllocations: effective.length,
+        todayClasses: slots.filter((s) => s.day === dayName).length,
+        upcomingClasses: slots.filter((s) => DAY_KEYS.indexOf(s.day) >= dayIndex).length,
+        timetablePublished: slots.length > 0
+      }
+    });
   } catch (error) {
     sendError(res, error, 'Could not load your subjects');
   }

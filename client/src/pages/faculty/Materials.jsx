@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import {
@@ -21,7 +22,15 @@ export default function FacultyMaterials() {
   const scope = useFetch('/api/faculty/assignment-scope', {
     events: ['allocation.approved', 'allocation.revoked', 'sharedRequest.approved']
   });
-  const [form, setForm] = useState(EMPTY);
+  const [params] = useSearchParams();
+  const [form, setForm] = useState(() => {
+    const subjectId = params.get('subject');
+    return subjectId ? {
+      ...EMPTY, subjectId,
+      section: params.get('section') || '', labGroup: params.get('labGroup') || '',
+      batch: params.get('batch') || ''
+    } : EMPTY;
+  });
   const [file, setFile] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [message, setMessage] = useState('');

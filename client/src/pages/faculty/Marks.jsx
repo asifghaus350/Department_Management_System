@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
 import MarkSheetEditor from '../../components/MarkSheetEditor';
@@ -15,6 +16,17 @@ export default function Marks() {
     refetchOnReconnect: true
   });
   const [selected, setSelected] = useState('');
+  const [params] = useSearchParams();
+
+  useEffect(() => {
+    if (!data?.length || selected || !params.get('subject')) return;
+    const wanted = [params.get('subject'), params.get('allocation'), params.get('section'),
+      params.get('labGroup'), params.get('batch')].filter(Boolean).join('|');
+    const match = data.find((s) => keyOf(s) === wanted)
+      || data.find((s) => s.subjectId === params.get('subject')
+        && (!params.get('section') || s.section === params.get('section')));
+    if (match) setSelected(keyOf(match));
+  }, [data, selected, params]);
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

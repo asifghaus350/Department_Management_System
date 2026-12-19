@@ -1,6 +1,8 @@
 import TeachingAllocation from '../models/TeachingAllocation.js';
 import FacultySubject from '../models/FacultySubject.js';
 import Faculty from '../models/Faculty.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
+import { reference } from '../utils/authority.js';
 
 const activeOn = (row, now) => (!row.startDate || new Date(row.startDate) <= now)
   && (!row.endDate || new Date(row.endDate) >= now);
@@ -53,11 +55,28 @@ export function dedupeAllocations(rows) {
 }
 
 /** Authoritative, currently effective approved allocations for a faculty member. */
-export async function activeAllocations(facultyId, { subjectId, now = new Date() } = {}) {
+export async function activeAllocations(facultyId, { subjectId, collegeId, now = new Date() } = {}) {
   const query = { facultyId, status: 'Approved' };
   if (subjectId) query.subjectId = subjectId;
+  if (collegeId) query.collegeId = collegeIdQuery(collegeId);
   const rows = await TeachingAllocation.find(query).lean();
   return dedupeAllocations(rows.filter((row) => activeOn(row, now)));
+}
+
+/**
+ * One trusted way to ask "may this user teach this subject right now?".
+ * Every academic action (attendance, files, marks, materials, assignments)
+ * must call this rather than matching a subject id on its own. A legacy
+ * FacultySubject is only consulted when no TeachingAllocation exists at all,
+ * so a revoked or expired allocation can never be resurrected by it.
+ */
+export async function canTeach(user, subjectId, options = {}) {
+  if (user?.role === 'admin') return { allowed: true, source: 'admin' };
+  if (user?.role !== 'faculty') return { allowed: false, reason: 'Faculty role required' };
+  return marksAuthority(user, subjectId, {
+    ...options,
+    collegeId: options.collegeId ?? user.collegeId
+  });
 }
 
 /**
@@ -158,6 +177,12 @@ export async function ensureAllocation(data, { conflictOnDuplicate = false } = {
     batch: data.batch || '',
     subjectId: data.subjectId,
     subjectName: data.subjectName || '',
+    allocationReference: data.allocationReference || reference('TA'),
+    academicSession: data.academicSession || data.batch || '',
+    lectureHours: Number(data.lectureHours) || 0,
+    practicalHours: Number(data.practicalHours) || 0,
+    tutorialHours: Number(data.tutorialHours) || 0,
+    weeklyHours: Number(data.weeklyHours) || 0,
     status: data.status || 'Approved',
     startDate: data.startDate || new Date(),
     endDate: data.endDate || null,
@@ -190,12 +215,16 @@ export async function ensureAllocation(data, { conflictOnDuplicate = false } = {
   return { allocation, created: true, duplicate: false };
 }
 
-/** Faculty may enter marks only through an effective approved allocation. */
-export async function marksAuthority(user, subjectId, { allocationId, section, labGroup, batch } = {}) {
+/** Faculty may enter marks/teach only through an effective approved allocation. */
+export async function marksAuthority(user, subjectId, {
+  allocationId, section, labGroup, batch, semesterId, collegeId
+} = {}) {
   if (user.role === 'admin') return { allowed: true, source: 'admin' };
   if (user.role !== 'faculty') return { allowed: false, reason: 'Faculty role required' };
-  const allocations = await activeAllocations(user.identifier, { subjectId });
+  const allocations = await activeAllocations(user.identifier, { subjectId, collegeId });
   if (!allocations.length) {
+    // A revoked / rejected / expired / future allocation must never be
+    // overridden by an older subject-level FacultySubject grant.
     const anyAllocation = await TeachingAllocation.exists({ facultyId: user.identifier, subjectId });
     if (anyAllocation) return { allowed: false, reason: 'Your teaching allocation for this subject is not currently effective.' };
     const legacy = await FacultySubject.exists({ facultyId: user.identifier, subjectId });
@@ -204,10 +233,30 @@ export async function marksAuthority(user, subjectId, { allocationId, section, l
       : { allowed: false, reason: 'No active teaching allocation was found.' };
   }
   let chosen = allocations;
-  if (allocationId) chosen = allocations.filter((a) => String(a._id) === String(allocationId));
+  if (allocationId) chosen = chosen.filter((a) => String(a._id) === String(allocationId));
   if (section) chosen = chosen.filter((a) => (a.section || '') === String(section));
   if (labGroup) chosen = chosen.filter((a) => (a.labGroup || '') === String(labGroup));
   if (batch) chosen = chosen.filter((a) => (a.batch || '') === String(batch));
+  if (semesterId) chosen = chosen.filter((a) => (a.semesterId || '') === String(semesterId));
   if (!chosen.length) return { allowed: false, reason: 'You are not authorized for this teaching scope.' };
   return { allowed: true, source: 'TeachingAllocation', allocations: chosen, allocation: chosen[0] };
+}
+
+/**
+ * De-duplicated allocation-level workload. Combined classes, shared teaching
+ * and overlapping legacy rows are counted once; delivered (timetable/attendance)
+ * workload is deliberately not part of this calculation.
+ */
+export function workloadSummary(rows) {
+  const unique = dedupeAllocations(rows || []);
+  return {
+    allocations: unique.length,
+    subjects: new Set(unique.map((a) => a.subjectId)).size,
+    sections: new Set(unique.map((a) => a.section).filter(Boolean)).size,
+    lectureHours: unique.reduce((sum, a) => sum + (Number(a.lectureHours) || 0), 0),
+    practicalHours: unique.reduce((sum, a) => sum + (Number(a.practicalHours) || 0), 0),
+    tutorialHours: unique.reduce((sum, a) => sum + (Number(a.tutorialHours) || 0), 0),
+    weeklyHours: unique.reduce((sum, a) => sum + (Number(a.weeklyHours) || 0), 0),
+    allocationIds: unique.map((a) => String(a._id))
+  };
 }

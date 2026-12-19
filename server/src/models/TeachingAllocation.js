@@ -19,13 +19,32 @@ const teachingAllocationSchema = new mongoose.Schema(
     identityCore: { type: String, trim: true, default: '' },
     identityKey: { type: String, trim: true, default: '' },
     academicYear: { type: String, trim: true, default: '' },
+    // Admission/session cohort label (e.g. 2025-29). Distinct from academicYear
+    // (the running teaching year) so both remain available to the portals.
+    academicSession: { type: String, trim: true, default: '' },
     teachingComponent: { type: String, trim: true, default: 'Theory' },
     effectiveFrom: { type: String, trim: true, default: '' },
+    // Human-readable allocation reference used in audit, notices and portals.
+    allocationReference: { type: String, trim: true },
+    // Allocated (not delivered) weekly workload. Kept separate from timetable
+    // slots so scheduled and unscheduled requirements can be compared.
+    lectureHours: { type: Number, default: 0, min: 0 },
+    practicalHours: { type: Number, default: 0, min: 0 },
+    tutorialHours: { type: Number, default: 0, min: 0 },
+    weeklyHours: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
       enum: ['Proposed', 'Pending', 'Approved', 'Rejected', 'Replaced', 'Returned', 'Expired', 'Revoked', 'Suspended'],
       default: 'Proposed'
     },
+    // Lifecycle provenance. Rejection and revocation keep their own reason and
+    // actor so the history survives any later correction or replacement.
+    rejectedBy: { type: String, trim: true, default: '' },
+    rejectedAt: { type: Date },
+    rejectionReason: { type: String, trim: true, default: '' },
+    revokedBy: { type: String, trim: true, default: '' },
+    revokedAt: { type: Date },
+    revocationReason: { type: String, trim: true, default: '' },
     startDate: { type: Date },
     endDate: { type: Date },
     sourceRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'SharedFacultyRequest' },
@@ -54,5 +73,7 @@ teachingAllocationSchema.index(
 );
 teachingAllocationSchema.index({ courseId: 1, semesterId: 1, section: 1 });
 teachingAllocationSchema.index({ facultyId: 1, status: 1 });
+// Sparse: legacy rows written before references existed are left untouched.
+teachingAllocationSchema.index({ allocationReference: 1 }, { unique: true, sparse: true });
 
 export default mongoose.model('TeachingAllocation', teachingAllocationSchema);
