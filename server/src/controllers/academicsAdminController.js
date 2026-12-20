@@ -10,6 +10,7 @@ import Notification from '../models/Notification.js';
 import { DAY_KEYS, isPublished, isYmd, parseYmd } from '../utils/schedule.js';
 import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
+import { validateSchedule, conflictResponse } from '../services/timetableConflictService.js';
 
 // HOD works inside their own department (including an acting HOD whose login
 // role may be faculty); admin sees the whole college.
@@ -131,6 +132,34 @@ export async function saveTimetableChange(req, res) {
       update.newDate = body.newDate;
       update.newStartTime = String(body.newStartTime).trim();
       update.newEndTime = String(body.newEndTime || '').trim();
+    }
+
+    // A change affects one occurrence only: revalidate the effective room,
+    // faculty and period without releasing unrelated recurring classes.
+    if (type !== 'Cancelled') {
+      const occurrenceDate = type === 'Rescheduled' ? update.newDate : update.date;
+      const candidate = {
+        ...slot,
+        roomno: update.roomno || slot.roomno,
+        facultyId: update.substituteFacultyId || slot.facultyId,
+        startTime: type === 'Rescheduled' ? update.newStartTime : (slot.startTime || ''),
+        endTime: type === 'Rescheduled' ? (update.newEndTime || slot.endTime || '') : (slot.endTime || ''),
+        time: type === 'Rescheduled'
+          ? `${update.newStartTime}${update.newEndTime ? ` - ${update.newEndTime}` : ''}`
+          : slot.time,
+        day: type === 'Rescheduled' && update.newDate
+          ? DAY_KEYS[parseYmd(update.newDate).getDay()]
+          : slot.day
+      };
+      const check = await validateSchedule(candidate, {
+        collegeId: college, excludeId: slot._id, stage: 'change', occurrenceDate
+      });
+      if (!check.ok) {
+        return res.status(409).json({
+          ...conflictResponse(check, 'Cannot apply change: scheduling conflict detected'),
+          date: occurrenceDate
+        });
+      }
     }
 
     const doc = await TimetableChange.findOneAndUpdate(

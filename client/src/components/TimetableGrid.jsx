@@ -1,5 +1,11 @@
 import { useState } from 'react';
 import { Card, Empty } from './UI';
+import '../styles/portal.css';
+
+const conflictLabel = (slot) => {
+  const count = Number(slot.conflictCount || slot.conflicts?.length || 0);
+  return count > 0 ? `${count} conflict(s) — needs attention` : '';
+};
 
 const DAYS = [
   { key: 'SUNDAY', short: 'Sun' }, { key: 'MONDAY', short: 'Mon' },
@@ -55,7 +61,10 @@ export default function TimetableGrid({ slots = [], title = 'Timetable', todayDa
                     <td><strong>{slot.time}</strong></td>
                     <td>{slot.subjectName || slot.subjectId || '—'}</td>
                     <td>{slot.roomno || '—'}</td>
-                    <td>{slot.semesterId || '—'}</td>
+                    <td>
+                      {slot.semesterId || '—'}
+                      {conflictLabel(slot) && <span className="badge warning" title={conflictLabel(slot)}> {conflictLabel(slot)}</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -70,6 +79,7 @@ export default function TimetableGrid({ slots = [], title = 'Timetable', todayDa
                   <small>
                     {[slot.roomno && `Room ${slot.roomno}`, slot.semesterId].filter(Boolean).join(' · ') || 'Room not listed'}
                   </small>
+                  {conflictLabel(slot) && <small className="text-warning">{conflictLabel(slot)}</small>}
                 </div>
               </li>
             ))}

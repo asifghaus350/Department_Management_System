@@ -27,6 +27,15 @@ const settingSchema = new mongoose.Schema(
       certificates: { type: Boolean, default: true },
       hostel: { type: Boolean, default: false },
       transport: { type: Boolean, default: false }
+    },
+    // Optional Step 04.3 scheduling policy. Empty arrays mean "not configured":
+    // the conflict service reports this honestly instead of claiming a verified
+    // calendar. No institution-specific rule is hardcoded in the service.
+    timetablePolicy: {
+      holidays: [{ date: String, reason: String }],
+      nonWorkingDays: [String],
+      breaks: [{ label: String, startTime: String, endTime: String }],
+      roomCapacityEnforcement: { type: String, enum: ['warn', 'block', ''], default: '' }
     }
   },
   { timestamps: true }
