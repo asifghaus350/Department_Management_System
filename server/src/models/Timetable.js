@@ -35,6 +35,10 @@ const timetableSchema = new mongoose.Schema(
     approvedAt: { type: Date },
     publishedBy: { type: String, trim: true },
     publishedAt: { type: Date },
+    // Optional recurrence bounds (ISO date). Legacy slots without these are
+    // treated as open-ended so historic timetables remain readable.
+    effectiveFrom: { type: String, trim: true, default: '' },
+    effectiveUntil: { type: String, trim: true, default: '' },
     createdBy: { type: String, trim: true, default: '' }
   },
   { timestamps: true }

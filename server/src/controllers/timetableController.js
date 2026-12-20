@@ -10,6 +10,7 @@ import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/col
 import { slotAppliesTo } from '../utils/schedule.js';
 import { recordAuthority } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
+import { validateSchedule, previewSchedule, conflictResponse, toInterval, overlaps, audienceOverlap } from '../services/timetableConflictService.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 
@@ -159,6 +160,23 @@ export async function listTimetable(req, res) {
         rows = rows.filter((slot) => !electiveIds.has(slot.subjectId) || allowed.has(slot.subjectId));
       }
     }
+    // Authorized staff see a read-only conflict indicator computed from the
+    // same overlap/audience rules used by the write validator. Students and
+    // Faculty never receive draft or conflict metadata.
+    if (role === 'admin' || role === 'hod') {
+      rows = rows.map((row) => {
+        const mine = { ...row, collegeId: row.collegeId || college, interval: toInterval(row) };
+        let count = 0;
+        rows.forEach((other) => {
+          if (String(other._id) === String(row._id) || String(other.day).toUpperCase() !== String(row.day).toUpperCase()) return;
+          if (!overlaps(mine.interval, toInterval(other))) return;
+          const sameRoom = Boolean(row.roomno && String(row.roomno).toUpperCase() === String(other.roomno || '').toUpperCase());
+          const sameFaculty = Boolean(row.facultyId && row.facultyId === other.facultyId);
+          if (sameRoom || sameFaculty || audienceOverlap(mine, other)) count += 1;
+        });
+        return { ...row, conflictCount: count };
+      });
+    }
     rows.sort(
       (a, b) =>
         DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || a.time.localeCompare(b.time)
@@ -195,6 +213,43 @@ export async function listFacultyTimetable(req, res) {
   }
 }
 
+/**
+ * GET /api/timetable/conflicts/preview — read-only. Uses exactly the same
+ * validation as draft/review/publication. Writes nothing and never exposes
+ * records outside the authenticated college.
+ */
+export async function previewConflicts(req, res) {
+  try {
+    const college = callerCollege(req);
+    const q = req.query || {};
+    const candidate = {
+      semesterId: q.semesterId, day: q.day, time: q.time,
+      startTime: q.startTime, endTime: q.endTime, roomno: q.roomno,
+      courseId: q.courseId, subjectId: q.subjectId, facultyId: q.facultyId,
+      teachingAllocationId: q.teachingAllocationId, programmeId: q.programmeId,
+      academicSession: q.academicSession, batch: q.batch, section: q.section,
+      labGroup: q.labGroup, classType: q.classType || 'Lecture',
+      effectiveFrom: q.effectiveFrom, effectiveUntil: q.effectiveUntil
+    };
+    const result = await previewSchedule(candidate, {
+      collegeId: college, excludeId: q.excludeId || null,
+      stage: q.stage === 'publish' ? 'publish' : 'draft',
+      occurrenceDate: q.occurrenceDate || ''
+    });
+    res.json({
+      ok: result.ok,
+      conflicts: result.conflicts.map(({ peerId, ...safe }) => safe),
+      warnings: result.warnings.map(({ peerId, ...safe }) => safe),
+      alternatives: result.alternatives,
+      configuration: result.configuration,
+      eligibleStudents: result.eligibleStudents,
+      facultyIds: result.facultyIds
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not preview timetable conflicts');
+  }
+}
+
 export async function createSlot(req, res) {
   try {
     const {
@@ -209,6 +264,16 @@ export async function createSlot(req, res) {
     const college = callerCollege(req);
     const ownership = await resolveSlotCollege(college, { semesterId, courseId, subjectId });
     if (!ownership.ok) return res.status(ownership.status || 403).json({ message: ownership.message });
+
+    const check = await validateSchedule({
+      semesterId, day, time, startTime, endTime, roomno, courseId: ownership.courseId,
+      subjectId, facultyId: req.body.facultyId, teachingAllocationId: req.body.teachingAllocationId,
+      section, labGroup, batch, classType, academicSession: req.body.academicSession,
+      effectiveFrom: req.body.effectiveFrom, effectiveUntil: req.body.effectiveUntil
+    }, { collegeId: college, stage: 'draft' });
+    if (!check.ok) {
+      return res.status(409).json({ ...conflictResponse(check, 'Overlapping slot: timetable conflict detected') });
+    }
 
     // An admin-entered slot is always an unpublished draft ('Pending'). It goes
     // live only after the authorised HOD approves/publishes it.
@@ -226,6 +291,8 @@ export async function createSlot(req, res) {
       section,
       labGroup,
       classType,
+      effectiveFrom: String(req.body.effectiveFrom || ''),
+      effectiveUntil: String(req.body.effectiveUntil || ''),
       remark: String(remark || ''),
       status: 'Pending',
       approvedBy: '',

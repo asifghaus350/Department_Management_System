@@ -13,6 +13,7 @@ import LabBooking from '../models/LabBooking.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/collegeScope.js';
 import { findClash, sortByDayTime } from '../utils/clash.js';
+import { validateSchedule, conflictResponse } from '../services/timetableConflictService.js';
 import { sendError } from '../utils/crud.js';
 import { ensureAllocation, syncFacultySubject } from '../services/teachingScope.js';
 import { emitSync } from '../realtime/index.js';
@@ -242,26 +243,27 @@ export async function draftTimetable(req, res) {
     const slot = {
       semesterId, day: text(day).toUpperCase(), time, startTime: text(startTime), endTime: text(endTime),
       roomno: text(roomno), courseId: effectiveCourseId, subjectId: text(subjectId),
-      section: text(section), labGroup: text(labGroup), batch: text(batch), classType: classType || 'Lecture'
+      facultyId: text(req.body.facultyId), teachingAllocationId: text(req.body.teachingAllocationId),
+      programmeId: text(req.body.programmeId), academicSession: text(req.body.academicSession),
+      section: text(section), labGroup: text(labGroup), batch: text(batch), classType: classType || 'Lecture',
+      effectiveFrom: text(req.body.effectiveFrom), effectiveUntil: text(req.body.effectiveUntil)
     };
     const collegeFilter = { collegeId: collegeIdQuery(college) };
-    const [others, allocations] = await Promise.all([
-      Timetable.find({
-        semesterId,
-        _id: { $ne: editingId },
-        status: { $ne: 'Rejected' },
-        ...collegeFilter
-      }).lean(),
-      TeachingAllocation.find({ status: 'Approved', semesterId, ...collegeFilter }).lean()
-    ]);
-    const facultyFor = (subject) => allocations
-      .filter((a) => a.subjectId === subject)
-      .map((a) => a.facultyId);
-    const clash = findClash(slot, others, facultyFor);
-    if (clash) {
+    const check = await validateSchedule(slot, { collegeId: college, excludeId: editingId, stage: 'draft' });
+    if (!check.ok) {
+      const first = check.conflicts[0];
       return res.status(409).json({
-        message: 'Overlapping slot: same teacher, room or section is already booked',
-        clash: { day: clash.day, time: clash.time, roomno: clash.roomno, subjectId: clash.subjectId, section: clash.section }
+        ...conflictResponse(check, 'Overlapping slot: timetable conflict detected'),
+        legacyMessage: 'same teacher, room or section is already booked',
+        clash: {
+          day: first?.day || slot.day,
+          time: first?.startTime || slot.time,
+          roomno: slot.roomno,
+          subjectId: slot.subjectId,
+          section: slot.section,
+          labGroup: slot.labGroup,
+          type: first?.type
+        }
       });
     }
 

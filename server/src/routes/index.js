@@ -25,7 +25,7 @@ import {
   listFaculty, getFaculty, createFaculty, updateFaculty, removeFaculty
 } from '../controllers/peopleController.js';
 import { listAllotments, createAllotment, removeAllotment } from '../controllers/allotmentController.js';
-import { listTimetable, listFacultyTimetable, createSlot, removeSlot } from '../controllers/timetableController.js';
+import { listTimetable, listFacultyTimetable, createSlot, removeSlot, previewConflicts } from '../controllers/timetableController.js';
 import {
   listAnnouncements, listAllAnnouncements, createAnnouncement, getAnnouncement,
   updateAnnouncement, removeAnnouncement, uploadNoticeAttachment
@@ -401,6 +401,8 @@ router.post('/allotments', admin, createAllotment);
 router.delete('/allotments/:id', admin, removeAllotment);
 
 router.get('/timetable', listTimetable);
+// Authorized read-only conflict preview (same rules as every write path).
+router.get('/timetable/conflicts/preview', requireRole('admin', 'hod'), previewConflicts);
 router.get('/timetable/faculty', faculty, listFacultyTimetable);
 router.post('/timetable', admin, createSlot);
 router.delete('/timetable/:id', admin, removeSlot);

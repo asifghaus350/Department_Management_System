@@ -3,6 +3,7 @@ import api, { apiMessage } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
+import ConflictPreview from '../../components/ConflictPreview';
 
 const pad = (n) => String(n).padStart(2, '0');
 const todayYmd = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -193,6 +194,19 @@ export default function HodTimetable() {
             <Field label={`Remark${form.status === 'Rejected' ? ' (rejection reason required)' : ''}`}>
               <textarea rows="3" value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} />
             </Field>
+            <ConflictPreview
+              form={{
+                semesterId: reviewing.semesterId, courseId: reviewing.courseId,
+                day: reviewing.day, time: reviewing.time,
+                startTime: reviewing.startTime || '', endTime: reviewing.endTime || '',
+                roomno: reviewing.roomno, subjectId: reviewing.subjectId,
+                facultyId: reviewing.facultyId || '', section: reviewing.section,
+                labGroup: reviewing.labGroup, batch: reviewing.batch,
+                classType: reviewing.classType
+              }}
+              excludeId={reviewing._id}
+              stage="publish"
+            />
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save decision'}</button>

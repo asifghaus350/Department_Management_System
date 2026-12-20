@@ -29,6 +29,7 @@ import { defaultScheme } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
 import { findClash, rangeOf } from '../utils/clash.js';
 import { ensureAllocation, dedupeAllocations, workloadSummary } from '../services/teachingScope.js';
+import { validateSchedule, conflictResponse, withScheduleGuard } from '../services/timetableConflictService.js';
 import Batch from '../models/Batch.js';
 import LabGroup from '../models/LabGroup.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
@@ -686,6 +687,18 @@ export async function reviewTimetableSlot(req, res) {
     if (status === 'Rejected' && !note) {
       return res.status(400).json({ message: 'A rejection reason is required' });
     }
+    if (status === 'Approved') {
+      const check = await validateSchedule(existing, { collegeId: college, excludeId: existing._id, stage: 'publish' });
+      if (!check.ok) {
+        await recordAuthority(req, {
+          action: 'timetable-conflict-detected', entityType: 'Timetable', entityId: String(existing._id),
+          decisionBy: req.user.identifier, fromStatus: existing.status, toStatus: existing.status,
+          comment: `Approval blocked: ${check.conflicts.map((c) => c.type).join(', ')}`,
+          departmentId: req.user.departmentId || ''
+        });
+        return res.status(409).json({ ...conflictResponse(check, 'Cannot approve: timetable conflict detected') });
+      }
+    }
     const now = new Date();
     const doc = await Timetable.findOneAndUpdate(
       { _id: existing._id, collegeId: collegeIdQuery(college) },
@@ -724,18 +737,9 @@ export async function reviewTimetableSlot(req, res) {
   }
 }
 
-const toMinutes = (value) => {
-  if (!value) return null;
-  const match = String(value).match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-  if (!match) return null;
-  let hours = Number(match[1]) % 12;
-  if (match[3] && match[3].toUpperCase() === 'PM') hours += 12;
-  return hours * 60 + Number(match[2]);
-};
-
-// Publish only after room / faculty / section(lab group) overlap checks pass.
-// Authorised HODs may publish a Pending draft (combined approve + publish) or
-// an already Approved but unpublished slot. Rejected slots cannot be published.
+// Publish only after the shared conflict validator passes. Publication is
+// serialized per college/weekday by a database-backed guard so two concurrent
+// requests cannot both pass a read-before-save check.
 export async function publishTimetableSlot(req, res) {
   try {
     const slot = await Timetable.findById(req.params.id);
@@ -751,7 +755,6 @@ export async function publishTimetableSlot(req, res) {
     }
     if (slot.status === 'Approved' && slot.publishedAt) {
       // Idempotent repeated publication — never creates a duplicate live record.
-      // Repair legacy records that were published without a publisher record.
       if (!slot.publishedBy) {
         slot.publishedBy = req.user.identifier;
         await slot.save();
@@ -762,75 +765,53 @@ export async function publishTimetableSlot(req, res) {
       return res.status(400).json({ message: 'Only Pending or Approved timetable slots may be published' });
     }
 
-    const parseRange = (value) => {
-      if (!value) return { start: null, end: null };
-      const parts = String(value).split(/\s*-\s*/);
-      const first = toMinutes(parts[0]);
-      const second = parts[1] ? toMinutes(parts[1]) : null;
-      return { start: first, end: second ?? first };
-    };
-    const range = parseRange(slot.startTime && slot.endTime ? `${slot.startTime} - ${slot.endTime}` : slot.time);
-    const start = range.start;
-    const end = range.end;
-    if (start === null) {
-      return res.status(400).json({ message: 'Slot needs a valid start time before publishing' });
-    }
+    const guard = await withScheduleGuard({
+      collegeId: college, day: slot.day, owner: `${req.user.identifier}:${Date.now()}:${Math.random()}`
+    }, async () => {
+      const check = await validateSchedule(slot, {
+        collegeId: college, excludeId: slot._id, stage: 'publish'
+      });
+      if (!check.ok) {
+        await recordAuthority(req, {
+          action: 'timetable-publication-blocked', entityType: 'Timetable', entityId: String(slot._id),
+          decisionBy: req.user.identifier, fromStatus: slot.status, toStatus: slot.status,
+          comment: `Publication blocked: ${check.conflicts.map((c) => c.type).join(', ')}`,
+          departmentId: req.user.departmentId || ''
+        });
+        return { error: conflictResponse(check, 'Cannot publish: overlapping slot with another published class') };
+      }
+      const now = new Date();
+      const previousStatus = slot.status;
+      const approvedNow = previousStatus !== 'Approved' || !slot.approvedBy || !slot.approvedAt;
+      if (previousStatus !== 'Approved' || !slot.approvedBy) slot.approvedBy = req.user.identifier;
+      if (previousStatus !== 'Approved' || !slot.approvedAt) slot.approvedAt = now;
+      slot.status = 'Approved';
+      slot.publishedBy = req.user.identifier;
+      slot.publishedAt = now;
+      await slot.save();
+      return { previousStatus, approvedNow, now };
+    });
 
-    const published = await Timetable.find({
-      _id: { $ne: slot._id },
-      courseId: req.user.departmentId,
-      collegeId: collegeIdQuery(college),
-      status: 'Approved',
-      publishedAt: { $ne: null }
-    }).lean();
-
-    const allocations = await TeachingAllocation.find({
-      courseId: req.user.departmentId,
-      collegeId: collegeIdQuery(college),
-      status: 'Approved'
-    }).lean();
-    const facultyFor = (subjectId) => allocations.filter((a) => a.subjectId === subjectId).map((a) => a.facultyId);
-
-    // Same teacher / room / section rules as admin draft saves.
-    const clash = findClash(slot, published, facultyFor);
-    if (clash) {
+    if (!guard.acquired) {
       return res.status(409).json({
-        message: 'Cannot publish: overlapping slot with another published class',
-        clash: { day: clash.day, time: clash.time, roomno: clash.roomno, subjectId: clash.subjectId }
+        success: false, message: 'Another publication is in progress for this day; try again',
+        conflicts: [{ type: 'CONCURRENT_PUBLICATION', severity: 'BLOCKING', field: 'day',
+          message: 'A concurrent publication owns this schedule day.' }]
       });
     }
+    if (guard.result?.error) return res.status(409).json(guard.result.error);
 
-    const now = new Date();
-    const previousStatus = slot.status;
-    // An approved-but-unpublished slot keeps its earlier approver; a Pending
-    // draft is approved now by the HOD performing the combined publish.
-    const approvedNow = previousStatus !== 'Approved' || !slot.approvedBy || !slot.approvedAt;
-    if (previousStatus !== 'Approved' || !slot.approvedBy) slot.approvedBy = req.user.identifier;
-    if (previousStatus !== 'Approved' || !slot.approvedAt) slot.approvedAt = now;
-    slot.status = 'Approved';
-    slot.publishedBy = req.user.identifier;
-    slot.publishedAt = now;
-    await slot.save();
-
+    const { previousStatus, approvedNow } = guard.result;
     if (approvedNow) {
       await recordAuthority(req, {
-        action: 'timetable-approved',
-        entityType: 'Timetable',
-        entityId: String(slot._id),
-        decisionBy: req.user.identifier,
-        fromStatus: previousStatus,
-        toStatus: 'Approved',
-        comment: 'Approved by HOD as part of publication',
-        departmentId: req.user.departmentId || ''
+        action: 'timetable-approved', entityType: 'Timetable', entityId: String(slot._id),
+        decisionBy: req.user.identifier, fromStatus: previousStatus, toStatus: 'Approved',
+        comment: 'Approved by HOD as part of publication', departmentId: req.user.departmentId || ''
       });
     }
     await recordAuthority(req, {
-      action: 'timetable-published',
-      entityType: 'Timetable',
-      entityId: String(slot._id),
-      decisionBy: req.user.identifier,
-      fromStatus: previousStatus,
-      toStatus: 'Approved',
+      action: 'timetable-published', entityType: 'Timetable', entityId: String(slot._id),
+      decisionBy: req.user.identifier, fromStatus: previousStatus, toStatus: 'Approved',
       comment: `Timetable slot published by ${req.user.identifier} (approved by ${slot.approvedBy})`,
       departmentId: req.user.departmentId || ''
     });

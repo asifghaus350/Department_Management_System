@@ -4,12 +4,13 @@ import useFetch from '../../api/useFetch';
 import {
   Alert, Badge, ConfirmDialog, DataTable, ErrorBox, Field, Loading, PageHeader
 } from '../../components/UI';
+import ConflictPreview from '../../components/ConflictPreview';
 
 const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const TIMES = ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '02:00 PM', '03:00 PM', '04:00 PM'];
 const EMPTY_FORM = {
   semesterId: '', day: 'MONDAY', time: '09:00 AM', startTime: '', endTime: '',
-  roomno: '', courseId: '', subjectId: '', section: '', labGroup: '', batch: '',
+  roomno: '', courseId: '', subjectId: '', facultyId: '', section: '', labGroup: '', batch: '',
   classType: 'Lecture', remark: ''
 };
 const STATUS_TONE = { Pending: 'primary', Approved: 'success', Rejected: 'danger', Published: 'success' };
@@ -24,6 +25,7 @@ export default function AdminTimetable() {
   const courses = useFetch('/api/courses');
   const semesters = useFetch('/api/semesters');
   const subjects = useFetch('/api/subjects');
+  const faculty = useFetch('/api/faculty');
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState(null);
   const [deleting, setDeleting] = useState(null);
@@ -50,6 +52,7 @@ export default function AdminTimetable() {
       roomno: row.roomno || '',
       courseId: row.courseId || '',
       subjectId: row.subjectId || '',
+      facultyId: row.facultyId || '',
       section: row.section || '',
       labGroup: row.labGroup || '',
       batch: row.batch || '',
@@ -102,6 +105,13 @@ export default function AdminTimetable() {
     { key: 'section', label: 'Section' },
     { key: 'labGroup', label: 'Lab group' },
     { key: 'courseId', label: 'Course' },
+    {
+      key: 'conflicts', label: 'Conflicts', render: (row) => (
+        row.conflictCount
+          ? <Badge tone="warning">{row.conflictCount} conflict(s)</Badge>
+          : <Badge tone="success">None</Badge>
+      )
+    },
     {
       key: 'status', label: 'Status', render: (row) => (
         <Badge tone={STATUS_TONE[statusLabel(row)] || 'neutral'}>{statusLabel(row)}</Badge>
@@ -158,7 +168,14 @@ export default function AdminTimetable() {
             {(subjects.data || []).map((s) => <option key={s._id} value={s.subjectId}>{s.name}</option>)}
           </select>
         </Field>
+        <Field label="Faculty">
+          <select value={form.facultyId} onChange={(e) => setForm({ ...form, facultyId: e.target.value })}>
+            <option value="">Select faculty</option>
+            {(faculty.data || []).map((f) => <option key={f.facultyId} value={f.facultyId}>{f.name || f.facultyId}</option>)}
+          </select>
+        </Field>
         <Field label="Remark"><input value={form.remark} onChange={(e) => setForm({ ...form, remark: e.target.value })} placeholder="Optional note" /></Field>
+        <ConflictPreview form={form} excludeId={editingId} stage="draft" />
         <button className="btn primary" disabled={busy}>
           {busy ? 'Saving…' : editingId ? 'Save draft / resubmit' : '+ Save draft'}
         </button>
