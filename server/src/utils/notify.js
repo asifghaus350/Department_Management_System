@@ -2,13 +2,18 @@ import Notification from '../models/Notification.js';
 
 // Send a notification to a specific recipient. The optional link opens the
 // exact record (timetable change, fee receipt, admit card, result, request).
-export async function notifyRecipient({ recipient, audience = 'student', title, message, category = 'general', link = '', recordId = '', createdBy = 'system' }) {
+export async function notifyRecipient({
+  recipient, audience = 'student', title, message, category = 'general',
+  link = '', recordId = '', createdBy = 'system', collegeId = 'MAIN', departmentId = ''
+}) {
   if (!recipient && audience === 'student') return null;
   return Notification.create({
     title,
     message,
     audience,
     recipient: recipient || '',
+    departmentId: departmentId || '',
+    collegeId: collegeId || 'MAIN',
     category,
     link,
     recordId,

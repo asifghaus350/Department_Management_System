@@ -13,6 +13,10 @@ const roomSchema = new mongoose.Schema(
     capacity: { type: Number, default: 0 },
     facilities: { type: String, trim: true, default: '' },
     status: { type: String, enum: ['Active', 'Archived'], default: 'Active' },
+    // Room maintenance blocks new bookings for the affected period.
+    maintenance: { type: Boolean, default: false },
+    maintenanceUntil: { type: Date, default: null },
+    maintenanceNote: { type: String, trim: true, default: '' },
     createdBy: { type: String, trim: true, default: '' },
     archivedBy: { type: String, trim: true, default: '' },
     archivedAt: { type: Date, default: null }

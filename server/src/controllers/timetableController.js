@@ -7,7 +7,8 @@ import Student from '../models/Student.js';
 import Course from '../models/Course.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/collegeScope.js';
-import { slotAppliesTo } from '../utils/schedule.js';
+import { slotAppliesTo, buildSchedule, effectiveChangeFilter, ymd } from '../utils/schedule.js';
+import TimetableChange from '../models/TimetableChange.js';
 import { recordAuthority } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 import { validateSchedule, previewSchedule, conflictResponse, toInterval, overlaps, audienceOverlap } from '../services/timetableConflictService.js';
@@ -210,6 +211,82 @@ export async function listFacultyTimetable(req, res) {
     res.json(rows.filter((r) => scope.applies(r)).map((r) => ({ ...r, subjectName: sMap[r.subjectId] || r.subjectId })));
   } catch (error) {
     sendError(res, error, 'Could not fetch faculty timetable');
+  }
+}
+
+/**
+ * GET /api/timetable/faculty/effective?from=YYYY-MM-DD&days=7
+ * Central effective resolver for the authenticated faculty member: own
+ * sessions plus accepted substitutions/makeups, with cancelled/rescheduled
+ * originals marked and never duplicated.
+ */
+export async function facultyEffectiveTimetable(req, res) {
+  try {
+    const college = callerCollege(req);
+    const facultyId = req.user.identifier;
+    const scope = await facultyTimetableScope(req);
+    const own = scope.subjectIds.length
+      ? await Timetable.find({
+        subjectId: { $in: scope.subjectIds },
+        ...PUBLISHED,
+        collegeId: collegeIdQuery(college)
+      }).lean()
+      : [];
+    const ownSlots = own.filter((r) => scope.applies(r));
+    // Accepted/effective substitute or makeup assignments for this faculty.
+    const assignedChanges = await TimetableChange.find({
+      substituteFacultyId: facultyId,
+      collegeId: collegeIdQuery(college),
+      $and: [effectiveChangeFilter()]
+    }).select('slotId').lean();
+    const extraIds = [...new Set(assignedChanges.map((c) => String(c.slotId)))]
+      .filter((id) => !ownSlots.some((s) => String(s._id) === id));
+    const extraSlots = extraIds.length
+      ? await Timetable.find({
+        _id: { $in: extraIds.filter((id) => /^[a-f0-9]{24}$/i.test(id)) },
+        ...PUBLISHED,
+        collegeId: collegeIdQuery(college)
+      }).lean()
+      : [];
+    const slots = [...ownSlots, ...extraSlots];
+    const slotIds = new Set(slots.map((s) => String(s._id)));
+    const from = req.query.from && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from)
+      ? new Date(`${req.query.from}T00:00:00`) : new Date();
+    const days = Math.min(42, Math.max(1, Number(req.query.days) || 7));
+    const placements = new Map();
+    for (const slot of slots) {
+      const key = [slot.semesterId, slot.section || '', slot.labGroup || '', slot.batch || '', slot.programmeId || ''].join('|');
+      if (!placements.has(key)) {
+        placements.set(key, {
+          semesterId: slot.semesterId,
+          section: slot.section || '',
+          labGroup: slot.labGroup || '',
+          batch: slot.batch || '',
+          programmeId: slot.programmeId || ''
+        });
+      }
+    }
+    const sessions = [];
+    let range = { from: '', to: '' };
+    for (const placement of placements.values()) {
+      const schedule = await buildSchedule(placement, { from, days, collegeId: college });
+      range = { from: schedule.from, to: schedule.to };
+      for (const session of schedule.sessions) {
+        if (!slotIds.has(String(session.slotId))) continue;
+        const ids = session.facultyIds || [];
+        const originalIds = session.originalFacultyIds || [];
+        const mine = ids.includes(facultyId);
+        const cancelledOriginal = originalIds.includes(facultyId)
+          && ['Cancelled', 'Rescheduled'].includes(session.status);
+        if (!mine && !cancelledOriginal) continue;
+        sessions.push(session);
+      }
+    }
+    const unique = [...new Map(sessions.map((s) => [s.occurrenceId, s])).values()];
+    unique.sort((a, b) => a.date.localeCompare(b.date) || (a.startMin ?? 9999) - (b.startMin ?? 9999));
+    res.json({ ...range, days, todayDate: ymd(new Date()), sessions: unique });
+  } catch (error) {
+    sendError(res, error, 'Could not fetch effective faculty timetable');
   }
 }
 

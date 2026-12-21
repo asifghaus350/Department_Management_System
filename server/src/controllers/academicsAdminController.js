@@ -10,7 +10,9 @@ import Notification from '../models/Notification.js';
 import { DAY_KEYS, isPublished, isYmd, parseYmd } from '../utils/schedule.js';
 import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
+import { recordAuthority } from '../utils/authority.js';
 import { validateSchedule, conflictResponse } from '../services/timetableConflictService.js';
+import { expireStaleChanges, enrichChanges } from '../services/timetableChangeService.js';
 
 // HOD works inside their own department (including an acting HOD whose login
 // role may be faculty); admin sees the whole college.
@@ -27,9 +29,19 @@ async function notifyStudents(semesterId, filter, title, message, createdBy, cat
   if (filter.labGroup) query.labGroup = exact(filter.labGroup);
   const students = await Student.find(query).select('rollno -_id').lean();
   if (!students.length) return;
-  await Notification.insertMany(students.map((s) => ({
-    title, message, audience: 'student', recipient: s.rollno, createdBy, category, link, recordId
-  })));
+  const existing = await Notification.find({
+    recordId: String(recordId || ''),
+    category,
+    title,
+    recipient: { $in: students.map((s) => s.rollno) },
+    collegeId
+  }).select('recipient -_id').lean();
+  const seen = new Set(existing.map((n) => n.recipient));
+  const docs = students.filter((s) => !seen.has(s.rollno)).map((s) => ({
+    title, message, audience: 'student', recipient: s.rollno, createdBy, category, link,
+    recordId: String(recordId || ''), collegeId
+  }));
+  if (docs.length) await Notification.insertMany(docs);
 }
 
 /* ---------------- One-day timetable changes ---------------- */
@@ -38,7 +50,8 @@ async function notifyStudents(semesterId, filter, title, message, createdBy, cat
 export async function listTimetableChanges(req, res) {
   try {
     const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
-    const query = { collegeId: collegeIdQuery(college) };
+    await expireStaleChanges({ college });
+    const query = { collegeId: collegeIdQuery(college), active: { $ne: false } };
     const dept = deptScope(req);
     if (dept) query.courseId = dept;
     if (isYmd(req.query.from) || isYmd(req.query.to)) {
@@ -46,26 +59,10 @@ export async function listTimetableChanges(req, res) {
       if (isYmd(req.query.from)) query.date.$gte = req.query.from;
       if (isYmd(req.query.to)) query.date.$lte = req.query.to;
     }
+    if (req.query.status) query.status = String(req.query.status);
+    if (req.query.type) query.type = String(req.query.type);
     const rows = await TimetableChange.find(query).sort({ date: -1 }).limit(300).lean();
-    const slots = await Timetable.find({
-      _id: { $in: rows.map((r) => r.slotId) },
-      collegeId: collegeIdQuery(college)
-    }).lean();
-    const subjects = await Subject.find({ subjectId: { $in: slots.map((s) => s.subjectId) } }).select('subjectId name -_id').lean();
-    const sMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
-    const slotMap = Object.fromEntries(slots.map((s) => [String(s._id), s]));
-    res.json(rows.map((r) => {
-      const slot = slotMap[String(r.slotId)] || {};
-      return {
-        ...r,
-        subjectName: sMap[slot.subjectId] || slot.subjectId || '—',
-        day: slot.day,
-        time: slot.time,
-        section: slot.section || '',
-        labGroup: slot.labGroup || '',
-        originalRoom: slot.roomno || ''
-      };
-    }));
+    res.json(await enrichChanges(rows, college));
   } catch (error) {
     sendError(res, error, 'Could not load timetable changes');
   }
@@ -162,11 +159,70 @@ export async function saveTimetableChange(req, res) {
       }
     }
 
-    const doc = await TimetableChange.findOneAndUpdate(
-      { slotId: slot._id, date: body.date },
-      { $set: { ...update, collegeId: college } },
+    const activeKey = `occ:${String(slot._id)}|${body.date}`;
+    let doc;
+    try {
+      doc = await TimetableChange.findOneAndUpdate(
+      { slotId: slot._id, date: body.date, active: { $ne: false } },
+      {
+        $set: {
+          ...update,
+          collegeId: college,
+          status: 'Approved',
+          active: true,
+          activeKey,
+          occurrenceKey: `${String(slot._id)}|${body.date}`,
+          original: {
+            day: slot.day,
+            time: slot.time || '',
+            startTime: slot.startTime || '',
+            endTime: slot.endTime || '',
+            roomno: slot.roomno || '',
+            facultyId: slot.facultyId || '',
+            facultyName: update.substituteFacultyName && false ? '' : (slot.facultyId || ''),
+            subjectId: slot.subjectId || '',
+            section: slot.section || '',
+            labGroup: slot.labGroup || '',
+            batch: slot.batch || '',
+            classType: slot.classType || 'Lecture'
+          },
+          requestedBy: req.user.identifier,
+          requestedByRole: dept ? 'hod' : (req.actingRole || req.user.role),
+          decisionBy: req.user.identifier,
+          decisionRole: req.actingRole || req.user.role,
+          reviewedBy: req.user.identifier,
+          reviewedAt: new Date(),
+          activatedAt: new Date(),
+          updatedBy: req.user.identifier
+        }
+      },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(409).json({ message: 'An active timetable change already exists for this class occurrence' });
+      }
+      throw error;
+    }
+
+    await recordAuthority(req, {
+      action: 'timetable-change-applied',
+      entityType: 'TimetableChange',
+      entityId: String(doc._id),
+      decisionBy: req.user.identifier,
+      fromStatus: '',
+      toStatus: 'Approved',
+      comment: `${type} applied for ${body.date}`,
+      departmentId: slot.courseId || req.user.departmentId || '',
+      reference: String(doc._id),
+      requestId: String(doc._id),
+      timetableId: String(slot._id),
+      originalOccurrence: `${String(slot._id)}|${body.date}`,
+      previousValues: null,
+      updatedValues: { type, date: body.date, roomno: update.roomno, substituteFacultyId: update.substituteFacultyId, newDate: update.newDate, newStartTime: update.newStartTime, newEndTime: update.newEndTime, reason },
+      reason,
+      effectiveRole: req.actingRole || req.user.role
+    });
 
     const subject = await Subject.findOne({ subjectId: slot.subjectId }).select('name -_id').lean();
     const label = `${subject?.name || slot.subjectId || 'Class'} on ${new Date(date).toLocaleDateString('en-IN')} (${slot.time})`;
@@ -194,8 +250,40 @@ export async function removeTimetableChange(req, res) {
     const query = { _id: req.params.id, collegeId: collegeIdQuery(college) };
     const dept = deptScope(req);
     if (dept) query.courseId = dept;
-    const doc = await TimetableChange.findOneAndDelete(query).lean();
+    const before = await TimetableChange.findOne(query).lean();
+    if (!before) return notFound(res, 'Change');
+    const doc = await TimetableChange.findOneAndUpdate(
+      { _id: before._id, active: { $ne: false } },
+      {
+        $set: {
+          status: 'Withdrawn',
+          active: false,
+          activeKey: '',
+          withdrawnBy: req.user.identifier,
+          withdrawnAt: new Date(),
+          updatedBy: req.user.identifier
+        }
+      },
+      { new: true }
+    ).lean();
     if (!doc) return notFound(res, 'Change');
+    await recordAuthority(req, {
+      action: 'timetable-change-withdrawn',
+      entityType: 'TimetableChange',
+      entityId: String(doc._id),
+      decisionBy: req.user.identifier,
+      fromStatus: before.status || 'Approved',
+      toStatus: 'Withdrawn',
+      comment: 'Change withdrawn; regular class applies again',
+      departmentId: doc.courseId || req.user.departmentId || '',
+      reference: String(doc._id),
+      requestId: String(doc._id),
+      timetableId: String(doc.slotId || ''),
+      originalOccurrence: doc.occurrenceKey || `${String(doc.slotId)}|${doc.date}`,
+      previousValues: { type: before.type, status: before.status || 'Approved' },
+      updatedValues: { status: 'Withdrawn' },
+      effectiveRole: req.actingRole || req.user.role
+    });
     res.json({ message: 'Change removed. The regular class applies again.' });
   } catch (error) {
     sendError(res, error, 'Could not remove change');

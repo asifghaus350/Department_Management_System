@@ -1,0 +1,40 @@
+﻿Γû╢ Step 04.1 timetable workflow and college isolation (TC01-TC30)
+  Γ£ö TC01 generic creation always stores a Pending unpublished draft and ignores protected body fields (134.4422ms)
+  Γ£ö TC02 model default and draft endpoint default to Pending and ignore publication metadata (48.6013ms)
+  Γ£ö TC03 admin draft edit stays Pending, clears approval metadata and uses trusted college (42.6879ms)
+  Γ£ö TC04 creation takes collegeId from the authenticated account, not the body (68.456ms)
+  Γ£ö TC05 Pending drafts are visible to authorized Admin/HOD but hidden from Student/Faculty live schedules (2788.3843ms)
+  Γ£ö TC06 Admin cannot approve or publish through any HOD workflow endpoint (18.7877ms)
+  Γ£ö TC07 Ordinary Faculty/Students and HODs cannot call unauthorized approval or admin-draft actions (121.0527ms)
+  Γ£ö TC08 HOD review marks a Pending draft Approved with approval metadata but not published (205.7944ms)
+  Γ£ö TC09 Approved-unpublished slot is publishable by authorized HOD and records publisher (310.3232ms)
+  Γ£ö TC10 Published slot is visible to eligible Students/Faculty and isolated from other colleges (308.8198ms)
+  Γ£ö TC11 HOD rejection requires a reason and records Rejected with cleared metadata (48.875ms)
+  Γ£ö TC12 Rejected slots cannot be published, stay hidden, and cannot jump straight to Approved (314.8654ms)
+  Γ£ö TC13 Admin corrects a Rejected slot back to Pending, then HOD can review and publish it (159.72ms)
+  Γ£ö TC14 Published slots are protected from edit, delete and review changes (46.4564ms)
+  Γ£ö TC15 Repeated publication is idempotent and never creates duplicate timetable records (10.2462ms)
+  Γ£ö TC16 Generic and dedicated reads isolate MAIN, COL-A and COL-B schedules for every role (759.2469ms)
+  Γ£ö TC17 Cross-college edit, delete, create, review and publish attempts are rejected (261.6123ms)
+  Γ£ö TC18 Legacy records without collegeId belong only to MAIN and cannot be touched from COL-A/B (428.655ms)
+  Γ£ö TC19 Client-supplied collegeId and missing college context never widen access (191.8386ms)
+  Γ£ö TC20 Timetable changes are college-scoped for listing, saving and removal (336.8342ms)
+  Γ£ö TC21 Unrelated department HOD is denied review, publish, edit, delete and change access (105.6943ms)
+  Γ£ö TC22 Ordinary Faculty and Students are denied every HOD approval and Admin write endpoint (311.6241ms)
+  Γ£ö TC23 Unapproved revision draft cannot replace the live published schedule or its history (314.6915ms)
+  Γ£ö TC24 Approved-unpublished publication preserves earlier approver and audits the actual publisher (203.9088ms)
+  Γ£ö TC25 Valid Acting HOD can review, approve and publish with actual actor recorded (270.3326ms)
+  Γ£ö TC26 Expired Acting HOD authorization is denied and cannot approve or publish (293.397ms)
+  Γ£ö TC27 Revoked Acting HOD token is denied immediately and cannot regain HOD role (220.6969ms)
+  Γ£ö TC28 HodPermission settings allow or deny approve/publish independently for the department (167.6162ms)
+  Γ£ö TC29 Workflow lifecycle writes decision-authority audit records and exposes them in the audit trail (78.6545ms)
+  Γ£ö TC30 Visibility is enforced consistently by generic and dedicated APIs for status, placement, electives and allocations (1684.8722ms)
+Γ£ö Step 04.1 timetable workflow and college isolation (TC01-TC30) (12213.5254ms)
+Γä╣ tests 30
+Γä╣ suites 1
+Γä╣ pass 30
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 14381.0615

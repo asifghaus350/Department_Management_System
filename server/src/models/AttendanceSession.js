@@ -17,7 +17,10 @@ const attendanceSessionSchema = new mongoose.Schema(
     },
     scheduledBy: { type: String, trim: true },
     cancelledBy: { type: String, trim: true },
-    remark: { type: String, trim: true }
+    remark: { type: String, trim: true },
+    slotId: { type: String, trim: true, default: '' },
+    occurrenceKey: { type: String, trim: true, default: '' },
+    changeId: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

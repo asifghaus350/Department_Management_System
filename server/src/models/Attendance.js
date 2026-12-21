@@ -11,7 +11,13 @@ const attendanceSchema = new mongoose.Schema(
     status: { type: String, enum: ['Present', 'Absent'], required: true },
     batchId: { type: String, trim: true, default: '' },
     programmeApprovalId: { type: String, trim: true, default: '' },
-    syllabusVersion: { type: String, trim: true, default: '' }
+    syllabusVersion: { type: String, trim: true, default: '' },
+    // Occurrence identity links an attendance register to one resolved session
+    // (including rescheduled/substitute/makeup occurrences).
+    slotId: { type: String, trim: true, default: '' },
+    occurrenceKey: { type: String, trim: true, default: '' },
+    changeId: { type: String, trim: true, default: '' },
+    occurrenceType: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

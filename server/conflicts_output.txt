@@ -1,0 +1,31 @@
+﻿Γû╢ Step 04.3 timetable conflict detection
+  Γ£ö TC19-24: invalid time, weekday, zero duration and reversed range are blocked (598.6832ms)
+  Γ£ö TC01-03/51: identical, partial and contained faculty overlaps are detected together (663.6298ms)
+  Γ£ö TC04/05/07: consecutive lectures and independent faculty/resources are allowed (33.12ms)
+  Γ£ö TC08/10: overlapping physical room is blocked; distinct room is allowed (137.3206ms)
+  Γ£ö TC09/47/48: identical room number in another college is isolated (30.9761ms)
+  Γ£ö TC11-16: section and lab-group audiences are isolated correctly (338.358ms)
+  Γ£ö TC17/18: elective conflict only for students approved in both subjects (43.3268ms)
+  Γ£ö TC25-27: different weekdays and non-overlapping periods do not conflict (51.3707ms)
+  Γ£ö TC28/29: editing excludes itself but detects other conflicts (101.1837ms)
+  Γ£ö TC30/31/69: rejected slot releases resources; published slot reserves them (64.7427ms)
+  Γ£ö TC32/33/66: a date-specific cancellation affects only its occurrence (117.5362ms)
+  Γ£ö TC36/37: approved leave blocks a dated occurrence, rejected leave does not (119.9958ms)
+  Γ£ö TC38-42: inactive faculty and out-of-scope faculty are blocked at publication (188.3707ms)
+  Γ£ö TC43-46: archived room and unconfigured calendar are reported honestly (448.2176ms)
+  Γ£ö TC49/50/68: preview is authorized, read-only and college-isolated (112.4696ms)
+  Γ£ö TC52/53: approval and publication revalidate against the live database (118.4305ms)
+  Γ£ö TC54/55: faculty cannot reach HOD conflict decisions (15.8376ms)
+  Γ£ö TC56-60: concurrent conflicting publications allow only one winner (98.8526ms)
+  Γ£ö TC10/13-16: independent lab groups are allowed; a shared lab is blocked (143.2083ms)
+  Γ£ö TC39/67: an expired allocation cannot authorize publication (141.597ms)
+  Γ£ö TC61-65: valid correction publishes and leaves attendance untouched (59.8463ms)
+Γ£ö Step 04.3 timetable conflict detection (6859.8276ms)
+Γä╣ tests 21
+Γä╣ suites 1
+Γä╣ pass 21
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 8997.4618

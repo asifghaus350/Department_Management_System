@@ -259,7 +259,8 @@ function assignmentPeriod(slot, allocations, college) {
  * slot (or the occurrence being replaced) from the peer set.
  */
 export async function validateSchedule(candidate, {
-  collegeId, excludeId = null, stage = 'draft', occurrenceDate = '', now = new Date()
+  collegeId, excludeId = null, stage = 'draft', occurrenceDate = '', now = new Date(),
+  ignoredSlotIds = []
 } = {}) {
   const plain = candidate?.toObject ? candidate.toObject() : candidate;
   const slot = normalizeSlot({ ...plain, collegeId: collegeId || plain.collegeId });
@@ -309,6 +310,7 @@ export async function validateSchedule(candidate, {
   // Availability is asserted for the faculty actually assigned to this class,
   // not for an inactive co-teacher on a shared allocation.
   const selectedIds = slot.facultyId ? [slot.facultyId] : faculty.authorizedIds;
+  const conflictIds = selectedIds.length ? selectedIds : faculty.ids;
   if (selectedIds.length) {
     const accounts = await Faculty.find({ facultyId: { $in: selectedIds } })
       .select('facultyId name accountStatus -_id').lean();
@@ -330,8 +332,10 @@ export async function validateSchedule(candidate, {
     peerQuery.status = 'Approved';
     peerQuery.publishedAt = { $ne: null };
   }
+  const ignored = new Set((ignoredSlotIds || []).map(String));
   const peers = await Timetable.find(peerQuery).lean();
   const relevantPeers = peers.filter((peer) => {
+    if (ignored.has(String(peer._id))) return false;
     const other = normalizeSlot(peer);
     if (other.day !== slot.day) return false;
     if (!overlaps(slot.interval, other.interval)) return false;
@@ -341,7 +345,7 @@ export async function validateSchedule(candidate, {
 
   for (const peer of relevantPeers) {
     const other = normalizeSlot(peer);
-    const sharedFaculty = faculty.ids.map(norm).filter((id) => other.facultyId && norm(other.facultyId) === id);
+    const sharedFaculty = conflictIds.map(norm).filter((id) => other.facultyId && norm(other.facultyId) === id);
     if (sharedFaculty.length) {
       add(conflict('FACULTY_CONFLICT', BLOCKING, 'facultyId',
         'The selected faculty is already assigned during this period.',
@@ -378,11 +382,11 @@ export async function validateSchedule(candidate, {
 
   // Faculty leave is checked only for a concrete occurrence; a weekly rule is
   // not blocked for an entire semester by one approved leave day.
-  if (occurrenceDate && faculty.ids.length) {
+  if (occurrenceDate && conflictIds.length) {
     const day = new Date(`${occurrenceDate}T00:00:00.000Z`);
     if (!Number.isNaN(day.getTime())) {
       const leaves = await LeaveRequest.find({
-        applicantId: { $in: faculty.ids }, status: 'Approved',
+        applicantId: { $in: conflictIds }, status: 'Approved',
         fromDate: { $lte: day }, toDate: { $gte: day }
       }).select('applicantId type fromDate toDate -_id').lean();
       if (leaves.length) {
@@ -400,6 +404,10 @@ export async function validateSchedule(candidate, {
       'The room could not be verified against the academic room catalogue.'));
   } else if (room.room?.status === 'Archived') {
     add(conflict('ROOM_UNAVAILABLE', BLOCKING, 'roomno', 'The selected room is archived.'));
+  } else if (room.room?.maintenance && (!room.room.maintenanceUntil
+      || !occurrenceDate || dateOnly(room.room.maintenanceUntil) >= occurrenceDate)) {
+    add(conflict('ROOM_UNAVAILABLE', BLOCKING, 'roomno',
+      'The selected room is under maintenance for this period.'));
   } else if (Number(room.room?.capacity) > 0 && eligible > Number(room.room.capacity)) {
     add(conflict('ROOM_CAPACITY_EXCEEDED',
       policy.capacityEnforcement === 'block' ? BLOCKING : WARNING, 'roomno',
