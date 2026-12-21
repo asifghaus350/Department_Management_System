@@ -1,0 +1,39 @@
+﻿Γû╢ timetable by section and lab group
+  Γ£ö Section A / A2 sees common lectures, section A classes and only the A2 practical (265.3769ms)
+  Γ£ö a pending timetable is reported as pending, not as "no classes" (25.7577ms)
+  Γ£ö the general timetable list only gives a student their published classes (37.4412ms)
+Γ£ö timetable by section and lab group (3443.4574ms)
+Γû╢ one-day timetable changes
+  Γ£ö a date on the wrong weekday is refused (22.5094ms)
+  Γ£ö another department HOD cannot change the class (22.6282ms)
+  Γ£ö cancellation, room change + substitute and rescheduling reach the student (307.1197ms)
+  Γ£ö changes are listed for the department and can be undone (5348.3152ms)
+Γ£ö one-day timetable changes (5701.4397ms)
+Γû╢ subjects and electives
+  Γ£ö subjects show core subjects with faculty from the approved allocation only (74.1132ms)
+  Γ£ö section B gets its own faculty for the same subject (50.0974ms)
+  Γ£ö subjects mark the timetable as pending when nothing is published (42.1293ms)
+  Γ£ö electives cannot be chosen while selection is closed (17.525ms)
+  Γ£ö only the department HOD can open the window (43.8187ms)
+  Γ£ö a pending choice is not in the subject list; switching replaces it (115.8768ms)
+  Γ£ö approval adds the elective to the subject list and locks the group (233.3254ms)
+  Γ£ö nothing can be chosen after the deadline (32.3765ms)
+Γ£ö subjects and electives (610.2903ms)
+Γû╢ dashboard
+  Γ£ö every widget loads and links to the right record (76.9719ms)
+  Γ£ö a student with an unpublished timetable is told so (63.4851ms)
+Γ£ö dashboard (140.9284ms)
+Γû╢ earlier semesters after promotion
+  Γ£ö results include every published semester for the owner only (43.5323ms)
+  Γ£ö promotion keeps the earlier section and subjects reachable (110.1878ms)
+  Γ£ö a semester the student was never in is refused (10.5527ms)
+  Γ£ö fees can be opened for an earlier semester, and unknown semesters fall back to current (49.4963ms)
+Γ£ö earlier semesters after promotion (215.2ms)
+Γä╣ tests 21
+Γä╣ suites 5
+Γä╣ pass 21
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 15712.4305

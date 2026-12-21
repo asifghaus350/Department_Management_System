@@ -5,6 +5,8 @@ import {
   Alert, Badge, ConfirmDialog, DataTable, ErrorBox, Field, Loading, PageHeader
 } from '../../components/UI';
 import ConflictPreview from '../../components/ConflictPreview';
+import TimetableChangeForm from '../../components/TimetableChangeForm';
+import TimetableChangePanel from '../../components/TimetableChangePanel';
 
 const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const TIMES = ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '02:00 PM', '03:00 PM', '04:00 PM'];
@@ -29,6 +31,8 @@ export default function AdminTimetable() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [requesting, setRequesting] = useState(null);
+  const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -120,7 +124,14 @@ export default function AdminTimetable() {
     { key: 'remark', label: 'Remark', render: (row) => row.remark || '—' },
     {
       key: 'actions', label: '', render: (row) => (isPublishedRow(row)
-        ? <small className="muted">Published · locked</small>
+        ? (
+          <div className="row-actions">
+            <button type="button" className="btn small ghost" disabled={busy} onClick={() => setRequesting(row)}>
+              Request change
+            </button>
+            <small className="muted">Published · locked</small>
+          </div>
+        )
         : (
           <div className="row-actions">
             <button type="button" className="btn small ghost" disabled={busy} onClick={() => startEdit(row)}>Edit draft</button>
@@ -133,6 +144,7 @@ export default function AdminTimetable() {
   return (
     <>
       <PageHeader title="Time table" subtitle="Create drafts, resubmit corrections and track HOD review" />
+      <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={error} onClose={() => setError('')} />
       <form className="slot-form" onSubmit={saveDraft}>
         <Field label="Semester">
@@ -184,6 +196,27 @@ export default function AdminTimetable() {
         )}
       </form>
       <DataTable columns={columns} rows={timetable.data} empty="No timetable slots yet" />
+      <TimetableChangePanel
+        role="admin"
+        endpoint="/api/admin/timetable-change-requests"
+        faculty={faculty.data || []}
+        onChanged={() => timetable.reload()}
+        title="Timetable change requests"
+        subtitle="Read-only college view; changes require HOD approval"
+      />
+      {requesting && (
+        <TimetableChangeForm
+          slot={requesting}
+          faculty={faculty.data || []}
+          onClose={() => setRequesting(null)}
+          onSaved={(_doc, draft) => {
+            setMessage(draft
+              ? 'Draft change request saved.'
+              : 'Change request submitted. The department HOD must approve it before it takes effect.');
+            timetable.reload();
+          }}
+        />
+      )}
       {deleting && (
         <ConfirmDialog message="Delete this unpublished timetable draft?" onConfirm={confirmDelete} onCancel={() => setDeleting(null)} />
       )}

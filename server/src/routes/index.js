@@ -25,7 +25,7 @@ import {
   listFaculty, getFaculty, createFaculty, updateFaculty, removeFaculty
 } from '../controllers/peopleController.js';
 import { listAllotments, createAllotment, removeAllotment } from '../controllers/allotmentController.js';
-import { listTimetable, listFacultyTimetable, createSlot, removeSlot, previewConflicts } from '../controllers/timetableController.js';
+import { listTimetable, listFacultyTimetable, facultyEffectiveTimetable, createSlot, removeSlot, previewConflicts } from '../controllers/timetableController.js';
 import {
   listAnnouncements, listAllAnnouncements, createAnnouncement, getAnnouncement,
   updateAnnouncement, removeAnnouncement, uploadNoticeAttachment
@@ -63,6 +63,11 @@ import {
   listElectiveRegistrations, reviewElectiveRegistration, saveElectiveWindow
 } from '../controllers/academicsAdminController.js';
 import {
+  createChange, correctChange, submitChange, reviewChange, assignChangeSubstitute,
+  respondSubstitute, withdrawChange, reverseChange, previewChange,
+  listChangeRequests, getChangeRequest, listStudentChanges, listSubstituteCandidates
+} from '../controllers/timetableChangeController.js';
+import {
   listStructures, saveStructure, removeStructure, feeStatusList, studentFeeAccount, recordPayment,
   removePayment, sendReminders, myFees, receipt, createOnlineOrder, verifyOnlinePayment,
   refreshPayment, razorpayWebhook, reportOfflinePayment, verificationQueue, verifyPayment,
@@ -99,7 +104,7 @@ import {
 import { departmentResults } from '../controllers/hodResultsController.js';
 import {
   hodOverview, listAllocations as listHodAllocations, createAllocation, reviewAllocation, removeAllocation,
-  facultyAllocations, hodTimetable, reviewTimetableSlot, publishTimetableSlot,
+  facultyAllocations, hodTimetable, hodEffectiveTimetable, reviewTimetableSlot, publishTimetableSlot,
   attendanceRegisters, listAttendanceSessions, scheduleAttendance, cancelAttendanceSession, remindAttendance,
   listCorrections, reviewCorrection, requestCorrection, myCorrections, marksOverview,
   verifyMarksheet, publishInternalResults, listHodNotices, createHodNotice, hodRequests,
@@ -404,8 +409,23 @@ router.get('/timetable', listTimetable);
 // Authorized read-only conflict preview (same rules as every write path).
 router.get('/timetable/conflicts/preview', requireRole('admin', 'hod'), previewConflicts);
 router.get('/timetable/faculty', faculty, listFacultyTimetable);
+router.get('/timetable/faculty/effective', faculty, facultyEffectiveTimetable);
 router.post('/timetable', admin, createSlot);
 router.delete('/timetable/:id', admin, removeSlot);
+
+// Step 04.4 — occurrence-specific timetable change requests (cancellation,
+// reschedule, substitution, room change, makeup) with HOD review and
+// substitute acceptance. Backend controls every lifecycle transition.
+router.get('/timetable-changes/preview', requireRole('faculty', 'hod', 'admin'), previewChange);
+router.post('/timetable-changes/preview', requireRole('faculty', 'hod', 'admin'), previewChange);
+router.get('/timetable-changes/substitutes', requireRole('faculty', 'hod', 'admin'), listSubstituteCandidates);
+router.get('/timetable-changes', requireRole('faculty', 'hod', 'admin', 'dean'), listChangeRequests);
+router.post('/timetable-changes', requireRole('faculty', 'hod', 'admin'), createChange);
+router.get('/timetable-changes/:id', requireRole('faculty', 'hod', 'admin', 'dean'), getChangeRequest);
+router.put('/timetable-changes/:id', requireRole('faculty', 'hod'), correctChange);
+router.post('/timetable-changes/:id/submit', requireRole('faculty', 'hod'), submitChange);
+router.post('/timetable-changes/:id/withdraw', requireRole('faculty', 'hod'), withdrawChange);
+router.post('/timetable-changes/:id/substitute-response', faculty, respondSubstitute);
 
 // Announcements
 router.get('/announcements', listAnnouncements);
@@ -469,6 +489,7 @@ router.get('/student/subjects', student, mySubjects);
 router.get('/student/attendance', student, myAttendance);
 router.post('/student/attendance/:id/correction', student, studentRequestCorrection);
 router.get('/student/timetable', student, myTimetable);
+router.get('/student/timetable-changes', student, listStudentChanges);
 router.get('/student/requests', student, myRequests);
 router.get('/student/electives', student, myElectives);
 router.post('/student/electives', student, chooseElective);
@@ -557,15 +578,21 @@ router.post('/hod/allocations', ...hodAssign, createAllocation);
 router.put('/hod/allocations/:id/review', ...hodApprove, reviewAllocation);
 router.delete('/hod/allocations/:id', ...hodAssign, removeAllocation);
 router.get('/hod/timetable', ...hodView, hodTimetable);
+router.get('/hod/timetable/effective', ...hodView, hodEffectiveTimetable);
 router.put('/hod/timetable/:id/review', ...hodApprove, reviewTimetableSlot);
 router.post('/hod/timetable/:id/publish', ...hodPublish, publishTimetableSlot);
 router.get('/hod/timetable-changes', ...hodView, listTimetableChanges);
+router.get('/hod/timetable-change-requests', ...hodView, listChangeRequests);
+router.post('/hod/timetable-changes/:id/review', ...hodApprove, reviewChange);
+router.post('/hod/timetable-changes/:id/assign-substitute', ...hodApprove, assignChangeSubstitute);
+router.post('/hod/timetable-changes/:id/reverse', ...hodApprove, reverseChange);
 router.post('/hod/timetable/:id/changes', ...hodPublish, saveTimetableChange);
 router.delete('/hod/timetable-changes/:id', ...hodPublish, removeTimetableChange);
 router.get('/hod/electives', ...hodView, listElectiveRegistrations);
 router.put('/hod/electives/window', ...hodApprove, saveElectiveWindow);
 router.put('/hod/electives/:id/review', ...hodApprove, reviewElectiveRegistration);
 router.get('/admin/timetable-changes', admin, listTimetableChanges);
+router.get('/admin/timetable-change-requests', admin, listChangeRequests);
 router.post('/admin/timetable/:id/changes', admin, saveTimetableChange);
 router.delete('/admin/timetable-changes/:id', admin, removeTimetableChange);
 router.get('/admin/electives', admin, listElectiveRegistrations);

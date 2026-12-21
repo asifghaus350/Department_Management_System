@@ -27,6 +27,8 @@ import { sendError } from '../utils/crud.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
 import { activeAllocations } from '../services/teachingScope.js';
+import { buildFacultySchedule, facultyWorkloadBreakdown, effectiveChangeFilter, ymd } from '../services/effectiveTimetable.js';
+import TimetableChange from '../models/TimetableChange.js';
 import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
@@ -104,14 +106,62 @@ export async function facultyDashboard(req, res) {
       draft: markSheets.filter((s) => s.status === 'Draft').length,
       submitted: markSheets.filter((s) => s.status === 'Submitted').length
     };
+
+    // Effective timetable + workload breakdown from the central resolver:
+    // approved occurrence changes (substitute/makeup/cancel/reschedule) are
+    // reflected without modifying the permanent allocation.
+    const assignedChanges = await TimetableChange.find({
+      substituteFacultyId: faculty.facultyId,
+      collegeId: collegeIdQuery(faculty.collegeId),
+      $and: [effectiveChangeFilter()]
+    }).select('slotId').lean();
+    const slotIds = [...new Set([...slots.map((s) => String(s._id)), ...assignedChanges.map((c) => String(c.slotId))])]
+      .filter((id) => /^[a-f0-9]{24}$/i.test(id));
+    const now = new Date();
+    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const schedule = slotIds.length
+      ? await buildFacultySchedule({
+        facultyId: faculty.facultyId, from: start, days: 7,
+        collegeId: req.collegeId || faculty.collegeId || 'MAIN', slotIds
+      })
+      : { sessions: [] };
+    const weekStart = new Date(now);
+    weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekStart.getDate() + 6);
+    const breakdown = await facultyWorkloadBreakdown({
+      collegeId: req.collegeId || faculty.collegeId || 'MAIN',
+      facultyIds: [faculty.facultyId],
+      from: ymd(weekStart),
+      to: ymd(weekEnd)
+    });
+    const workload = {
+      allocated: allocations.length,
+      scheduled: 0, delivered: 0, cancelled: 0, rescheduled: 0, substitute: 0, makeup: 0,
+      ...(breakdown[faculty.facultyId] || {})
+    };
+    workload.allocated = allocations.length;
+    const todayKey = ymd(now);
+    const effectiveSessions = (schedule.sessions || []).map((s) => ({
+      ...s,
+      subjectName: names[s.subjectId] || s.subjectName || s.subjectId
+    }));
     res.json({
       faculty,
       subjects: subjects.map((s) => ({ ...s, courseId: allocations.find((a) => a.subjectId === s.subjectId)?.courseId })),
       timetable: slots.map((s) => ({ ...s, subjectName: names[s.subjectId] || s.subjectId })),
+      effectiveTimetable: effectiveSessions,
+      todaySessions: effectiveSessions.filter((s) => s.date === todayKey),
+      workload,
       assignments,
       markSheets,
       marksSummary,
-      stats: { subjects: subjects.length, sessions, slots: slots.length, ...marksSummary }
+      stats: {
+        subjects: subjects.length, sessions, slots: slots.length,
+        upcomingClasses: effectiveSessions.filter((s) => !['Cancelled', 'Rescheduled'].includes(s.status)).length,
+        todayClasses: effectiveSessions.filter((s) => s.date === todayKey && !['Cancelled', 'Rescheduled'].includes(s.status)).length,
+        ...marksSummary
+      }
     });
   } catch (error) {
     sendError(res, error, 'Could not load dashboard');
@@ -121,6 +171,7 @@ export async function facultyDashboard(req, res) {
 const notificationQuery = (user) => {
   const query = { $or: [{ audience: 'all' }, { audience: user.role }] };
   if (user.departmentId) query.$or.push({ departmentId: user.departmentId });
+  query.collegeId = collegeIdQuery(user.collegeId);
   return query;
 };
 
@@ -148,7 +199,7 @@ export async function hodDashboard(req, res) {
       ]);
 
     const subjectIds = subjects.map((s) => s.subjectId);
-    const [facultyCount, slots, sessions, pendingLeaves, sharedPending, certificatesPending, correctionsPending, submittedSheets] =
+    const [facultyCount, slots, sessions, pendingLeaves, sharedPending, certificatesPending, correctionsPending, submittedSheets, pendingTimetableChanges] =
       await Promise.all([
         Faculty.countDocuments({ departmentId }),
         Timetable.countDocuments({ semesterId: { $in: semesterIds }, collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }),
@@ -157,7 +208,12 @@ export async function hodDashboard(req, res) {
         SharedFacultyRequest.countDocuments({ toDepartment: departmentId, status: 'Pending HOD' }),
         CertificateRequest.countDocuments({ courseId: departmentId, status: 'Pending' }),
         AttendanceCorrection.countDocuments({ subjectId: { $in: subjectIds }, status: 'Pending' }),
-        MarkSheet.find({ subjectId: { $in: subjectIds }, status: 'Submitted' }).select('subjectId submittedAt -_id').lean()
+        MarkSheet.find({ subjectId: { $in: subjectIds }, status: 'Submitted' }).select('subjectId submittedAt -_id').lean(),
+        TimetableChange.countDocuments({
+          courseId: departmentId,
+          status: { $in: ['Pending', 'Returned', 'AwaitingSubstituteAcceptance'] },
+          collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId)
+        })
       ]);
 
     // A submitted sheet still needs review unless a review was recorded after it was submitted.
@@ -187,7 +243,8 @@ export async function hodDashboard(req, res) {
         marks: marksPending,
         shared: sharedPending,
         certificates: certificatesPending,
-        corrections: correctionsPending
+        corrections: correctionsPending,
+        timetableChanges: pendingTimetableChanges
       },
       bySemester,
       recentStudents: students,

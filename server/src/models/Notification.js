@@ -10,6 +10,7 @@ const notificationSchema = new mongoose.Schema(
       default: 'all'
     },
     departmentId: { type: String, default: '', trim: true },
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     // When set, only this user (rollno / facultyId…) sees the notification.
     recipient: { type: String, default: '', trim: true },
     createdBy: { type: String, trim: true },

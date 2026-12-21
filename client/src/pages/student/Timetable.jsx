@@ -16,7 +16,7 @@ function mondayOf(date) {
   return d;
 }
 
-const STATUS_TONE = { Cancelled: 'danger', Changed: 'warning', Rescheduled: 'warning', Moved: 'primary' };
+const STATUS_TONE = { Cancelled: 'danger', Changed: 'warning', Rescheduled: 'warning', Moved: 'primary', Makeup: 'primary' };
 
 function Session({ s, compact }) {
   return (
@@ -35,7 +35,8 @@ function Session({ s, compact }) {
       )}
       {s.status === 'Changed' && s.originalRoom !== undefined && <small className="sd-change">Room changed from {s.originalRoom || '—'}</small>}
       {s.movedTo && <small className="sd-change">Moved to {fmtDate(s.movedTo.date)} {s.movedTo.time}</small>}
-      {s.movedFrom && <small className="sd-change">Rescheduled from {fmtDate(s.movedFrom)}</small>}
+      {s.status === 'Makeup' && <small className="sd-change">Makeup for {fmtDate(s.makeupFor?.date || s.movedFrom)}</small>}
+      {s.status === 'Moved' && <small className="sd-change">Rescheduled from {fmtDate(s.movedFrom)}</small>}
       {s.note && s.status !== 'Scheduled' && !compact && <small className="sd-change">{s.note}</small>}
     </div>
   );
@@ -121,7 +122,7 @@ export default function StudentTimetable() {
               </div>
               {byDay[activeDay].length ? (
                 <div className="sa-day-list">
-                  {byDay[activeDay].map((s) => <Session key={`${s.slotId}-${s.status}`} s={s} />)}
+                  {byDay[activeDay].map((s) => <Session key={`${s.occurrenceId || s.slotId}-${s.status}`} s={s} />)}
                 </div>
               ) : (
                 <Empty message={activeDay === todayDate ? 'No classes today' : 'No classes on this day'} />
@@ -136,7 +137,7 @@ export default function StudentTimetable() {
                     <small>{fmtDate(fromYmd(d), { day: 'numeric', month: 'short' })}</small>
                   </div>
                   {byDay[d].length
-                    ? byDay[d].map((s) => <Session key={`${s.slotId}-${s.status}`} s={s} compact />)
+                    ? byDay[d].map((s) => <Session key={`${s.occurrenceId || s.slotId}-${s.status}`} s={s} compact />)
                     : <small className="muted-sm sa-none">No classes</small>}
                 </div>
               ))}

@@ -10,6 +10,7 @@ import { isRegisterLocked, todayKey } from '../utils/attendancePolicy.js';
 import { setupSnapshotFor } from '../utils/authority.js';
 import { emitSync } from '../realtime/index.js';
 import { canTeach } from '../services/teachingScope.js';
+import { resolveAttendanceAccess } from '../services/effectiveTimetable.js';
 import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 // The roster belongs to the college that owns the semester's programme, not
@@ -69,14 +70,31 @@ export async function studentsForSubject(req, res) {
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const college = collegeIdQuery(await rosterCollege(subject, req.collegeId));
+    const access = await resolveAttendanceAccess({
+      subjectId, semesterId: subject.semesterId, date: date || todayKey(),
+      section: req.query.section || '', labGroup: req.query.labGroup || '',
+      collegeId: req.collegeId, slotId: req.query.slotId || ''
+    });
+    if (date && access.matched && !access.allowed) {
+      return res.status(409).json({ message: access.message, code: access.blocked });
+    }
     if (req.user.role === 'faculty') {
-      const authority = await teaches(req.user.identifier, subjectId, {
-        collegeId: req.collegeId,
-        section: req.query.section, labGroup: req.query.labGroup,
-        semesterId: subject.semesterId
-      });
-      if (!authority.allowed) {
-        return res.status(403).json({ message: authority.reason || 'You are not assigned to this subject' });
+      const substituteAccess = access.matched && access.substitute
+        && String(access.substituteFacultyId) === String(req.user.identifier);
+      const substituteBlocks = access.matched && access.substitute
+        && String(access.substituteFacultyId) !== String(req.user.identifier);
+      if (!substituteAccess) {
+        if (substituteBlocks) {
+          return res.status(403).json({ message: 'This class occurrence is assigned to a substitute faculty' });
+        }
+        const authority = await teaches(req.user.identifier, subjectId, {
+          collegeId: req.collegeId,
+          section: req.query.section, labGroup: req.query.labGroup,
+          semesterId: subject.semesterId
+        });
+        if (!authority.allowed) {
+          return res.status(403).json({ message: authority.reason || 'You are not assigned to this subject' });
+        }
       }
     }
     const students = await registerStudents(subject, req.query.section, req.query.labGroup, college);
@@ -85,11 +103,19 @@ export async function studentsForSubject(req, res) {
     if (date) {
       const start = new Date(`${date}T00:00:00.000Z`);
       const end = new Date(`${date}T23:59:59.999Z`);
-      existing = await Attendance.find({
+      const existingQuery = {
         subjectId,
         facultyId: req.user.identifier,
         attendanceDate: { $gte: start, $lte: end }
-      }).lean();
+      };
+      if (access.matched && access.occurrenceKey && access.changeId) {
+        existingQuery.$or = [
+          { occurrenceKey: access.occurrenceKey },
+          { occurrenceKey: { $exists: false } },
+          { occurrenceKey: '' }
+        ];
+      }
+      existing = await Attendance.find(existingQuery).lean();
     }
     const statusMap = Object.fromEntries(existing.map((r) => [r.rollno, r.status]));
     const settings = await getSettings();
@@ -97,7 +123,15 @@ export async function studentsForSubject(req, res) {
       subject,
       locked: Boolean(date) && existing.length > 0 && isRegisterLocked(`${date}T00:00:00.000Z`, settings),
       lockDays: settings.attendanceLockDays ?? 3,
-      students: students.map((s) => ({ ...s, status: statusMap[s.rollno] || '' }))
+      students: students.map((s) => ({ ...s, status: statusMap[s.rollno] || '' })),
+      occurrence: access.matched ? {
+        slotId: access.slot?._id ? String(access.slot._id) : '',
+        occurrenceKey: access.occurrenceKey || '',
+        occurrenceType: access.occurrenceType || 'Scheduled',
+        changeId: access.changeId || '',
+        substitute: Boolean(access.substitute),
+        substituteFacultyId: access.substituteFacultyId || ''
+      } : null
     });
   } catch (error) {
     sendError(res, error, 'Could not fetch students');
@@ -112,16 +146,63 @@ export async function submitAttendance(req, res) {
     }
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
-    const authority = await teaches(req.user.identifier, subjectId, {
-      collegeId: req.collegeId, section, labGroup, semesterId: subject.semesterId
-    });
-    if (!authority.allowed) {
-      return res.status(403).json({ message: authority.reason || 'You are not assigned to this subject' });
-    }
-    const present = new Set(presentRollnos);
     const day = new Date(`${attendanceDate}T00:00:00.000Z`);
     if (Number.isNaN(day.getTime())) return res.status(400).json({ message: 'Invalid date' });
     if (String(attendanceDate).slice(0, 10) > todayKey()) return res.status(400).json({ message: 'Attendance cannot be marked for a future date' });
+
+    // Resolve the occurrence from the effective timetable: cancelled or
+    // rescheduled originals are blocked; accepted substitutes and makeups are
+    // allowed only for the authorized faculty.
+    const access = await resolveAttendanceAccess({
+      subjectId, semesterId: subject.semesterId, date: attendanceDate,
+      section: section || '', labGroup: labGroup || '',
+      collegeId: req.collegeId, slotId: req.body.slotId || ''
+    });
+    if (access.matched && !access.allowed) {
+      return res.status(409).json({ message: access.message, code: access.blocked });
+    }
+    const substituteAccess = access.matched && access.substitute
+      && String(access.substituteFacultyId) === String(req.user.identifier);
+    const substituteBlocks = access.matched && access.substitute
+      && String(access.substituteFacultyId) !== String(req.user.identifier);
+    if (!substituteAccess) {
+      if (substituteBlocks) {
+        return res.status(403).json({ message: 'This class occurrence is assigned to a substitute faculty' });
+      }
+      const authority = await teaches(req.user.identifier, subjectId, {
+        collegeId: req.collegeId, section, labGroup, semesterId: subject.semesterId
+      });
+      if (!authority.allowed) {
+        return res.status(403).json({ message: authority.reason || 'You are not assigned to this subject' });
+      }
+    }
+    const present = new Set(presentRollnos);
+
+    // One occurrence can only have one register: the original faculty cannot
+    // duplicate a register already filed by the substitute (or vice versa).
+    if (access.matched && access.changeId) {
+      const duplicateQuery = {
+        subjectId,
+        attendanceDate: day,
+        facultyId: { $ne: req.user.identifier }
+      };
+      if (section) duplicateQuery.section = section;
+      if (labGroup) duplicateQuery.labGroup = labGroup;
+      if (access.changeId) {
+        duplicateQuery.$or = [
+          { occurrenceKey: access.occurrenceKey },
+          { occurrenceKey: { $exists: false } },
+          { occurrenceKey: '' }
+        ];
+      }
+      const duplicate = await Attendance.exists(duplicateQuery);
+      if (duplicate) {
+        return res.status(409).json({
+          message: 'Attendance for this class occurrence is already recorded by another faculty member',
+          code: 'DUPLICATE_OCCURRENCE_ATTENDANCE'
+        });
+      }
+    }
 
     // A submitted register is locked after the edit window; changes then need a correction request.
     const settings = await getSettings();
@@ -135,6 +216,12 @@ export async function submitAttendance(req, res) {
       subject, section, labGroup, collegeIdQuery(await rosterCollege(subject, req.collegeId))
     );
     const setup = await setupSnapshotFor(subjectId);
+    const occurrenceFields = access.matched ? {
+      slotId: access.slot?._id ? String(access.slot._id) : '',
+      occurrenceKey: access.occurrenceKey || '',
+      changeId: access.changeId || '',
+      occurrenceType: access.occurrenceType || 'Scheduled'
+    } : {};
     const ops = filteredStudents.map((student) => ({
       updateOne: {
         filter: {
@@ -152,6 +239,7 @@ export async function submitAttendance(req, res) {
             section: section || '',
             attendanceDate: day,
             status: present.has(student.rollno) ? 'Present' : 'Absent',
+            ...occurrenceFields,
             ...setup
           }
         },
@@ -163,9 +251,14 @@ export async function submitAttendance(req, res) {
 
     if (ops.length) await Attendance.bulkWrite(ops);
     const { default: AttendanceSession } = await import('../models/AttendanceSession.js');
+    const movedOccurrence = access.matched && ['Makeup', 'Moved'].includes(access.occurrenceType);
     await AttendanceSession.findOneAndUpdate(
       // Rows saved before lab groups existed have no labGroup field at all.
-      { subjectId, attendanceDate: day, section: section || '', labGroup: labGroup || { $in: ['', null] } },
+      {
+        subjectId, attendanceDate: day, section: section || '',
+        labGroup: labGroup || { $in: ['', null] },
+        ...(movedOccurrence ? { occurrenceKey: access.occurrenceKey } : {})
+      },
       {
         $set: {
           subjectId,
@@ -174,7 +267,12 @@ export async function submitAttendance(req, res) {
           labGroup: labGroup || '',
           facultyId: req.user.identifier,
           attendanceDate: day,
-          status: 'Submitted'
+          status: 'Submitted',
+          ...(access.matched ? {
+            slotId: access.slot?._id ? String(access.slot._id) : '',
+            occurrenceKey: access.occurrenceKey || '',
+            changeId: access.changeId || ''
+          } : {})
         }
       },
       { upsert: true, new: true }

@@ -10,6 +10,7 @@ import Course from '../models/Course.js';
 import Semester from '../models/Semester.js';
 import Subject from '../models/Subject.js';
 import Timetable from '../models/Timetable.js';
+import TimetableChange from '../models/TimetableChange.js';
 import Attendance from '../models/Attendance.js';
 import Announcement from '../models/Announcement.js';
 import MarkSheet from '../models/MarkSheet.js';
@@ -34,6 +35,7 @@ import Batch from '../models/Batch.js';
 import LabGroup from '../models/LabGroup.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { DAY_KEYS } from '../utils/schedule.js';
+import { facultyWorkloadBreakdown, buildSchedule, ymd } from '../services/effectiveTimetable.js';
 import { notifyRecipient } from '../utils/notify.js';
 import { emitSync } from '../realtime/index.js';
 
@@ -43,6 +45,15 @@ const todayStart = () => {
   return d;
 };
 const dateParam = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`) : todayStart());
+// Monday..Sunday of the current week (local calendar, inclusive YYYY-MM-DD).
+function currentWeekRange() {
+  const now = new Date();
+  const day = now.getDay();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((day + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  return { from: ymd(monday), to: ymd(sunday) };
+}
 
 // Record-level guard: changing an ID in the URL must never expose another department.
 function assertDept(value, departmentId, label) {
@@ -55,7 +66,8 @@ function assertDept(value, departmentId, label) {
 
 async function deptContext(req) {
   const departmentId = req.user.departmentId;
-  const collegeId = collegeIdQuery(req.collegeId ?? req.user?.collegeId);
+  const rawCollegeId = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+  const collegeId = collegeIdQuery(rawCollegeId);
   const semesters = await Semester.find({ courseId: departmentId })
     .select('semesterId name courseId -_id')
     .lean();
@@ -67,7 +79,7 @@ async function deptContext(req) {
     .select('facultyId name qualification -_id')
     .lean();
   const facultyMap = Object.fromEntries(faculty.map((f) => [f.facultyId, f.name]));
-  return { departmentId, collegeId, semesters, semesterIds, subjects, subjectIds, subjectMap, faculty, facultyMap };
+  return { departmentId, collegeId, rawCollegeId, semesters, semesterIds, subjects, subjectIds, subjectMap, faculty, facultyMap };
 }
 
 async function departmentProfileRequests(req, departmentId) {
@@ -98,7 +110,9 @@ async function notifyAllocation(allocation, title, message, actor) {
   await notifyRecipient({
     recipient: allocation.facultyId, audience: 'faculty', title, message,
     category: 'general', link: '/faculty/subjects', recordId: String(allocation._id),
-    createdBy: actor || 'system'
+    createdBy: actor || 'system',
+    collegeId: allocation.collegeId || 'MAIN',
+    departmentId: allocation.courseId || ''
   });
 }
 
@@ -141,7 +155,7 @@ export async function hodOverview(req, res) {
     if (filters.section) allocationQuery.section = filters.section;
     if (filters.subjectId) allocationQuery.subjectId = filters.subjectId;
 
-    const [allocations, pendingAllocations, timetable, pendingTimetable, corrections, pendingLeaves, pendingCertificates, scopedProfileRequests] =
+    const [allocations, pendingAllocations, timetable, pendingTimetable, corrections, pendingLeaves, pendingCertificates, scopedProfileRequests, pendingTimetableChanges] =
       await Promise.all([
         TeachingAllocation.find({ ...allocationQuery, collegeId: ctx.collegeId }).lean(),
         TeachingAllocation.countDocuments({ courseId: ctx.departmentId, status: 'Proposed', collegeId: ctx.collegeId }),
@@ -150,7 +164,12 @@ export async function hodOverview(req, res) {
         AttendanceCorrection.find({ status: 'Pending' }).lean(),
         LeaveRequest.find({ departmentId: ctx.departmentId, status: 'Pending' }).lean(),
         CertificateRequest.find({ courseId: ctx.departmentId, status: 'Pending' }).lean(),
-        departmentProfileRequests(req, ctx.departmentId)
+        departmentProfileRequests(req, ctx.departmentId),
+        TimetableChange.find({
+          courseId: ctx.departmentId,
+          status: { $in: ['Pending', 'Returned', 'AwaitingSubstituteAcceptance'] },
+          collegeId: ctx.collegeId
+        }).lean()
       ]);
 
     const decorated = allocations.map((a) => decorateAllocation(a, ctx));
@@ -206,6 +225,11 @@ export async function hodOverview(req, res) {
         .map((a) => ({ type: 'Teaching allocation', id: a._id, label: `${decorateAllocation(a, ctx).facultyName} → ${decorateAllocation(a, ctx).subjectName}`, detail: `${a.semesterId} · ${a.section || 'All'}` })),
       ...(await Timetable.find({ courseId: ctx.departmentId, status: 'Pending', collegeId: ctx.collegeId }).lean())
         .map((t) => ({ type: 'Timetable', id: t._id, label: `${ctx.subjectMap[t.subjectId]?.name || t.subjectId}`, detail: `${t.day} ${t.time} · Room ${t.roomno || '—'}` })),
+      ...pendingTimetableChanges.map((c) => ({
+        type: 'Timetable change', id: c._id,
+        label: `${ctx.subjectMap[c.original?.subjectId]?.name || c.original?.subjectId || 'Class'} — ${c.type}`,
+        detail: `${c.date}${c.newDate ? ` → ${c.newDate}` : ''} · ${c.status}`
+      })),
       ...corrections.map((c) => ({ type: 'Attendance correction', id: c._id, label: `${c.rollno} · ${c.oldStatus} → ${c.newStatus}`, detail: c.reason })),
       ...pendingLeaves.map((r) => ({ type: 'Leave / OD', id: r._id, label: `${r.applicantName}`, detail: r.reason })),
       ...pendingCertificates.map((r) => ({ type: 'Certificate', id: r._id, label: `${r.studentName} · ${r.type}`, detail: r.purpose || '' })),
@@ -239,7 +263,7 @@ export async function hodOverview(req, res) {
         labs: await Timetable.countDocuments({ courseId: ctx.departmentId, classType: 'Lab', collegeId: ctx.collegeId }),
         pendingAllocations,
         pendingTimetable,
-        pendingRegisters: pendingRegisters.length,
+        pendingTimetableChanges: pendingTimetableChanges.length,        pendingRegisters: pendingRegisters.length,
         pendingCorrections: corrections.length,
         missingMarks: missingMarks.length,
         approvals: approvals.length
@@ -1335,12 +1359,38 @@ export async function facultyWorkload(req, res) {
       status: 'Approved',
       collegeId: ctx.collegeId
     }).lean();
+    const range = currentWeekRange();
+    const breakdown = await facultyWorkloadBreakdown({
+      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
+      departmentId: ctx.departmentId,
+      facultyIds: ctx.faculty.map((f) => f.facultyId),
+      from: range.from,
+      to: range.to
+    });
     const rows = ctx.faculty.map((f) => {
       const mine = allocations.filter((a) => a.facultyId === f.facultyId);
+      const w = breakdown[f.facultyId] || {};
       return {
         facultyId: f.facultyId,
         name: f.name,
         classes: mine.length,
+        allocated: mine.length,
+        scheduled: w.scheduled || 0,
+        delivered: w.delivered || 0,
+        cancelled: w.cancelled || 0,
+        rescheduled: w.rescheduled || 0,
+        substitute: w.substitute || 0,
+        makeup: w.makeup || 0,
+        workload: {
+          allocated: mine.length,
+          scheduled: w.scheduled || 0,
+          delivered: w.delivered || 0,
+          cancelled: w.cancelled || 0,
+          rescheduled: w.rescheduled || 0,
+          substitute: w.substitute || 0,
+          makeup: w.makeup || 0
+        },
+        period: range,
         subjects: mine.map((a) => a.subjectId),
         sections: [...new Set(mine.map((a) => a.section).filter(Boolean))]
       };
@@ -1384,11 +1434,90 @@ async function facultyWorkloadData(ctx) {
     status: 'Approved',
     collegeId: ctx.collegeId
   }).lean();
-  return ctx.faculty.map((f) => ({
-    facultyId: f.facultyId,
-    name: f.name,
-    classes: allocations.filter((a) => a.facultyId === f.facultyId).length
-  }));
+  const range = currentWeekRange();
+  const breakdown = await facultyWorkloadBreakdown({
+    collegeId: ctx.rawCollegeId || 'MAIN',
+    departmentId: ctx.departmentId,
+    facultyIds: ctx.faculty.map((f) => f.facultyId),
+    from: range.from,
+    to: range.to
+  });
+  return ctx.faculty.map((f) => {
+    const mine = allocations.filter((a) => a.facultyId === f.facultyId);
+    const w = breakdown[f.facultyId] || {};
+    return {
+      facultyId: f.facultyId,
+      name: f.name,
+      classes: mine.length,
+      allocated: mine.length,
+      scheduled: w.scheduled || 0,
+      delivered: w.delivered || 0,
+      cancelled: w.cancelled || 0,
+      rescheduled: w.rescheduled || 0,
+      substitute: w.substitute || 0,
+      makeup: w.makeup || 0,
+      workload: {
+        allocated: mine.length,
+        scheduled: w.scheduled || 0,
+        delivered: w.delivered || 0,
+        cancelled: w.cancelled || 0,
+        rescheduled: w.rescheduled || 0,
+        substitute: w.substitute || 0,
+        makeup: w.makeup || 0
+      },
+      subjects: mine.map((a) => a.subjectId)
+    };
+  });
+}
+
+/**
+ * GET /api/hod/timetable/effective?from=YYYY-MM-DD&days=14
+ * Department-wide effective sessions (published weekly timetable + approved
+ * occurrence changes) from the central resolver, scoped to the HOD department.
+ */
+export async function hodEffectiveTimetable(req, res) {
+  try {
+    const ctx = await deptContext(req);
+    const from = req.query.from && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from)
+      ? new Date(`${req.query.from}T00:00:00`) : new Date();
+    const days = Math.min(42, Math.max(1, Number(req.query.days) || 14));
+    const slots = await Timetable.find({
+      courseId: ctx.departmentId,
+      status: 'Approved',
+      publishedAt: { $ne: null },
+      collegeId: ctx.collegeId
+    }).select('_id semesterId section labGroup batch programmeId').lean();
+    const slotIds = new Set(slots.map((s) => String(s._id)));
+    const placements = new Map();
+    for (const slot of slots) {
+      const key = [slot.semesterId, slot.section || '', slot.labGroup || '', slot.batch || '', slot.programmeId || ''].join('|');
+      if (!placements.has(key)) {
+        placements.set(key, {
+          semesterId: slot.semesterId,
+          section: slot.section || '',
+          labGroup: slot.labGroup || '',
+          batch: slot.batch || '',
+          programmeId: slot.programmeId || ''
+        });
+      }
+    }
+    const sessions = [];
+    let range = { from: '', to: '' };
+    for (const placement of placements.values()) {
+      const schedule = await buildSchedule(placement, {
+        from, days, collegeId: req.collegeId || req.user?.collegeId || 'MAIN'
+      });
+      range = { from: schedule.from, to: schedule.to };
+      for (const session of schedule.sessions) {
+        if (slotIds.has(String(session.slotId))) sessions.push(session);
+      }
+    }
+    const unique = [...new Map(sessions.map((s) => [s.occurrenceId, s])).values()];
+    unique.sort((a, b) => a.date.localeCompare(b.date) || (a.startMin ?? 9999) - (b.startMin ?? 9999));
+    res.json({ ...range, sessions: unique, days });
+  } catch (error) {
+    sendError(res, error, 'Could not load effective department timetable');
+  }
 }
 
 export async function permissionSettings(req, res) {

@@ -14,7 +14,7 @@ const DAYS = [
   { key: 'SATURDAY', short: 'Sat' }
 ];
 
-export default function TimetableGrid({ slots = [], title = 'Timetable', todayDay }) {
+export default function TimetableGrid({ slots = [], title = 'Timetable', todayDay, onRequestChange }) {
   const serverToday = DAYS.findIndex((day) => day.key === todayDay);
   const todayIndex = serverToday >= 0 ? serverToday : new Date().getDay();
   const [index, setIndex] = useState(todayIndex);
@@ -53,7 +53,7 @@ export default function TimetableGrid({ slots = [], title = 'Timetable', todayDa
           <div className="table-wrap timetable-table">
             <table>
               <thead>
-                <tr><th>Time</th><th>Subject</th><th>Room</th><th>Semester</th></tr>
+                <tr><th>Time</th><th>Subject</th><th>Room</th><th>Semester</th>{onRequestChange && <th>Actions</th>}</tr>
               </thead>
               <tbody>
                 {rows.map((slot) => (
@@ -65,6 +65,13 @@ export default function TimetableGrid({ slots = [], title = 'Timetable', todayDa
                       {slot.semesterId || '—'}
                       {conflictLabel(slot) && <span className="badge warning" title={conflictLabel(slot)}> {conflictLabel(slot)}</span>}
                     </td>
+                    {onRequestChange && (
+                      <td>
+                        <button type="button" className="btn small ghost" onClick={() => onRequestChange(slot)}>
+                          Request change
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -80,6 +87,13 @@ export default function TimetableGrid({ slots = [], title = 'Timetable', todayDa
                     {[slot.roomno && `Room ${slot.roomno}`, slot.semesterId].filter(Boolean).join(' · ') || 'Room not listed'}
                   </small>
                   {conflictLabel(slot) && <small className="text-warning">{conflictLabel(slot)}</small>}
+                  {onRequestChange && (
+                    <div className="row-actions">
+                      <button type="button" className="btn small ghost" onClick={() => onRequestChange(slot)}>
+                        Request change
+                      </button>
+                    </div>
+                  )}
                 </div>
               </li>
             ))}

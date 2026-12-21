@@ -5,7 +5,7 @@ import LeaveRequest from '../models/LeaveRequest.js';
 import Timetable from '../models/Timetable.js';
 import TimetableChange from '../models/TimetableChange.js';
 import { classesCanMiss, classesNeeded, DEFAULT_MIN_ATTENDANCE } from './attendance.js';
-import { slotAppliesTo } from './schedule.js';
+import { slotAppliesTo, effectiveChangeFilter } from './schedule.js';
 
 // Attendance dates are stored as UTC midnight of the class date.
 export const dateKey = (value) => new Date(value).toISOString().slice(0, 10);
@@ -39,7 +39,11 @@ export async function loadAttendanceContext(students, subjectIds) {
     AttendanceCorrection.find({ rollno: { $in: rollnos }, raisedBy: 'student' }).sort({ createdAt: -1 }).lean()
   ]);
   const cancelledChanges = slots.length
-    ? await TimetableChange.find({ slotId: { $in: slots.map((s) => s._id) }, type: 'Cancelled' }).lean()
+    ? await TimetableChange.find({
+      slotId: { $in: slots.map((s) => s._id) },
+      type: { $in: ['Cancelled', 'Rescheduled'] },
+      $and: [effectiveChangeFilter()]
+    }).lean()
     : [];
   const slotMap = Object.fromEntries(slots.map((s) => [String(s._id), s]));
   return {
@@ -59,7 +63,13 @@ export function evaluateRecords(student, ctx, settings) {
     if (!s.section || same(s.section, student.section)) cancelled.add(`${s.subjectId}|${dateKey(s.attendanceDate)}`);
   });
   ctx.cancelledChanges.forEach((c) => {
-    if (slotAppliesTo(c.slot, student)) cancelled.add(`${c.slot.subjectId}|${c.date}`);
+    if (!slotAppliesTo(c.slot, student)) return;
+    if (c.type === 'Rescheduled' && c.newDate && c.newDate !== c.date) {
+      // Original occurrence was moved away; it is not counted on its old date.
+      cancelled.add(`${c.slot.subjectId}|${c.date}`);
+    } else if (c.type === 'Cancelled') {
+      cancelled.add(`${c.slot.subjectId}|${c.date}`);
+    }
   });
   const myLeaves = ctx.leaves.filter((l) => l.applicantId === student.rollno);
   const leaveOn = (key) => myLeaves.find((l) => dateKey(l.fromDate) <= key && key <= dateKey(l.toDate));

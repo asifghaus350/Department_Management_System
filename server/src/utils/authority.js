@@ -17,14 +17,23 @@ export async function recordAuthority(req, {
   fromStatus = '',
   toStatus = '',
   comment = '',
-  departmentId = ''
+  departmentId = '',
+  reference = '',
+  requestId = '',
+  timetableId = '',
+  originalOccurrence = '',
+  previousValues = null,
+  updatedValues = null,
+  reason = '',
+  effectiveRole = ''
 }) {
   try {
     await AuditLog.create({
-      collegeId: collegeOf(req),
+      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       actor: req.user.identifier,
       role: req.user.role,
       actingRole: req.actingRole || req.user.role || '',
+      effectiveRole: effectiveRole || req.actingRole || req.user.role || '',
       decisionBy: decisionBy || req.user.identifier,
       enteredBy: req.user.identifier,
       action,
@@ -33,7 +42,14 @@ export async function recordAuthority(req, {
       fromStatus,
       toStatus,
       comment,
-      departmentId
+      departmentId,
+      reference,
+      requestId: String(requestId || ''),
+      timetableId: String(timetableId || ''),
+      originalOccurrence,
+      previousValues,
+      updatedValues,
+      reason
     });
   } catch (error) {
     console.error('Audit entry could not be saved:', error.message);

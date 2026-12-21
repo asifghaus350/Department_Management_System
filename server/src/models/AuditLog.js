@@ -17,6 +17,16 @@ const auditLogSchema = new mongoose.Schema(
     fromStatus: { type: String, trim: true },
     toStatus: { type: String, trim: true },
     comment: { type: String, trim: true },
+    // Timetable-change audit detail: trusted request/timetable/occurrence
+    // references plus sanitized previous/updated snapshots and the reason.
+    reference: { type: String, trim: true, default: '' },
+    requestId: { type: String, trim: true, default: '' },
+    timetableId: { type: String, trim: true, default: '' },
+    originalOccurrence: { type: String, trim: true, default: '' },
+    previousValues: { type: mongoose.Schema.Types.Mixed, default: null },
+    updatedValues: { type: mongoose.Schema.Types.Mixed, default: null },
+    reason: { type: String, trim: true, default: '' },
+    effectiveRole: { type: String, trim: true, default: '' },
     at: { type: Date, default: Date.now }
   },
   { timestamps: true }

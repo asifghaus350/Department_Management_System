@@ -4,6 +4,9 @@ import useFetch from '../../api/useFetch';
 import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
 import ConflictPreview from '../../components/ConflictPreview';
+import EffectiveSessions from '../../components/EffectiveSessions';
+import TimetableChangeForm from '../../components/TimetableChangeForm';
+import TimetableChangePanel from '../../components/TimetableChangePanel';
 
 const pad = (n) => String(n).padStart(2, '0');
 const todayYmd = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -33,9 +36,14 @@ export default function HodTimetable() {
   });
   const changes = useFetch(`/api/hod/timetable-changes?from=${todayYmd()}`);
   const options = useFetch('/api/hod/allocation-options');
+  const effective = useFetch('/api/hod/timetable/effective?days=14', {
+    events: ['timetable.published', 'timetable.updated', 'timetable.cancelled'],
+    refetchOnFocus: true
+  });
   const [reviewing, setReviewing] = useState(null);
   const [form, setForm] = useState({ status: 'Approved', remark: '' });
   const [changing, setChanging] = useState(null);
+  const [requesting, setRequesting] = useState(null);
   const [change, setChange] = useState(EMPTY_CHANGE);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -124,6 +132,7 @@ export default function HodTimetable() {
           </button>
         )}
         {isPublished(r) && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
+        {isPublished(r) && <button className="btn small ghost" onClick={() => { setRequesting(r); setErrorMessage(''); }}>Request change</button>}
         {isPublished(r) && <Badge tone="success">Published</Badge>}
       </div>
     ) }
@@ -180,6 +189,26 @@ export default function HodTimetable() {
           ? <ErrorBox message={changes.error} onRetry={changes.reload} />
           : <DataTable columns={changeColumns} rows={changes.data || []} empty="No changes planned" />}
       </Card>
+
+      {effective.error
+        ? <ErrorBox message={effective.error} onRetry={effective.reload} />
+        : (
+          <EffectiveSessions
+            sessions={effective.data?.sessions || []}
+            title="Effective timetable — next 14 days"
+            subtitle="Published weekly timetable with approved occurrence-specific changes"
+            empty="No effective sessions in the next 14 days"
+          />
+        )}
+
+      <TimetableChangePanel
+        role="hod"
+        endpoint="/api/hod/timetable-change-requests"
+        faculty={options.data?.faculty || []}
+        onChanged={() => { changes.reload(); effective.reload(); }}
+        title="Timetable change requests"
+        subtitle="Review faculty requests, assign substitutes, and reverse approved changes"
+      />
 
       {reviewing && (
         <Modal title={`Review · ${reviewing.subjectName}`} onClose={() => setReviewing(null)}>
@@ -258,6 +287,21 @@ export default function HodTimetable() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {requesting && (
+        <TimetableChangeForm
+          slot={requesting}
+          faculty={options.data?.faculty || []}
+          onClose={() => setRequesting(null)}
+          onSaved={(_doc, draft) => {
+            setMessage(draft
+              ? 'Draft saved.'
+              : 'Change request recorded and sent to the substitute faculty when applicable.');
+            changes.reload();
+            effective.reload();
+          }}
+        />
       )}
     </>
   );

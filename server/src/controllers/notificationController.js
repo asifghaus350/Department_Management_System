@@ -1,5 +1,8 @@
 import Notification from '../models/Notification.js';
 import { sendError } from '../utils/crud.js';
+import { collegeIdQuery, resolveCollegeId } from '../middleware/collegeScope.js';
+
+const callerCollege = (req) => resolveCollegeId(req.collegeId ?? req.user?.collegeId);
 
 const visible = (rows, user) =>
   rows.map((row) => ({
@@ -21,7 +24,8 @@ export async function listNotifications(req, res) {
     const personal = {
       $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }]
     };
-    const rows = await Notification.find({ $and: [query, personal] }).sort({ createdAt: -1 }).limit(50).lean();
+    const college = { collegeId: collegeIdQuery(callerCollege(req)) };
+    const rows = await Notification.find({ $and: [query, personal, college] }).sort({ createdAt: -1 }).limit(50).lean();
     res.json(visible(rows, req.user));
   } catch (error) {
     sendError(res, error, 'Could not fetch notifications');
@@ -39,6 +43,7 @@ export async function createNotification(req, res) {
       message,
       audience,
       departmentId,
+      collegeId: callerCollege(req),
       createdBy: req.user.identifier
     });
     res.status(201).json({ ...doc.toObject(), read: false });
@@ -52,7 +57,8 @@ export async function markRead(req, res) {
     const visibleToUser = {
       $and: [
         { $or: [{ audience: 'all' }, { audience: req.user.role }] },
-        { $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }] }
+        { $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }] },
+        { collegeId: collegeIdQuery(callerCollege(req)) }
       ]
     };
     const doc = await Notification.findOne({ _id: req.params.id, ...visibleToUser });
