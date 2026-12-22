@@ -4,10 +4,16 @@ import useFetch from '../../api/useFetch';
 import {
   Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader
 } from '../../components/UI';
+import { useAuthority } from '../../context/AuthorityContext.jsx';
 
 const EMPTY = { facultyId: '', semesterId: '', section: '', subjectId: '', batch: '', labGroup: '', startDate: '' };
 
 export default function HodAllocations() {
+  const { hasPermission } = useAuthority();
+  const canCreate = hasPermission('allocation.create');
+  const canApprove = hasPermission('allocation.approve');
+  const canTransfer = hasPermission('allocation.transfer');
+  const canRevoke = hasPermission('allocation.revoke');
   const allocations = useFetch('/api/hod/allocations', {
     events: ['allocation.created', 'allocation.approved', 'allocation.revoked', 'allocation.updated',
       'sharedRequest.approved', 'sharedRequest.rejected']
@@ -60,10 +66,12 @@ export default function HodAllocations() {
     { key: 'labGroup', label: 'Lab group', render: (r) => r.labGroup || '—' },
     { key: 'startDate', label: 'Start date', render: (r) => r.startDate ? new Date(r.startDate).toLocaleDateString() : '—' },
     { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Approved' ? 'success' : r.status === 'Rejected' ? 'warning' : 'primary'}>{r.status}</Badge> },
-    { key: 'actions', label: 'Actions', render: (r) => r.status === 'Proposed' ? (
+    { key: 'actions', label: 'Actions', render: (r) => r.status === 'Proposed' && canApprove ? (
       <button className="btn small primary" onClick={() => { setReviewing(r); setForm({ status: 'Approved', remark: '', startDate: '' }); }}>Review</button>
-    ) : r.status === 'Approved' ? (
+    ) : r.status === 'Approved' && canTransfer ? (
       <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: 'Replaced', remark: 'Teacher changed', startDate: '' }); }}>Change teacher</button>
+    ) : r.status === 'Approved' && canRevoke ? (
+      <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: 'Revoked', remark: 'Allocation revoked', startDate: '' }); }}>Revoke</button>
     ) : '—' }
   ];
 
@@ -72,7 +80,7 @@ export default function HodAllocations() {
       <PageHeader
         title="Teaching allocation"
         subtitle="Who teaches which batch, section and subject"
-        action={<button className="btn primary" onClick={() => { setError(''); setEditing({ ...EMPTY }); }}>+ Allocate subject</button>}
+        action={canCreate && <button className="btn primary" onClick={() => { setError(''); setEditing({ ...EMPTY }); }}>+ Allocate subject</button>}
       />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={error} onClose={() => setError('')} />
@@ -127,10 +135,10 @@ export default function HodAllocations() {
           <form onSubmit={review} className="form-grid">
             <Field label="Decision">
               <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="Approved">Approve</option>
-                <option value="Rejected">Reject</option>
-                <option value="Replaced">Replace / end assignment</option>
-                <option value="Returned">Return to department office</option>
+                {canApprove && <option value="Approved">Approve</option>}
+                {canRevoke && <option value="Rejected">Reject</option>}
+                {canTransfer && <option value="Replaced">Replace / end assignment</option>}
+                {hasPermission('allocation.modify') && <option value="Returned">Return to department office</option>}
               </select>
             </Field>
             <Field label="Start date"><input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></Field>

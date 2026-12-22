@@ -30,10 +30,18 @@ import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 async function audit(req, action, entityType, entityId, fromStatus, toStatus, comment, departmentId = '') {
   await AuditLog.create({
-    schoolId: req.user.schoolId,
+    collegeId: req.collegeId || req.user.collegeId || 'MAIN',
+    schoolId: req.authority?.schoolId || req.user.schoolId,
     departmentId,
     actor: req.user.identifier,
     role: req.user.role,
+    actingRole: req.actingRole || req.user.role,
+    effectiveRole: req.authority?.effectiveAcademicRole || req.actingRole || req.user.role,
+    actingAssignmentId: req.authority?.actingAssignmentId || '',
+    linkedRoleAssignmentId: req.authority?.linkedRoleAssignmentId || '',
+    employeeId: req.authority?.employeeId || '',
+    decisionBy: req.user.identifier,
+    enteredBy: req.user.identifier,
     action,
     entityType,
     entityId: String(entityId || ''),
@@ -44,8 +52,9 @@ async function audit(req, action, entityType, entityId, fromStatus, toStatus, co
 }
 
 async function ensureView(req) {
-  if (req.user.role !== 'dean') return;
-  const perm = await DeanPermission.findOne({ schoolId: req.user.schoolId }).select('view -_id').lean();
+  if ((req.actingRole || req.user.role) !== 'dean') return;
+  const schoolId = req.authority?.schoolId || req.user.schoolId;
+  const perm = await DeanPermission.findOne({ schoolId }).select('view -_id').lean();
   if (perm && perm.view === false) {
     const error = new Error('You do not have view permission');
     error.status = 403;
@@ -55,8 +64,9 @@ async function ensureView(req) {
 
 async function schoolContext(req) {
   await ensureView(req);
-  const school = await School.findOne({ schoolId: req.user.schoolId }).lean();
-  const departments = await Course.find({ schoolId: req.user.schoolId }).lean();
+  const schoolId = req.authority?.schoolId || req.user.schoolId;
+  const school = await School.findOne({ schoolId }).lean();
+  const departments = await Course.find({ schoolId }).lean();
   const departmentIds = departments.map((d) => d.courseId);
   const hods = await Hod.find({ departmentId: { $in: departmentIds } }).select('hodId name departmentId -_id').lean();
   return { school, departments, departmentIds, hods };

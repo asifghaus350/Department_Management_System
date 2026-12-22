@@ -39,7 +39,11 @@ const timetableSchema = new mongoose.Schema(
     // treated as open-ended so historic timetables remain readable.
     effectiveFrom: { type: String, trim: true, default: '' },
     effectiveUntil: { type: String, trim: true, default: '' },
-    createdBy: { type: String, trim: true, default: '' }
+    createdBy: { type: String, trim: true, default: '' },
+    // Step 04.5 — preserve the acting authority that approved/published.
+    approvedByEmployeeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    publishedByEmployeeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    actingAssignmentRef: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );

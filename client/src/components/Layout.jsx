@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useAuthority } from '../context/AuthorityContext.jsx';
 import useServices from '../api/useServices';
 import NotificationBell from './NotificationBell';
+import ActingBanner from './ActingBanner.jsx';
 
 const NAVIGATION = {
   admin: [
@@ -135,6 +137,7 @@ const NAVIGATION = {
   ],
   dean: [
     { to: '/dean', label: 'Dashboard', icon: '▦', end: true },
+    { to: '/dean/timetable-oversight', label: 'Timetable Oversight', icon: '▦' },
     { to: '/dean/departments', label: 'Departments', icon: '▤' },
     { to: '/dean/academics', label: 'Academics', icon: '★' },
     { to: '/dean/shared-requests', label: 'Shared Faculty', icon: '⇄' },
@@ -161,7 +164,8 @@ const ROLE_BASE = {
 };
 
 export default function Layout({ role }) {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout } = useAuth();
+  const { validRoles, actingBanner, permissions, switchRole } = useAuthority();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
@@ -289,16 +293,21 @@ export default function Layout({ role }) {
             ☰
           </button>
           <div className="topbar-right">
-            {Array.isArray(user?.roles) && user.roles.length > 1 && (
+            {(validRoles.length > 1 || (Array.isArray(user?.roles) && user.roles.length > 1)) && (
               <label className="role-switch" title="Active role for this login">
                 <span>Acting as</span>
                 <select
                   value={user.activeRole || user.role}
-                  onChange={(event) => switchRole(event.target.value)}
+                  onChange={async (event) => {
+                    try {
+                      const next = await switchRole(event.target.value);
+                      if (next?.role) navigate(`/${next.role}`);
+                    } catch { /* server already denied the expired role */ }
+                  }}
                 >
-                  {user.roles.map((entry, index) => (
+                  {(validRoles.length ? validRoles : user.roles).map((entry, index) => (
                     <option key={`${entry.role}-${index}`} value={entry.role}>
-                      {entry.role}{entry.scopeId ? ` · ${entry.scopeId}` : ''}
+                      {entry.role}{entry.scopeId ? ` · ${entry.scopeId}` : ''}{entry.isActing ? ' (Acting)' : ''}
                     </option>
                   ))}
                 </select>
@@ -318,6 +327,9 @@ export default function Layout({ role }) {
           </div>
         </header>
         <main className="content">
+          {(role === 'hod' || role === 'dean') && (
+            <ActingBanner banner={actingBanner} permissions={permissions} />
+          )}
           <Outlet />
         </main>
       </div>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import api, { apiMessage } from '../api/http';
 import useFetch from '../api/useFetch';
 import { useAuth } from '../context/AuthContext';
+import { useAuthority } from '../context/AuthorityContext.jsx';
 import { Alert, Badge, Card, DataTable, ErrorBox, Field, Modal } from './UI';
 import { fmtDate } from '../utils/format';
 
@@ -38,6 +39,15 @@ function changeDetail(row) {
   ].filter(Boolean).join(' · ') || '—';
 }
 
+const CHANGE_PERMISSION = {
+  Cancelled: 'change.approveCancellation',
+  Rescheduled: 'change.approveRescheduling',
+  RoomChange: 'change.approveRoomChange',
+  Changed: 'change.approveRoomChange',
+  Substitute: 'change.assignSubstitute',
+  Makeup: 'change.approveMakeup'
+};
+
 export default function TimetableChangePanel({
   role = 'faculty',
   endpoint = '/api/timetable-changes',
@@ -47,6 +57,7 @@ export default function TimetableChangePanel({
   subtitle
 }) {
   const { user } = useAuth();
+  const { hasPermission } = useAuthority();
   const identifier = user?.identifier || '';
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
@@ -158,7 +169,9 @@ export default function TimetableChangePanel({
   const actionsFor = (row) => {
     if (role === 'hod') {
       const buttons = [];
-      if (row.status === 'Pending') {
+      const typePermission = CHANGE_PERMISSION[row.type] || 'change.review';
+      const mine = row.requestedBy === identifier || row.routedTo === identifier;
+      if (row.status === 'Pending' && hasPermission(typePermission) && !mine) {
         buttons.push(
           <button key="review" type="button" className="btn small primary" disabled={busy}
             onClick={() => { setReviewing(row); setReviewForm({ action: 'approve', note: '' }); }}>
@@ -166,7 +179,12 @@ export default function TimetableChangePanel({
           </button>
         );
       }
-      if (['Pending', 'Returned', 'AwaitingSubstituteAcceptance'].includes(row.status) && row.type !== 'Cancelled') {
+      if (row.status === 'Pending' && mine) {
+        buttons.push(<span key="self" className="muted-sm">Self-approval restricted · routed for independent review</span>);
+      }
+      if (['Pending', 'Returned', 'AwaitingSubstituteAcceptance'].includes(row.status)
+          && row.type !== 'Cancelled'
+          && hasPermission(row.substituteFacultyId ? 'change.reassignSubstitute' : 'change.assignSubstitute')) {
         buttons.push(
           <button key="assign" type="button" className="btn small ghost" disabled={busy}
             onClick={() => { setAssigning(row); setAssignForm({ substituteFacultyId: row.substituteFacultyId || '', note: '' }); }}>
@@ -174,7 +192,7 @@ export default function TimetableChangePanel({
           </button>
         );
       }
-      if (row.status === 'Approved') {
+      if (row.status === 'Approved' && hasPermission('change.reverse') && !mine) {
         buttons.push(
           <button key="reverse" type="button" className="btn small danger-ghost" disabled={busy}
             onClick={() => { setReversing(row); setReverseReason(''); }}>
@@ -297,9 +315,9 @@ export default function TimetableChangePanel({
           <form className="form-grid" onSubmit={review}>
             <Field label="Decision">
               <select value={reviewForm.action} onChange={(e) => setReviewForm({ ...reviewForm, action: e.target.value })}>
-                <option value="approve">Approve</option>
-                <option value="return">Return for correction</option>
-                <option value="reject">Reject</option>
+                {hasPermission(CHANGE_PERMISSION[reviewing.type] || 'change.review') && <option value="approve">Approve</option>}
+                {hasPermission('change.review') && <option value="return">Return for correction</option>}
+                {hasPermission('change.reject') && <option value="reject">Reject</option>}
               </select>
             </Field>
             <Field label={`Note${reviewForm.action !== 'approve' ? ' (recommended)' : ''}`}>

@@ -4,6 +4,7 @@ import { requireDesignated } from '../middleware/designated.js';
 import { getSettings } from '../utils/settings.js';
 import { applyScope } from '../middleware/scope.js';
 import { collegeScope } from '../middleware/collegeScope.js';
+import { expireActingAssignments } from '../services/authorityLifecycle.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
 import { requireDeanPermission } from '../middleware/deanAccess.js';
 
@@ -167,6 +168,18 @@ import {
   transferEnrolment, promotionDecision, listPromotionDecisions, applyPromotion, recordHistory,
   profileCorrections, verifyProfileCorrection
 } from '../controllers/enrolmentController.js';
+import {
+  effectiveAuthority, permissionCatalog, handoverHistory, authorityAuditHistory
+} from '../controllers/academicAuthorityController.js';
+import {
+  createEscalation, listEscalations, getEscalation, decideEscalation, withdrawEscalation
+} from '../controllers/escalationController.js';
+import {
+  timetableOversight, departmentOversightDetail
+} from '../controllers/deanOversightController.js';
+import {
+  declineActingAssignment, cancelActingAssignment, requestActingExtension
+} from '../controllers/adminOperationsController.js';
 
 const router = Router();
 const admin = requireRole('admin');
@@ -187,6 +200,15 @@ router.post('/fees/razorpay/webhook', razorpayWebhook);
 router.use(protect);
 router.use(applyScope);
 router.use(collegeScope);
+// Step 04.5 — automatic authority expiry and pending handover without re-login.
+router.use(async (req, res, next) => {
+  try {
+    await expireActingAssignments({ collegeId: req.collegeId, req });
+  } catch (error) {
+    console.error('Acting assignment expiry check failed:', error.message);
+  }
+  next();
+});
 
 // Profile & auth
 router.get('/auth/me', me);
@@ -312,7 +334,24 @@ router.put('/admin/imports/:id/resolve', admin, resolveImport);
 router.post('/admin/acting-assignments', admin, createActingAssignment);
 router.put('/admin/acting-assignments/:id/decision', admin, decideActingAssignment);
 router.post('/acting-assignments/:id/accept', acceptActingAssignment);
+router.post('/acting-assignments/:id/decline', declineActingAssignment);
+router.post('/acting-assignments/:id/cancel', cancelActingAssignment);
+router.post('/acting-assignments/:id/extension', requestActingExtension);
 router.get('/admin/audit', admin, auditTrail);
+
+// Step 04.5 — centralized effective authority, granular permissions,
+// pending handover and authorized audit history.
+router.get('/authority/effective', effectiveAuthority);
+router.get('/authority/permissions', permissionCatalog);
+router.get('/authority/handover', handoverHistory);
+router.get('/authority/audit', authorityAuditHistory);
+
+// Step 04.5 — academic escalation lifecycle.
+router.get('/academic/escalations', listEscalations);
+router.post('/academic/escalations', createEscalation);
+router.get('/academic/escalations/:id', getEscalation);
+router.post('/academic/escalations/:id/decision', decideEscalation);
+router.post('/academic/escalations/:id/withdraw', withdrawEscalation);
 
 // Profile change requests (approval workflow for sensitive fields)
 router.post('/profile-requests', createRequest);
@@ -331,7 +370,7 @@ router.put('/faculty/corrections/:id/verify', faculty, facultyVerifyCorrection);
 router.get('/dashboard/admin', admin, adminDashboard);
 router.get('/dashboard/student', student, studentDashboard);
 router.get('/dashboard/faculty', faculty, facultyDashboard);
-router.get('/dashboard/hod', hod, hodDashboard);
+router.get('/dashboard/hod', hod, requireHodPermission('view'), hodDashboard);
 router.get('/dashboard/dean', dean, deanDashboard);
 
 // Academic sessions, promotion and bulk import (admin only)
@@ -566,6 +605,12 @@ const hodView = [hod, requireHodPermission('view')];
 const hodAssign = [hod, requireHodPermission('view', 'assign')];
 const hodApprove = [hod, requireHodPermission('view', 'approve')];
 const hodPublish = [hod, requireHodPermission('view', 'publish')];
+const hodLegacyPublish = [...hodPublish, (req, res, next) => {
+  if (req.authority.isActing) {
+    return res.status(403).json({ message: 'This action requires permanent HOD authority' });
+  }
+  next();
+}];
 const hodExport = [hod, requireHodPermission('view', 'export')];
 
 router.get('/hod/overview', ...hodView, hodOverview);
@@ -586,8 +631,8 @@ router.get('/hod/timetable-change-requests', ...hodView, listChangeRequests);
 router.post('/hod/timetable-changes/:id/review', ...hodApprove, reviewChange);
 router.post('/hod/timetable-changes/:id/assign-substitute', ...hodApprove, assignChangeSubstitute);
 router.post('/hod/timetable-changes/:id/reverse', ...hodApprove, reverseChange);
-router.post('/hod/timetable/:id/changes', ...hodPublish, saveTimetableChange);
-router.delete('/hod/timetable-changes/:id', ...hodPublish, removeTimetableChange);
+router.post('/hod/timetable/:id/changes', ...hodLegacyPublish, saveTimetableChange);
+router.delete('/hod/timetable-changes/:id', ...hodLegacyPublish, removeTimetableChange);
 router.get('/hod/electives', ...hodView, listElectiveRegistrations);
 router.put('/hod/electives/window', ...hodApprove, saveElectiveWindow);
 router.put('/hod/electives/:id/review', ...hodApprove, reviewElectiveRegistration);
@@ -607,7 +652,7 @@ router.get('/hod/corrections', ...hodView, listCorrections);
 router.put('/hod/corrections/:id/review', ...hodApprove, reviewCorrection);
 router.get('/hod/marks', ...hodView, marksOverview);
 router.post('/hod/marks/verify', ...hodApprove, verifyMarksheet);
-router.post('/hod/results/publish', ...hodPublish, publishInternalResults);
+router.post('/hod/results/publish', ...hodLegacyPublish, publishInternalResults);
 router.get('/hod/notices', ...hodView, listHodNotices);
 router.post('/hod/notices', ...hodAssign, createHodNotice);
 router.get('/hod/requests', ...hodView, hodRequests);
@@ -707,6 +752,10 @@ const deanViewReview = [dean, requireDeanPermission('view', 'review')];
 const deanApprove = [dean, requireDeanPermission('view', 'review', 'approve')];
 const deanPublish = [dean, requireDeanPermission('view', 'review', 'publish')];
 const deanExport = [dean, requireDeanPermission('view', 'export')];
+
+// Step 04.5 — read-only Dean / Acting Dean timetable oversight.
+router.get('/dean/timetable-oversight', timetableOversight);
+router.get('/dean/timetable-oversight/departments/:departmentId', departmentOversightDetail);
 
 router.get('/dean/dashboard', ...deanView, deanSchoolDashboard);
 router.get('/dean/departments', ...deanView, deanDepartments);

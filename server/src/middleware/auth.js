@@ -6,6 +6,8 @@ import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
 import ExamCell from '../models/ExamCell.js';
 import RoleAssignment from '../models/RoleAssignment.js';
+import ActingAssignment from '../models/ActingAssignment.js';
+import { collegeOwns } from './collegeScope.js';
 
 export const ACCOUNT_MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean, examCell: ExamCell };
 
@@ -16,6 +18,7 @@ export function signToken(user) {
     {
       id: user.id,
       role: user.role,
+      loginRole: user.loginRole || user.role,
       identifier: user.identifier,
       name: user.name,
       departmentId: user.departmentId || '',
@@ -40,7 +43,7 @@ export function verifyToken(token) {
  */
 export async function liveUser(decoded) {
   const user = { ...decoded };
-  const Model = ACCOUNT_MODELS[decoded.role];
+  const Model = ACCOUNT_MODELS[decoded.loginRole || decoded.role];
   if (Model) {
     const account = await Model.findById(decoded.id).select('name accountStatus active departmentId courseId schoolId collegeId -_id').lean();
     // Block both Inactive and Suspended accounts — Suspended users must not be able to authenticate
@@ -57,9 +60,30 @@ export async function liveUser(decoded) {
   const assignments = await RoleAssignment.find({ identifier: decoded.identifier }).lean();
   if (assignments.length) {
     const now = Date.now();
+    // Step 04.5 — validate linked acting appointments so expiry, revocation,
+    // non-acceptance, suspension and future start dates stop acting authority
+    // immediately without requiring a re-login.
+    const refs = [...new Set(assignments.map((row) => row.appointmentRef).filter(Boolean))];
+    const actingByRef = refs.length
+      ? new Map((await ActingAssignment.find({ reference: { $in: refs } }).lean())
+        .map((doc) => [doc.reference, doc]))
+      : new Map();
+    const actingStillLive = (row) => {
+      if (!row.appointmentRef) return true;
+      const acting = actingByRef.get(row.appointmentRef);
+      if (!acting) return !row.actingAssignmentId;
+      if (acting.identifier !== user.identifier || acting.role !== row.role) return false;
+      if (acting.suspended || !acting.acceptedAt || !acting.acceptedBy) return false;
+      if (acting.status !== 'Active') return false;
+      if (acting.from && new Date(acting.from).getTime() > now) return false;
+      if (acting.until && new Date(acting.until).getTime() <= now) return false;
+      if (!collegeOwns(user.collegeId, acting.collegeId)) return false;
+      return true;
+    };
     const live = assignments.filter((row) => row.status === 'Active'
       && (!row.startDate || new Date(row.startDate).getTime() <= now)
-      && (!row.endDate || new Date(row.endDate).getTime() > now));
+      && (!row.endDate || new Date(row.endDate).getTime() > now)
+      && actingStillLive(row));
     const fresh = live.map((row) => ({
       role: row.role, scopeType: row.scopeType, scopeId: row.scopeId,
       reference: row.appointmentRef || ''
@@ -71,20 +95,22 @@ export async function liveUser(decoded) {
       const explicitlyClosed = assignments.some((row) => row.role === entry.role && !live.includes(row));
       if (!explicitlyClosed && !fresh.some((row) => row.role === entry.role)) fresh.push(entry);
     });
-    // Reject the token when the role it is using was revoked or has expired,
-    // or when no role is left at all. An ended acting role does not lock out
-    // the person's own login role: they sign in again under that role.
+    // Ended acting appointments fall back to the employee's login role.
+    // Other revoked role assignments still invalidate the selected role's token.
     const usingRole = decoded.activeRole || decoded.role;
-    if (!fresh.length || !fresh.some((row) => row.role === usingRole)) {
-      const error = new Error('Your role assignment has expired or been revoked');
-      error.status = 403;
-      throw error;
+    const endedActingRole = assignments.some((row) => row.role === usingRole
+      && (row.actingAssignmentId || actingByRef.has(row.appointmentRef)));
+    const loginRole = decoded.loginRole || fresh.find((entry) => entry.role === 'faculty')?.role;
+    if (!fresh.some((row) => row.role === usingRole)) {
+      if (!endedActingRole || !fresh.some((row) => row.role === loginRole)) {
+        const error = new Error('Your role assignment has expired or been revoked');
+        error.status = 403;
+        throw error;
+      }
+      user.activeRole = loginRole;
+      user.role = loginRole;
     }
     user.roles = fresh;
-    if (!fresh.some((row) => row.role === decoded.activeRole)) {
-      user.activeRole = fresh[0].role;
-      user.role = fresh[0].role;
-    }
   }
   return user;
 }

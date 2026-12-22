@@ -85,7 +85,25 @@ const timetableChangeSchema = new mongoose.Schema(
     substituteDeclinedReason: { type: String, trim: true, default: '' },
 
     createdBy: { type: String, trim: true, default: '' },
-    updatedBy: { type: String, trim: true, default: '' }
+    updatedBy: { type: String, trim: true, default: '' },
+    // Step 04.5 — real employee identity, self-approval routing and handover.
+    createdByEmployeeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    reviewedByEmployeeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    routedTo: { type: String, trim: true, default: '' },
+    routingHistory: {
+      type: [
+        {
+          from: String,
+          to: String,
+          reason: String,
+          at: { type: Date, default: Date.now }
+        }
+      ],
+      default: []
+    },
+    escalationId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    handoverTo: { type: String, trim: true, default: '' },
+    handoverAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

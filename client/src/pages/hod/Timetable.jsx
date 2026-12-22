@@ -7,6 +7,7 @@ import ConflictPreview from '../../components/ConflictPreview';
 import EffectiveSessions from '../../components/EffectiveSessions';
 import TimetableChangeForm from '../../components/TimetableChangeForm';
 import TimetableChangePanel from '../../components/TimetableChangePanel';
+import { useAuthority } from '../../context/AuthorityContext.jsx';
 
 const pad = (n) => String(n).padStart(2, '0');
 const todayYmd = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -30,7 +31,64 @@ const canPublish = (row) => !isPublished(row) && ['Pending', 'Approved'].include
 const statusTone = (row) => (isPublished(row) || row.status === 'Approved'
   ? 'success' : row.status === 'Rejected' ? 'danger' : 'primary');
 
+function EscalationSection({ onChanged }) {
+  const list = useFetch('/api/academic/escalations');
+  const [reason, setReason] = useState('');
+  const [category, setCategory] = useState('AuthorizedReviewRequest');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      await api.post('/api/academic/escalations', { reason, category });
+      setReason(''); setMsg('Escalation submitted for authorized review');
+      list.reload(); onChanged?.();
+    } catch (error) { setErr(apiMessage(error, 'Could not create escalation')); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <div className="card-title"><h2>Academic escalations</h2><span>Route unresolved decisions to authorized review</span></div>
+      {msg && <Alert message={msg} onClose={() => setMsg('')} />}
+      {err && <Alert type="error" message={err} onClose={() => setErr('')} />}
+      <form className="row-actions" onSubmit={submit}>
+        <input placeholder="Reason for escalation" value={reason} onChange={(e) => setReason(e.target.value)} required />
+        <select value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="AuthorizedReviewRequest">Authorized review request</option>
+          <option value="NoEligibleReviewer">No eligible reviewer</option>
+          <option value="AcademicDisagreement">Academic disagreement</option>
+          <option value="CrossDepartment">Cross-department coordination</option>
+          <option value="UnresolvedAllocation">Unresolved allocation</option>
+          <option value="SelfApprovalRouting">Self-approval routing</option>
+        </select>
+        <button className="btn small primary" disabled={busy}>Create escalation</button>
+      </form>
+      <DataTable
+        rows={list.data || []}
+        empty="No escalations"
+        columns={[
+          { key: 'reference', label: 'Reference' },
+          { key: 'category', label: 'Category' },
+          { key: 'escalatedBy', label: 'Raised by' },
+          { key: 'reviewingAuthority', label: 'Reviewer', render: (r) => r.reviewingAuthority || 'Awaiting assignment' },
+          { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Approved' || r.status === 'Resolved' ? 'success' : 'neutral'}>{r.status}</Badge> },
+          { key: 'reason', label: 'Reason' }
+        ]}
+      />
+    </Card>
+  );
+}
+
 export default function HodTimetable() {
+  const { hasPermission } = useAuthority();
+  const canReviewTimetable = ['timetable.approve', 'timetable.reject', 'timetable.returnCorrection']
+    .some((k) => hasPermission(k));
+  const canApproveTimetable = hasPermission('timetable.approve');
+  const canRejectTimetable = hasPermission('timetable.reject');
+  const canPublishTimetable = hasPermission('timetable.publish');
+  const canRaiseEscalation = hasPermission('escalation.create');
   const { data, loading, error, reload } = useFetch('/api/hod/timetable', {
     events: ['timetable.created', 'timetable.updated', 'timetable.published', 'timetable.cancelled']
   });
@@ -123,15 +181,16 @@ export default function HodTimetable() {
     { key: 'remark', label: 'Remark', render: (r) => r.remark || '—' },
     { key: 'actions', label: 'Actions', render: (r) => (
       <div className="row-actions">
-        {!isPublished(r) && (
-          <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: 'Approved', remark: r.remark || '' }); setErrorMessage(''); }}>Review</button>
+        {!isPublished(r) && canReviewTimetable && (
+          <button className="btn small ghost" onClick={() => { setReviewing(r); setForm({ status: canApproveTimetable ? 'Approved' : canRejectTimetable ? 'Rejected' : 'Pending', remark: r.remark || '' }); setErrorMessage(''); }}>Review</button>
         )}
-        {canPublish(r) && (
+        {canPublish(r) && canPublishTimetable && (
           <button className="btn small primary" disabled={busy} onClick={() => publish(r)}>
             {r.status === 'Approved' ? 'Publish approved' : 'Approve & publish'}
           </button>
         )}
-        {isPublished(r) && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
+        {canPublish(r) && !canPublishTimetable && <span className="muted-sm">Approved · awaiting authorized publisher</span>}
+        {isPublished(r) && canPublishTimetable && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
         {isPublished(r) && <button className="btn small ghost" onClick={() => { setRequesting(r); setErrorMessage(''); }}>Request change</button>}
         {isPublished(r) && <Badge tone="success">Published</Badge>}
       </div>
@@ -210,14 +269,16 @@ export default function HodTimetable() {
         subtitle="Review faculty requests, assign substitutes, and reverse approved changes"
       />
 
+      {canRaiseEscalation && <EscalationSection onChanged={() => { reload(); changes.reload(); }} />}
+
       {reviewing && (
         <Modal title={`Review · ${reviewing.subjectName}`} onClose={() => setReviewing(null)}>
           <form onSubmit={review} className="form-grid">
             <Field label="Decision">
               <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="Approved">Approve (awaits publish)</option>
-                <option value="Pending">Send back for correction</option>
-                <option value="Rejected">Reject</option>
+                {canApproveTimetable && <option value="Approved">Approve (awaits publish)</option>}
+                {hasPermission('timetable.returnCorrection') && <option value="Pending">Send back for correction</option>}
+                {canRejectTimetable && <option value="Rejected">Reject</option>}
               </select>
             </Field>
             <Field label={`Remark${form.status === 'Rejected' ? ' (rejection reason required)' : ''}`}>

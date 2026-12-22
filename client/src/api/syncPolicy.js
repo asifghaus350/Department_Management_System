@@ -21,7 +21,7 @@ export function domainsFor(url = '') {
     if (!domains.size || /profile|enrolment|promotion/.test(path)) add('people');
   }
   if (/course|subject|semester|academic|setup|department|school|batch|section|elective/.test(path)) add('academic');
-  if (/permission|role|delegation|\/users|\/auth\//.test(path)) add('access');
+  if (/permission|role|delegation|authority|escalation|handover|acting-assignment|\/users|\/auth\//.test(path)) add('access');
   if (/library|hostel|transport|placement|project|service/.test(path)) add('services');
   if (/dashboard|overview|actionable|audit|report/.test(path)) add('*');
   if (!domains.size) add('*');
@@ -31,6 +31,7 @@ export function domainsFor(url = '') {
 export function affectedQuery(query, mutation) {
   // A query can depend on several domains, but a write changes its primary
   // domain. Assignment writes must not masquerade as enrolment changes.
+  if (/^\/api\/(?:admin\/)?acting-assignments(?:\/|\?|$)/i.test(mutation)) return true;
   const changes = domainsFor(mutation).slice(0, 1);
   const reads = domainsFor(query);
   // Permission / enrolment changes can alter the authorization of any view.

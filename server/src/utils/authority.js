@@ -49,7 +49,11 @@ export async function recordAuthority(req, {
       originalOccurrence,
       previousValues,
       updatedValues,
-      reason
+      reason,
+      // Step 04.5 — full acting authority attribution on every academic decision.
+      actingAssignmentId: req.authority?.actingAssignmentId || '',
+      linkedRoleAssignmentId: req.authority?.linkedRoleAssignmentId || '',
+      employeeId: req.authority?.employeeId || ''
     });
   } catch (error) {
     console.error('Audit entry could not be saved:', error.message);

@@ -56,7 +56,12 @@ const teachingAllocationSchema = new mongoose.Schema(
     enteredBy: { type: String, trim: true, default: '' },
     authorityRef: { type: String, trim: true, default: '' },
     approvedBy: { type: String, trim: true },
-    approvedAt: { type: Date }
+    approvedAt: { type: Date },
+    // Step 04.5 — real employee identity and acting authority provenance.
+    createdByEmployeeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    approvedByEmployeeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    actingAssignmentId: { type: String, trim: true, default: '' },
+    actingAssignmentRef: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );
