@@ -177,8 +177,11 @@ const notificationQuery = (user) => {
 
 export async function hodDashboard(req, res) {
   try {
-    const departmentId = req.user.departmentId;
-    const hod = await Hod.findOne({ hodId: req.user.identifier }).select('-password').lean();
+    const { departmentId, isActing } = req.authority;
+    const collegeId = collegeIdQuery(req.collegeId ?? req.user.collegeId);
+    const hod = isActing
+      ? { hodId: req.user.identifier, name: req.user.name, departmentId }
+      : await Hod.findOne({ hodId: req.user.identifier, collegeId }).select('-password').lean();
     if (!hod) return res.status(404).json({ message: 'HOD not found' });
 
     const semesters = await Semester.find({ courseId: departmentId }).select('semesterId name -_id').lean();
@@ -188,20 +191,20 @@ export async function hodDashboard(req, res) {
 
     const [department, students, faculty, subjects, events, notifications, leaves, deptStudents] =
       await Promise.all([
-        Course.findOne({ courseId: departmentId }).lean(),
-        Student.find({ courseId: departmentId }).select('rollno name semesterId -_id').sort({ createdAt: -1 }).limit(5).lean(),
-        Faculty.find({ departmentId }).select('facultyId name qualification -_id').sort({ createdAt: -1 }).limit(5).lean(),
+        Course.findOne({ courseId: departmentId, collegeId }).lean(),
+        Student.find({ courseId: departmentId, collegeId }).select('rollno name semesterId -_id').sort({ createdAt: -1 }).limit(5).lean(),
+        Faculty.find({ departmentId, collegeId }).select('facultyId name qualification -_id').sort({ createdAt: -1 }).limit(5).lean(),
         Subject.find({ semesterId: { $in: semesterIds } }).lean(),
         Event.find({ $or: [{ audience: 'all' }, { departmentId }], date: { $gte: todayDate } }).sort({ date: 1 }).limit(5).lean(),
         Notification.find(notificationQuery(req.user)).sort({ createdAt: -1 }).limit(6).lean(),
         LeaveRequest.find({ departmentId, status: 'Pending' }).sort({ createdAt: -1 }).limit(5).lean(),
-        Student.find({ courseId: departmentId }).select('rollno semesterId -_id').lean()
+        Student.find({ courseId: departmentId, collegeId }).select('rollno semesterId -_id').lean()
       ]);
 
     const subjectIds = subjects.map((s) => s.subjectId);
     const [facultyCount, slots, sessions, pendingLeaves, sharedPending, certificatesPending, correctionsPending, submittedSheets, pendingTimetableChanges] =
       await Promise.all([
-        Faculty.countDocuments({ departmentId }),
+        Faculty.countDocuments({ departmentId, collegeId }),
         Timetable.countDocuments({ semesterId: { $in: semesterIds }, collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }),
         Attendance.countDocuments({ rollno: { $in: deptStudents.map((r) => r.rollno) } }),
         LeaveRequest.countDocuments({ departmentId, status: 'Pending' }),

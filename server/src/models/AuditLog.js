@@ -27,6 +27,10 @@ const auditLogSchema = new mongoose.Schema(
     updatedValues: { type: mongoose.Schema.Types.Mixed, default: null },
     reason: { type: String, trim: true, default: '' },
     effectiveRole: { type: String, trim: true, default: '' },
+    // Step 04.5 — exact acting chain and real employee identity.
+    actingAssignmentId: { type: String, trim: true, default: '' },
+    linkedRoleAssignmentId: { type: String, trim: true, default: '' },
+    employeeId: { type: String, trim: true, default: '' },
     at: { type: Date, default: Date.now }
   },
   { timestamps: true }

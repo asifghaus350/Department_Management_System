@@ -28,7 +28,10 @@ const roleAssignmentSchema = new mongoose.Schema(
     delegatedBy: { type: String, trim: true, default: '' },
     reason: { type: String, trim: true, default: '' },
     isPrimary: { type: Boolean, default: false },
-    createdBy: { type: String, trim: true, default: '' }
+    createdBy: { type: String, trim: true, default: '' },
+    // Step 04.5 — link acting grants to their appointment and granular scope.
+    actingAssignmentId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    delegatedPermissions: { type: [String], default: undefined }
   },
   { timestamps: true }
 );

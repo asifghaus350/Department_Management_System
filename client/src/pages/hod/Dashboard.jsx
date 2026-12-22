@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading } from '../../components/UI';
+import { useAuthority } from '../../context/AuthorityContext.jsx';
 import { fmtDate, fileUrl } from '../../utils/format';
 import '../../styles/portal.css';
 import '../../styles/student-dashboard.css';
@@ -45,6 +46,7 @@ function QuickCard({ to, label, value, hint, tone }) {
 }
 
 export default function HodDashboard() {
+  const { actingBanner } = useAuthority();
   const { data, loading, error, reload } = useFetch('/api/dashboard/hod', {
     events: ['allocation.created', 'allocation.approved', 'allocation.revoked',
       'sharedRequest.created', 'sharedRequest.recommended', 'sharedRequest.approved', 'sharedRequest.rejected',
@@ -83,7 +85,7 @@ export default function HodDashboard() {
         <div className="sd-hero-body">
           <small>{greeting()}</small>
           <h1>{hod.name || 'Head of Department'}</h1>
-          <p>Head of Department · {departmentName}</p>
+          <p>{actingBanner ? `Acting Head of Department · ${departmentName}` : `Head of Department · ${departmentName}`}</p>
           <div className="sd-hero-meta">
             <span><small>HOD ID</small><strong>{hod.hodId || '—'}</strong></span>
             <span><small>Email</small><strong>{hod.email || '—'}</strong></span>

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { AuthorityProvider } from './context/AuthorityContext.jsx';
 import { RealtimeProvider } from './context/RealtimeContext.jsx';
 import './styles/index.css';
 
@@ -10,9 +11,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <RealtimeProvider>
-          <App />
-        </RealtimeProvider>
+        <AuthorityProvider>
+          <RealtimeProvider>
+            <App />
+          </RealtimeProvider>
+        </AuthorityProvider>
       </AuthProvider>
     </BrowserRouter>
   </React.StrictMode>

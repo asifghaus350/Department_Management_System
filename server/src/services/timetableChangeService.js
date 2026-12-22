@@ -37,6 +37,11 @@ import {
   validateSchedule, previewSchedule, conflictResponse, normalizeSlot, toInterval, overlaps,
   audienceOverlap, parseTime
 } from '../services/timetableConflictService.js';
+import {
+  assertAcademicAuthority, isSameEmployee, isSameEmployeeFaculty,
+  permissionForChangeType, ACADEMIC_PERMISSIONS as P
+} from './effectiveAuthority.js';
+import { routeToAlternativeReviewer } from './authorityLifecycle.js';
 
 export const TRANSITIONS = {
   Draft: ['Pending', 'Withdrawn', 'Rejected'],
@@ -293,11 +298,19 @@ export async function deanCourseIds(req, college) {
 function assertHodScope(req, slot, change = {}) {
   const role = effectiveRoleOf(req);
   if (role !== 'hod') throw fail(403, 'HOD authority is required');
-  const departmentId = req.user?.departmentId || '';
+  const departmentId = req.authority?.departmentId || req.user?.departmentId || '';
   if (!departmentId) throw fail(403, 'HOD department context is required');
   if (String(slot?.courseId || change.courseId || '') !== String(departmentId)) {
     throw fail(404, 'Timetable slot not found');
   }
+}
+
+/** Step 04.5 — revalidate live acting/permanent authority + granular permission. */
+async function assertChangeAuthority(req, permission) {
+  const authority = await assertAcademicAuthority(req, permission, { role: 'hod' });
+  req.authority = authority;
+  req.actingRole = 'hod';
+  return authority;
 }
 
 async function isFacultyOfSlot(slot, facultyId, college, date) {
@@ -745,6 +758,9 @@ function validateFields({ slot, type, body, date }) {
 /* ---------------- create / correct ---------------- */
 
 export async function createChangeRequest(req, body = {}) {
+  // Populate real employee identity for audit and self-approval comparisons.
+  const identity = await assertAcademicAuthority(req, null);
+  req.authority = identity;
   const college = callerCollege(req);
   const role = effectiveRoleOf(req);
   const slot = await loadSlot(body.slotId, college);
@@ -761,7 +777,9 @@ export async function createChangeRequest(req, body = {}) {
     const owns = await isFacultyOfSlot(slot, req.user.identifier, college, date);
     if (!owns) throw fail(403, 'You can only request changes for classes you teach');
   } else if (role === 'hod') {
+    const authority = await assertChangeAuthority(req, P.CHANGE_REVIEW);
     assertHodScope(req, slot);
+    req.authority = authority;
   } else if (role === 'admin') {
     // Admin may enter a request, but it still needs HOD approval.
   } else {
@@ -832,6 +850,7 @@ export async function createChangeRequest(req, body = {}) {
       requestedBy: req.user.identifier,
       requestedByRole: role,
       createdBy: req.user.identifier,
+      createdByEmployeeId: req.authority?.employeeId || null,
       updatedBy: req.user.identifier
     });
   } catch (error) {
@@ -1011,10 +1030,34 @@ export async function reviewChangeRequest(req, id, body = {}) {
   const college = callerCollege(req);
   const change = await loadChange(id, college);
   const slot = await loadSlot(change.slotId, college);
-  assertHodScope(req, slot, change);
   const action = text(body.action || body.decision).toLowerCase();
   if (!['approve', 'reject', 'return'].includes(action)) {
     throw fail(400, 'Review action must be approve, reject or return');
+  }
+  // Step 04.5 — exact delegated permission for this change type / action.
+  const permission = permissionForChangeType(change.type, action === 'approve' ? 'approve' : action);
+  const authority = await assertChangeAuthority(req, permission);
+  if (action === 'approve' && !authority.permissions.includes(P.CHANGE_REVIEW)) {
+    // change-type approval permission is sufficient; review is not required to approve.
+  }
+  assertHodScope(req, slot, change);
+  // Step 04.5 — self-approval prevention compares actual employee identity.
+  // Role switching or a linked account cannot bypass this restriction.
+  if (isSameEmployee(req, change.requestedBy, change.createdByEmployeeId)
+      || (change.substituteFacultyId && isSameEmployee(req, change.substituteFacultyId))) {
+    let routed = null;
+    try {
+      routed = await routeToAlternativeReviewer({
+        req, change, slot,
+        reason: `Self-approval blocked for ${action} by ${req.user.identifier}`
+      });
+    } catch { /* routing must not mask the restriction */ }
+    throw fail(403, 'You cannot review your own timetable change request',
+      'SELF_APPROVAL_BLOCKED', { routedTo: routed?.hodId || '' });
+  }
+  // Acting HOD assigning themselves as their own substitute.
+  if (change.substituteFacultyId && await isSameEmployeeFaculty(req, change.substituteFacultyId)) {
+    throw fail(403, 'You cannot assign yourself as a substitute', 'SELF_APPROVAL_BLOCKED');
   }
   const note = text(body.note || body.comment || body.reason);
   const fromStatus = change.status;
@@ -1055,6 +1098,7 @@ export async function reviewChangeRequest(req, id, body = {}) {
   const update = {
     status: nextStatus,
     reviewedBy: req.user.identifier,
+    reviewedByEmployeeId: authority.employeeId || null,
     reviewedAt: new Date(),
     decisionBy: req.user.identifier,
     decisionRole: effectiveRoleOf(req),
@@ -1152,6 +1196,9 @@ export async function assignSubstitute(req, id, body = {}) {
   const college = callerCollege(req);
   const change = await loadChange(id, college);
   const slot = await loadSlot(change.slotId, college);
+  const permission = change.substituteFacultyId
+    ? P.CHANGE_REASSIGN_SUBSTITUTE : P.CHANGE_ASSIGN_SUBSTITUTE;
+  const authority = await assertChangeAuthority(req, permission);
   assertHodScope(req, slot, change);
   if (change.status === 'Cancelled' || change.type === 'Cancelled') {
     throw fail(409, 'A cancelled class does not need a substitute', 'INVALID_TRANSITION');
@@ -1166,6 +1213,10 @@ export async function assignSubstitute(req, id, body = {}) {
     collegeId: collegeIdQuery(college)
   }).select('facultyId name -_id').lean();
   if (!sub) throw fail(400, 'Substitute faculty not found');
+  // Self-substitution prevention compares actual employee identity.
+  if (await isSameEmployeeFaculty(req, substituteFacultyId)) {
+    throw fail(403, 'You cannot assign yourself as your own substitute', 'SELF_APPROVAL_BLOCKED');
+  }
   const nextData = {
     ...change,
     substituteFacultyId,
@@ -1194,6 +1245,7 @@ export async function assignSubstitute(req, id, body = {}) {
         substituteRespondedAt: null,
         substituteDeclinedReason: '',
         reviewedBy: req.user.identifier,
+        reviewedByEmployeeId: authority.employeeId || null,
         reviewedAt: new Date(),
         decisionBy: req.user.identifier,
         decisionRole: effectiveRoleOf(req),
@@ -1410,7 +1462,11 @@ export async function reverseChangeRequest(req, id, body = {}) {
   const college = callerCollege(req);
   const change = await loadChange(id, college);
   const slot = await loadSlot(change.slotId, college);
+  await assertChangeAuthority(req, P.CHANGE_REVERSE);
   assertHodScope(req, slot, change);
+  if (isSameEmployee(req, change.requestedBy, change.createdByEmployeeId)) {
+    throw fail(403, 'You cannot reverse your own change request', 'SELF_APPROVAL_BLOCKED');
+  }
   if (change.status !== 'Approved') {
     throw fail(409, `Only an approved change can be reversed (current: ${change.status})`, 'INVALID_TRANSITION');
   }

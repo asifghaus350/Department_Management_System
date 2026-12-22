@@ -88,6 +88,7 @@ import FacultyMarks from './pages/faculty/Marks';
 import HodDashboard from './pages/hod/Dashboard';
 import HodPeople from './pages/hod/People';
 import DeanDashboard from './pages/dean/Dashboard';
+import DeanTimetableOversight from './pages/dean/TimetableOversight.jsx';
 import DeanDepartments from './pages/dean/Departments';
 
 import Events from './pages/Events';
@@ -225,6 +226,7 @@ export default function App() {
 
       <Route path="/dean" element={<ProtectedRoute roles={['dean']}><Layout role="dean" /></ProtectedRoute>}>
         <Route index element={<DeanDashboard />} />
+        <Route path="timetable-oversight" element={<DeanTimetableOversight />} />
         <Route path="departments" element={<DeanDepartments />} />
         <Route path="academics" element={<DeanAcademics />} />
         <Route path="shared-requests" element={<DeanSharedRequests />} />

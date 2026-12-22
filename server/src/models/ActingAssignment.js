@@ -25,11 +25,29 @@ const actingAssignmentSchema = new mongoose.Schema(
     acceptedBy: { type: String, trim: true, default: '' },
     acceptedAt: { type: Date, default: null },
     revokedBy: { type: String, trim: true, default: '' },
-    revokedAt: { type: Date, default: null }
+    revokedAt: { type: Date, default: null },
+    // Step 04.5 — granular delegated permissions. Absent/empty array means
+    // "inherit the role baseline"; an explicit empty array grants nothing.
+    delegatedPermissions: { type: [String], default: undefined },
+    linkedRoleAssignmentId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    suspended: { type: Boolean, default: false },
+    suspendedBy: { type: String, trim: true, default: '' },
+    suspendedAt: { type: Date, default: null },
+    handoverCompletedAt: { type: Date, default: null },
+    rejectedBy: { type: String, trim: true, default: '' },
+    rejectedAt: { type: Date, default: null },
+    declinedBy: { type: String, trim: true, default: '' },
+    declinedAt: { type: Date, default: null },
+    declineReason: { type: String, trim: true, default: '' },
+    cancelledBy: { type: String, trim: true, default: '' },
+    cancelledAt: { type: Date, default: null },
+    cancellationReason: { type: String, trim: true, default: '' },
+    extensionReason: { type: String, trim: true, default: '' }
   },
   { timestamps: true }
 );
 
 actingAssignmentSchema.index({ collegeId: 1, status: 1, until: 1 });
+actingAssignmentSchema.index({ collegeId: 1, identifier: 1, role: 1, status: 1 });
 
 export default mongoose.model('ActingAssignment', actingAssignmentSchema);

@@ -14,6 +14,9 @@ const hodPermissionSchema = new mongoose.Schema(
     payroll: { type: Boolean, default: false },
     feeRefund: { type: Boolean, default: false },
     roleManagement: { type: Boolean, default: false },
+    // Step 04.5 — explicit granular grants and denials (Mongo-safe string arrays).
+    granularPermissions: { type: [String], default: undefined },
+    granularDenials: { type: [String], default: undefined },
     updatedBy: { type: String, trim: true }
   },
   { timestamps: true }

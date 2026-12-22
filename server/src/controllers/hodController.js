@@ -38,6 +38,15 @@ import { DAY_KEYS } from '../utils/schedule.js';
 import { facultyWorkloadBreakdown, buildSchedule, ymd } from '../services/effectiveTimetable.js';
 import { notifyRecipient } from '../utils/notify.js';
 import { emitSync } from '../realtime/index.js';
+import { assertAcademicAuthority, isSameEmployee, ACADEMIC_PERMISSIONS as P } from '../services/effectiveAuthority.js';
+import { routeToAlternativeReviewer } from '../services/authorityLifecycle.js';
+
+const statusPermissionForAllocation = (status) => {
+  if (status === 'Approved') return P.ALLOCATION_APPROVE;
+  if (status === 'Replaced') return P.ALLOCATION_TRANSFER;
+  if (status === 'Returned') return P.ALLOCATION_MODIFY;
+  return P.ALLOCATION_REVOKE;
+};
 
 const todayStart = () => {
   const d = new Date();
@@ -290,6 +299,7 @@ export async function listAllocations(req, res) {
 
 export async function createAllocation(req, res) {
   try {
+    const authority = await assertAcademicAuthority(req, P.ALLOCATION_CREATE, { role: 'hod' });
     const ctx = await deptContext(req);
     const body = req.body;
     const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
@@ -354,8 +364,21 @@ export async function createAllocation(req, res) {
     // Approval is a separate decision. Data-entry permission never implies it:
     // an HOD whose department explicitly disabled approve can only create drafts.
     const requested = String(body.status || 'Proposed');
-    const status = requested === 'Approved' && req.hodPermissions?.approve === false
+    const status = requested === 'Approved' && !authority.permissions.includes(P.ALLOCATION_APPROVE)
       ? 'Proposed' : requested;
+    if (status === 'Approved') {
+      // Self-approval prevention on allocation approval.
+      if (isSameEmployee(req, body.facultyId, body.createdByEmployeeId)) {
+        const routed = await routeToAlternativeReviewer({
+          req, change: { courseId: ctx.departmentId, _id: 'allocation-self' },
+          reason: 'Self-approval blocked on own allocation', slot: null
+        });
+        return res.status(403).json({
+          message: 'You cannot approve your own teaching allocation',
+          code: 'SELF_APPROVAL_BLOCKED', routedTo: routed?.hodId || ''
+        });
+      }
+    }
     const { allocation: doc } = await ensureAllocation({
       ...body,
       subjectType: subject.type || '',
@@ -373,6 +396,7 @@ export async function createAllocation(req, res) {
       tutorialHours: body.tutorialHours, weeklyHours: body.weeklyHours,
       status,
       createdBy: req.user.identifier,
+      createdByEmployeeId: authority.employeeId || null,
       startDate,
       endDate,
       approvedBy: status === 'Approved' ? req.user.identifier : ''
@@ -413,6 +437,8 @@ async function syncFacultySubject(allocation) {
 
 export async function reviewAllocation(req, res) {
   try {
+    const required = statusPermissionForAllocation(req.body.status);
+    const authority = await assertAcademicAuthority(req, required, { role: 'hod' });
     const { status, remark, startDate, endDate } = req.body;
     if (!['Approved', 'Rejected', 'Replaced', 'Returned', 'Revoked'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
@@ -425,6 +451,18 @@ export async function reviewAllocation(req, res) {
     if (!sameCollege(req, allocation.collegeId)) return res.status(404).json({ message: 'Allocation not found' });
     assertDept(allocation.courseId, req.user.departmentId, 'Allocation');
     const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+
+    if (['Approved', 'Rejected', 'Returned'].includes(status)
+        && isSameEmployee(req, allocation.facultyId, allocation.createdByEmployeeId)) {
+      const routed = await routeToAlternativeReviewer({
+        req, change: { _id: allocation._id, courseId: allocation.courseId },
+        reason: 'Self-approval blocked on own allocation decision'
+      });
+      return res.status(403).json({
+        message: 'You cannot decide your own teaching allocation',
+        code: 'SELF_APPROVAL_BLOCKED', routedTo: routed?.hodId || ''
+      });
+    }
 
     if (status === 'Approved') {
       if (allocation.status === 'Approved') {
@@ -462,6 +500,9 @@ export async function reviewAllocation(req, res) {
       allocation.revocationReason = String(remark || '').trim();
     }
     allocation.approvedBy = req.user.identifier;
+    allocation.approvedByEmployeeId = authority.employeeId || null;
+    allocation.actingAssignmentId = authority.actingAssignmentId || '';
+    allocation.actingAssignmentRef = authority.actingAssignmentRef || '';
     allocation.approvedAt = new Date();
     if (startDate) allocation.startDate = new Date(startDate);
     if (endDate) allocation.endDate = new Date(endDate);
@@ -493,10 +534,17 @@ export async function reviewAllocation(req, res) {
 
 export async function removeAllocation(req, res) {
   try {
+    const authority = await assertAcademicAuthority(req, P.ALLOCATION_REVOKE, { role: 'hod' });
     const existing = await TeachingAllocation.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: 'Allocation not found' });
     if (!sameCollege(req, existing.collegeId)) return res.status(404).json({ message: 'Allocation not found' });
     assertDept(existing.courseId, req.user.departmentId, 'Allocation');
+    if (isSameEmployee(req, existing.facultyId, existing.createdByEmployeeId)) {
+      return res.status(403).json({
+        message: 'You cannot revoke your own teaching allocation',
+        code: 'SELF_APPROVAL_BLOCKED'
+      });
+    }
     const college = collegeIdQuery(req.collegeId ?? req.user?.collegeId);
     // Revocation is a status transition, not a deletion: historical records
     // (attendance, marks, submissions) keep their allocation reference.
@@ -693,6 +741,9 @@ export async function reviewTimetableSlot(req, res) {
     if (!['Approved', 'Pending', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
     }
+    const required = status === 'Approved' ? P.TIMETABLE_APPROVE
+      : status === 'Rejected' ? P.TIMETABLE_REJECT : P.TIMETABLE_RETURN;
+    const authority = await assertAcademicAuthority(req, required, { role: 'hod' });
     const existing = await Timetable.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: 'Timetable slot not found' });
     const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
@@ -731,7 +782,9 @@ export async function reviewTimetableSlot(req, res) {
           status,
           remark: note,
           approvedBy: status === 'Approved' ? req.user.identifier : '',
+          approvedByEmployeeId: status === 'Approved' ? (authority.employeeId || null) : null,
           approvedAt: status === 'Approved' ? now : null,
+          actingAssignmentRef: authority.actingAssignmentRef || '',
           // Review never publishes; only publishTimetableSlot sets publication data.
           publishedBy: '',
           publishedAt: null
@@ -766,6 +819,7 @@ export async function reviewTimetableSlot(req, res) {
 // requests cannot both pass a read-before-save check.
 export async function publishTimetableSlot(req, res) {
   try {
+    await assertAcademicAuthority(req, P.TIMETABLE_PUBLISH, { role: 'hod' });
     const slot = await Timetable.findById(req.params.id);
     if (!slot) return res.status(404).json({ message: 'Timetable slot not found' });
     const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
@@ -792,6 +846,14 @@ export async function publishTimetableSlot(req, res) {
     const guard = await withScheduleGuard({
       collegeId: college, day: slot.day, owner: `${req.user.identifier}:${Date.now()}:${Math.random()}`
     }, async () => {
+      // Revalidate authority inside the publication guard so expiry or
+      // revocation during an open approval modal cannot publish the slot.
+      let liveAuthority;
+      try {
+        liveAuthority = await assertAcademicAuthority(req, P.TIMETABLE_PUBLISH, { role: 'hod' });
+      } catch (error) {
+        return { authorityError: error };
+      }
       const check = await validateSchedule(slot, {
         collegeId: college, excludeId: slot._id, stage: 'publish'
       });
@@ -812,6 +874,7 @@ export async function publishTimetableSlot(req, res) {
       slot.status = 'Approved';
       slot.publishedBy = req.user.identifier;
       slot.publishedAt = now;
+      if (liveAuthority?.actingAssignmentId) slot.actingAssignmentRef = liveAuthority.actingAssignmentRef;
       await slot.save();
       return { previousStatus, approvedNow, now };
     });
@@ -821,6 +884,12 @@ export async function publishTimetableSlot(req, res) {
         success: false, message: 'Another publication is in progress for this day; try again',
         conflicts: [{ type: 'CONCURRENT_PUBLICATION', severity: 'BLOCKING', field: 'day',
           message: 'A concurrent publication owns this schedule day.' }]
+      });
+    }
+    if (guard.result?.authorityError) {
+      return res.status(guard.result.authorityError.status || 403).json({
+        message: guard.result.authorityError.message,
+        code: guard.result.authorityError.code || 'AUTHORITY_EXPIRED'
       });
     }
     if (guard.result?.error) return res.status(409).json(guard.result.error);

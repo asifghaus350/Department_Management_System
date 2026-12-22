@@ -29,7 +29,10 @@ async function activeAssignments(payload, usertype) {
   const rows = await RoleAssignment.find({
     identifier: payload.identifier,
     status: 'Active',
-    $or: [{ endDate: null }, { endDate: { $gt: new Date() } }]
+    $and: [
+      { $or: [{ startDate: null }, { startDate: { $lte: new Date() } }] },
+      { $or: [{ endDate: null }, { endDate: { $gt: new Date() } }] }
+    ]
   }).sort({ startDate: 1 }).lean();
   if (rows.length) {
     const list = rows.map((row) => ({
@@ -74,6 +77,7 @@ export async function login(req, res) {
     const payload = {
       id: user._id.toString(),
       role: usertype,
+      loginRole: usertype,
       identifier: user[config.key],
       name: user.name || user[config.key],
       departmentId: user.departmentId || '',
