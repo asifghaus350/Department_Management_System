@@ -92,6 +92,21 @@ export default function TimetableChangePanel({
     onChanged?.();
   };
 
+  const staleNote = (row, allowedStatuses) => {
+    if (!row) return '';
+    const current = rows.find((item) => item._id === row._id);
+    if (!current) {
+      return 'This request is no longer available in your current scope. It may have moved or access may have changed.';
+    }
+    if (!allowedStatuses.includes(current.status)) {
+      return `Another session changed this request to "${statusLabel(current.status)}". Review the latest state before acting.`;
+    }
+    if (row.updatedAt && current.updatedAt && row.updatedAt !== current.updatedAt) {
+      return 'This request was updated in another session. Your note is preserved; review the latest details before saving.';
+    }
+    return '';
+  };
+
   const act = async (fn, successMessage) => {
     setBusy(true);
     setErrorMessage('');
@@ -101,6 +116,10 @@ export default function TimetableChangePanel({
       refresh();
       return true;
     } catch (err) {
+      const status = err.response?.status;
+      // A concurrent edit or deleted record is stale context: refresh the list
+      // while keeping the user's current note visible in the modal.
+      if (status === 404 || status === 409) requests.reload();
       setErrorMessage(apiMessage(err, 'Could not complete this action'));
       return false;
     } finally {
@@ -313,6 +332,7 @@ export default function TimetableChangePanel({
       {reviewing && (
         <Modal title={`Review change — ${reviewing.subjectName}`} onClose={() => setReviewing(null)}>
           <form className="form-grid" onSubmit={review}>
+            <Alert type="warning" message={staleNote(reviewing, ['Pending'])} />
             <Field label="Decision">
               <select value={reviewForm.action} onChange={(e) => setReviewForm({ ...reviewForm, action: e.target.value })}>
                 {hasPermission(CHANGE_PERMISSION[reviewing.type] || 'change.review') && <option value="approve">Approve</option>}
@@ -330,7 +350,9 @@ export default function TimetableChangePanel({
             </p>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setReviewing(null)}>Cancel</button>
-              <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save decision'}</button>
+              <button className="btn primary" disabled={busy || Boolean(staleNote(reviewing, ['Pending']))}>
+                {busy ? 'Saving…' : 'Save decision'}
+              </button>
             </div>
           </form>
         </Modal>
@@ -339,6 +361,7 @@ export default function TimetableChangePanel({
       {assigning && (
         <Modal title={`Assign substitute — ${assigning.subjectName}`} onClose={() => setAssigning(null)}>
           <form className="form-grid" onSubmit={assign}>
+            <Alert type="warning" message={staleNote(assigning, ['Pending', 'Returned', 'AwaitingSubstituteAcceptance'])} />
             <Field label="Substitute faculty">
               <select required value={assignForm.substituteFacultyId}
                 onChange={(e) => setAssignForm({ ...assignForm, substituteFacultyId: e.target.value })}>
@@ -351,7 +374,9 @@ export default function TimetableChangePanel({
             </Field>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setAssigning(null)}>Cancel</button>
-              <button className="btn primary" disabled={busy}>{busy ? 'Inviting…' : 'Send invitation'}</button>
+              <button className="btn primary" disabled={busy || Boolean(staleNote(assigning, ['Pending', 'Returned', 'AwaitingSubstituteAcceptance']))}>
+                {busy ? 'Inviting…' : 'Send invitation'}
+              </button>
             </div>
           </form>
         </Modal>
@@ -360,13 +385,16 @@ export default function TimetableChangePanel({
       {reversing && (
         <Modal title={`Reverse change — ${reversing.subjectName}`} onClose={() => setReversing(null)}>
           <form className="form-grid" onSubmit={reverse}>
+            <Alert type="warning" message={staleNote(reversing, ['Approved'])} />
             <Alert type="error" message="Reversal restores the regular class for this occurrence. It is blocked if attendance is already finalized." />
             <Field label="Reason (required)">
               <textarea rows="2" required minLength={3} value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} />
             </Field>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setReversing(null)}>Cancel</button>
-              <button className="btn danger" disabled={busy}>{busy ? 'Reversing…' : 'Reverse change'}</button>
+              <button className="btn danger" disabled={busy || Boolean(staleNote(reversing, ['Approved']))}>
+                {busy ? 'Reversing…' : 'Reverse change'}
+              </button>
             </div>
           </form>
         </Modal>
@@ -379,12 +407,15 @@ export default function TimetableChangePanel({
             const done = await respond(declining, 'decline', declineReason);
             if (done) setDeclining(null);
           }}>
+            <Alert type="warning" message={staleNote(declining, ['AwaitingSubstituteAcceptance'])} />
             <Field label="Reason (optional)">
               <textarea rows="2" value={declineReason} onChange={(e) => setDeclineReason(e.target.value)} />
             </Field>
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setDeclining(null)}>Cancel</button>
-              <button className="btn danger" disabled={busy}>{busy ? 'Sending…' : 'Decline invitation'}</button>
+              <button className="btn danger" disabled={busy || Boolean(staleNote(declining, ['AwaitingSubstituteAcceptance']))}>
+                {busy ? 'Sending…' : 'Decline invitation'}
+              </button>
             </div>
           </form>
         </Modal>

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api, { apiMessage } from '../api/http';
-import { Alert, Field, Modal } from './UI';
+import { Alert, Badge, Field, Modal } from './UI';
 
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -39,6 +39,19 @@ export default function TimetableChangeForm({ slot, faculty = [], onClose, onSav
   const [previewError, setPreviewError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [stale, setStale] = useState('');
+  const signature = [slotId, day, slot?.time, slot?.roomno || slot?.room || '',
+    slot?.subjectId || slot?.subjectName || '', slot?.section || ''].join('|');
+  const signatureRef = useRef(signature);
+
+  // Keep unsaved input intact when a background sync updates the class, but
+  // ask the user to review the new class data and preview conflicts again.
+  useEffect(() => {
+    if (signatureRef.current === signature) return;
+    signatureRef.current = signature;
+    setPreview(null);
+    setStale('This class was updated in another session. Your draft is preserved; review the latest class details and check conflicts again before submitting.');
+  }, [signature]);
 
   const set = (patch) => { setForm((current) => ({ ...current, ...patch })); setPreview(null); };
 
@@ -94,6 +107,7 @@ export default function TimetableChangeForm({ slot, faculty = [], onClose, onSav
   return (
     <Modal title={`Request change — ${slot?.subjectName || slot?.subjectId || 'Class'} (${day} ${slot?.time || ''})`} onClose={onClose} width={620}>
       <form className="form-grid" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
+        <Alert type="warning" message={stale} onClose={() => setStale('')} />
         <Alert type="error" message={error} onClose={() => setError('')} />
         <Field label="What changes?">
           <select value={form.type} onChange={(e) => set({ type: e.target.value })}>
@@ -173,9 +187,11 @@ export default function TimetableChangeForm({ slot, faculty = [], onClose, onSav
           <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="button" className="btn ghost" onClick={runPreview} disabled={busy}>Check conflicts</button>
           {allowDraft && (
-            <button type="button" className="btn ghost" onClick={() => submit(true)} disabled={busy}>Save draft</button>
+            <button type="button" className="btn ghost" onClick={() => submit(true)} disabled={busy || Boolean(stale)}>Save draft</button>
           )}
-          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Submit for HOD review'}</button>
+          <button className="btn primary" disabled={busy || Boolean(stale)}>
+            {busy ? 'Saving…' : stale ? 'Review latest class data' : 'Submit for HOD review'}
+          </button>
         </div>
       </form>
     </Modal>

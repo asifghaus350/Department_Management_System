@@ -216,7 +216,7 @@ export async function publishResults(req, res) {
     ).lean();
     await ResultPublication.updateOne({ semesterId }, { $set: { published } });
     const students = published
-      ? await Student.find({ semesterId }).select('rollno -_id').lean()
+      ? await Student.find({ semesterId }).select('rollno collegeId -_id').lean()
       : [];
     if (published && !base.published) {
       // Notify every student of the semester; the link opens the exact result.
@@ -229,6 +229,7 @@ export async function publishResults(req, res) {
           category: 'result',
           link: `/student/results?semesterId=${encodeURIComponent(semesterId)}`,
           recordId: semesterId,
+          collegeId: s.collegeId || req.collegeId || req.user?.collegeId || 'MAIN',
           createdBy: req.user.identifier
         })));
       }
@@ -1058,6 +1059,7 @@ export async function finalizeResults(req, res) {
         .filter((row) => ['Published', 'Absent'].includes(row.status))
         .map((row) => row.rollno))];
       if (!previous && recipients.length) {
+        const notificationCollege = req.collegeId || req.user?.collegeId || 'MAIN';
         await Notification.insertMany(recipients.map((rollno) => ({
           title: 'Result published',
           message: `Your result for ${semesterId} has been published. View your marks and grade card.`,
@@ -1066,6 +1068,7 @@ export async function finalizeResults(req, res) {
           category: 'result',
           link: `/student/results?semesterId=${encodeURIComponent(semesterId)}`,
           recordId: semesterId,
+          collegeId: notificationCollege,
           createdBy: req.user.identifier
         })));
       }
@@ -1238,6 +1241,7 @@ export async function reviewRevaluation(req, res) {
         category: 'result',
         link: `/student/results?semesterId=${encodeURIComponent(outcome.semesterId)}`,
         recordId: request.sessionId,
+        collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
         createdBy: req.user.identifier
       });
     }

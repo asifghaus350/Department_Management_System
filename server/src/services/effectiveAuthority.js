@@ -357,7 +357,13 @@ export async function resolveEffectiveAuthority(req, options = {}) {
     // Role-level ceiling ignores department defaults so an explicit acting
     // delegation may grant publication even when the department's default
     // publish flag is false — but never beyond what the role may delegate.
+    // Acting Dean escalation decisions remain explicit-only: they are in the
+    // ceiling so an explicit delegation is honoured, never auto-granted.
     const ceiling = basePermissionsFor(activeRole, { publish: true }, { acting: true });
+    if (activeRole === 'dean') {
+      ceiling.add(P.ESCALATION_DECIDE);
+      ceiling.add(P.ESCALATION_RETURN);
+    }
     const departmentBaseline = basePermissionsFor(activeRole, settings || {}, { acting: true });
 
     // Delegated permissions are an explicit allow-list. Missing/undefined means

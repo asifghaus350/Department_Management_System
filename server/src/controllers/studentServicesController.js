@@ -11,6 +11,7 @@ import ProjectSubmission from '../models/ProjectSubmission.js';
 import Notification from '../models/Notification.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 
 const isId = (id) => mongoose.isValidObjectId(id);
@@ -189,6 +190,7 @@ export async function applyToDrive(req, res) {
       category: 'request',
       link: '/student/placements',
       recordId: drive.driveId,
+      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       createdBy: 'placement-cell'
     });
     res.status(201).json(doc);
@@ -236,8 +238,10 @@ export async function saveDrive(req, res) {
     }).lean();
 
     if (fields.status === 'Published' && !id) {
-      // Notify eligible students that a new drive is open.
-      const students = await Student.find().select('rollno courseId semesterId percentage -_id').lean();
+      // Notify eligible students that a new drive is open, inside this college only.
+      const callerCollege = req.collegeId || req.user?.collegeId || 'MAIN';
+      const students = await Student.find({ collegeId: collegeIdQuery(callerCollege) })
+        .select('rollno courseId semesterId percentage collegeId -_id').lean();
       const notifications = [];
       for (const s of students) {
         if (await eligibleForDrive(s, fields)) {
@@ -249,6 +253,7 @@ export async function saveDrive(req, res) {
             category: 'notice',
             link: '/student/placements',
             recordId: fields.driveId,
+            collegeId: s.collegeId || callerCollege,
             createdBy: req.user.identifier
           });
         }
@@ -291,6 +296,7 @@ export async function updateApplicationStatus(req, res) {
       category: 'request',
       link: '/student/placements',
       recordId: doc.driveId,
+      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       createdBy: req.user.identifier
     });
     res.json(doc);
@@ -413,6 +419,7 @@ export async function reviewSubmission(req, res) {
         category: 'request',
         link: '/student/projects',
         recordId: doc.projectId,
+        collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
         createdBy: req.user.identifier
       });
     }

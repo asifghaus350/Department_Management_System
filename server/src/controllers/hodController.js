@@ -1110,6 +1110,7 @@ export async function reviewCorrection(req, res) {
         message: `Your correction for ${doc.subjectId} on ${new Date(doc.attendanceDate).toISOString().slice(0, 10)} was ${status.toLowerCase()} by the HOD.${remark ? ` ${remark}` : ''}`,
         audience: 'student',
         recipient: doc.rollno,
+        collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
         createdBy: req.user.identifier
       });
     }

@@ -91,6 +91,7 @@ export async function replyToThread(req, res) {
           category: 'request',
           link: `/student/requests?ref=${encodeURIComponent(reference)}`,
           recordId: reference,
+          collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
           createdBy: req.user.identifier
         });
       } catch (error) {

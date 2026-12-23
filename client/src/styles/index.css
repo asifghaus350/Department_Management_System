@@ -112,6 +112,20 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--primary); outli
   border-bottom: 1px solid var(--border);
 }
 .topbar-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.sync-status {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+  color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.sync-status:hover { border-color: var(--primary); color: var(--text); }
+.sync-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--muted); flex: 0 0 auto; }
+.sync-status.connected .sync-dot { background: var(--success, #059669); }
+.sync-status.connecting .sync-dot, .sync-status.reconnecting .sync-dot {
+  background: var(--warning, #b45309); animation: sync-pulse 1s ease-in-out infinite;
+}
+.sync-status.offline .sync-dot, .sync-status.expired .sync-dot { background: var(--danger, #dc2626); }
+@keyframes sync-pulse { 50% { opacity: .35; } }
+@media (max-width: 720px) { .sync-status .sync-label { display: none; } }
 .menu-btn { display: none; }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 10px; }
 .user-chip:hover { background: var(--surface-2); }
@@ -148,6 +162,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--primary); outli
   background: rgba(5, 150, 105, .1); color: var(--success); border: 1px solid rgba(5, 150, 105, .2);
 }
 .alert.error { background: rgba(220, 38, 38, .1); color: var(--danger); border-color: rgba(220, 38, 38, .2); }
+.alert.warning { background: rgba(180, 83, 9, .1); color: var(--warning); border-color: rgba(180, 83, 9, .2); }
 .alert button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 18px; line-height: 1; }
 .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
 .badge.success { background: rgba(5, 150, 105, .12); color: var(--success); }

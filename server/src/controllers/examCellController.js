@@ -42,7 +42,7 @@ function sessionFields(body) {
   };
 }
 
-async function notify(rollno, title, message, link, category = 'general') {
+async function notify(rollno, title, message, link, category = 'general', collegeId = 'MAIN') {
   await Notification.create({
     title,
     message,
@@ -50,6 +50,7 @@ async function notify(rollno, title, message, link, category = 'general') {
     recipient: rollno,
     link: link || '',
     category,
+    collegeId: collegeId || 'MAIN',
     createdBy: 'exam-cell'
   });
 }
@@ -255,7 +256,9 @@ export async function reviewRegistration(req, res) {
       doc.rollno,
       `Exam form ${status.toLowerCase()}`,
       `Your exam form ${doc.acknowledgementNo} was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
-      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=registration`
+      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=registration`,
+      'general',
+      req.collegeId || req.user?.collegeId || 'MAIN'
     );
     res.json(doc);
   } catch (error) {
@@ -344,7 +347,8 @@ export async function issueAdmit(req, res) {
         ? `Your admit card for ${session.name} is on hold: ${blockers.join('; ')}`
         : `Your admit card for ${session.name} is now available (version ${version}).`,
       `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
-      'admit-card'
+      'admit-card',
+      req.collegeId || req.user?.collegeId || 'MAIN'
     );
     emitSync(blockersExist ? 'admitCard.revoked' : 'admitCard.published', {
       users: [rollno], roles: ['examCell', 'admin']
@@ -402,7 +406,8 @@ export async function reissueCard(card, actor, { blockers = [], preserveSnapshot
       ? `Your revised admit card for ${session.name} is on hold: ${blockers.join('; ')}`
       : `A revised admit card (version ${doc.version}) is available for ${session.name}.`,
     `/student/exams?sessionId=${encodeURIComponent(card.sessionId)}&tab=admit`,
-    'admit-card'
+    'admit-card',
+    student.collegeId || 'MAIN'
   );
   emitSync(blocked ? 'admitCard.revoked' : 'admitCard.published', { users: [card.rollno], roles: ['examCell', 'admin'] },
     { resourceId: doc._id, version: doc.version });
@@ -448,7 +453,9 @@ export async function holdAdmit(req, res) {
       rollno,
       'Admit card on hold',
       `Your admit card for ${sessionId} is on hold: ${card.holdReason}`,
-      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=admit`,
+      'general',
+      req.collegeId || req.user?.collegeId || 'MAIN'
     );
     emitSync('admitCard.revoked', { users: [rollno], roles: ['examCell', 'admin'] },
       { resourceId: card._id, version: Date.now() });
@@ -584,7 +591,9 @@ export async function reviewCorrection(req, res) {
       doc.rollno,
       `Admit card correction ${status.toLowerCase()}`,
       `Your ${doc.field.toLowerCase()} correction (${doc.reference}) was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
-      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=requests`
+      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=requests`,
+      'general',
+      req.collegeId || req.user?.collegeId || 'MAIN'
     );
     res.json(doc);
   } catch (error) {

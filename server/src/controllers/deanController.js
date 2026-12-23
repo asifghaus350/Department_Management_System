@@ -706,6 +706,7 @@ export async function decideBooking(req, res) {
             message: `${doc.labName} is occupied on ${doc.day} ${doc.startTime}-${doc.endTime}. Proposed: ${alts.map((a) => `${a.day} ${a.startTime}-${a.endTime}`).join(', ')}`,
             audience: 'hod',
             departmentId: deptId,
+            collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
             createdBy: req.user.identifier
           });
         }
@@ -880,6 +881,7 @@ export async function createNotice(req, res) {
           message: content,
           audience: role,
           departmentId: target.courseId || '',
+          collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
           createdBy: req.user.identifier
         });
       }

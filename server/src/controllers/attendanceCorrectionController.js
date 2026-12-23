@@ -10,9 +10,9 @@ import { sendError } from '../utils/crud.js';
 
 const OPEN = ['Pending'];
 
-async function notify(recipient, audience, title, message, createdBy) {
+async function notify(recipient, audience, title, message, createdBy, collegeId = 'MAIN') {
   if (!recipient) return;
-  await Notification.create({ title, message, audience, recipient, createdBy });
+  await Notification.create({ title, message, audience, recipient, createdBy, collegeId: collegeId || 'MAIN' });
 }
 
 // POST /api/student/attendance/:id/correction { reason }
@@ -57,7 +57,7 @@ export async function studentRequestCorrection(req, res) {
     });
     await notify(record.facultyId, 'faculty', 'Attendance correction request',
       `${req.user.identifier} asked to correct ${record.subjectId} on ${new Date(record.attendanceDate).toISOString().slice(0, 10)}.`,
-      req.user.identifier);
+      req.user.identifier, req.collegeId || req.user.collegeId);
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not raise correction request');
@@ -115,7 +115,7 @@ export async function facultyVerifyCorrection(req, res) {
     const outcome = doc.status === 'Pending' ? 'verified by faculty and sent to the HOD' : doc.status.toLowerCase();
     await notify(doc.rollno, 'student', 'Attendance correction update',
       `Your correction for ${doc.subjectId} on ${new Date(doc.attendanceDate).toISOString().slice(0, 10)} was ${outcome}.`,
-      req.user.identifier);
+      req.user.identifier, req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update request');

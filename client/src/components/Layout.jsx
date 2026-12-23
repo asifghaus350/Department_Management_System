@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useAuthority } from '../context/AuthorityContext.jsx';
+import { useRealtime } from '../context/RealtimeContext';
 import useServices from '../api/useServices';
 import NotificationBell from './NotificationBell';
 import ActingBanner from './ActingBanner.jsx';
@@ -166,6 +167,7 @@ const ROLE_BASE = {
 export default function Layout({ role }) {
   const { user, logout } = useAuth();
   const { validRoles, actingBanner, permissions, switchRole } = useAuthority();
+  const { token, status, lastSyncAt, error: syncError, resync } = useRealtime();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
@@ -218,6 +220,20 @@ export default function Layout({ role }) {
   }, [open]);
 
   const closeMenu = () => setOpen(false);
+  const syncLabel = {
+    connected: 'Live sync',
+    connecting: 'Connecting…',
+    reconnecting: 'Reconnecting…',
+    offline: 'Offline',
+    expired: 'Session expired',
+    idle: 'Sync paused'
+  }[status] || 'Sync paused';
+  const syncTitle = [
+    status === 'connected' ? 'Real-time updates are active.' : 'Real-time updates are not connected; cached data stays visible and will refresh when the connection returns.',
+    lastSyncAt ? `Last update: ${new Date(lastSyncAt).toLocaleTimeString()}` : '',
+    syncError || '',
+    'Click to revalidate now.'
+  ].filter(Boolean).join(' ');
 
   const handleLogout = () => {
     logout();
@@ -312,6 +328,18 @@ export default function Layout({ role }) {
                   ))}
                 </select>
               </label>
+            )}
+            {token && (
+              <button
+                type="button"
+                className={`sync-status ${status}`}
+                onClick={resync}
+                title={syncTitle}
+                aria-label={`${syncLabel}. ${syncTitle}`}
+              >
+                <span className="sync-dot" aria-hidden="true" />
+                <span className="sync-label">{syncLabel}</span>
+              </button>
             )}
             <NotificationBell />
             <button className="icon-btn" onClick={() => setDark((value) => !value)} aria-label="Toggle theme">
