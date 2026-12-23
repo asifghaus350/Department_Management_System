@@ -5,7 +5,9 @@ const queries = new Map();
 let identity = '';
 let watch = () => {};
 let unwatch = () => {};
-const empty = Object.freeze({ data: null, error: '', loading: false, refreshing: false, denied: false });
+const empty = Object.freeze({
+  data: null, error: '', loading: false, refreshing: false, denied: false, updatedAt: 0
+});
 
 function notify(entry) { entry.listeners.forEach((fn) => fn()); }
 function update(entry, patch) {
@@ -36,7 +38,8 @@ export function activeQueries() {
 }
 export function query(url) {
   if (!queries.has(url)) queries.set(url, {
-    url, state: empty, listeners: new Set(), generation: 0, promise: null, lastRead: 0
+    url, state: empty, listeners: new Set(), generation: 0, promise: null, lastRead: 0,
+    timer: null, controller: null, again: false
   });
   return queries.get(url);
 }
@@ -69,6 +72,7 @@ export async function read(url, force = false) {
   if (!force && Date.now() - entry.lastRead < 1000 && entry.state.data !== null) return;
   const generation = ++entry.generation;
   const token = identity;
+  const wasDenied = Boolean(entry.state.denied);
   const controller = new AbortController();
   entry.controller = controller;
   update(entry, { loading: entry.state.data === null, refreshing: true });
@@ -79,7 +83,11 @@ export async function read(url, force = false) {
       // Stable reference for unchanged data prevents form-initialization effects
       // from running on focus/recovery/fallback reads.
       const same = JSON.stringify(data) === JSON.stringify(entry.state.data);
-      update(entry, { data: same ? entry.state.data : data, error: '', loading: false, refreshing: false, denied: false });
+      update(entry, { data: same ? entry.state.data : data, error: '', loading: false,
+        refreshing: false, denied: false, updatedAt: Date.now() });
+      // A denied subscription was detached server-side. Once access is restored
+      // and an authorized read succeeds again, re-register the active query.
+      if (wasDenied && subscribable(url)) watch(url);
     })
     .catch((error) => {
       if (controller.signal.aborted || token !== identity || generation !== entry.generation) return;
@@ -100,7 +108,17 @@ export async function read(url, force = false) {
 export function invalidate(url, denied = false) {
   const entry = queries.get(url);
   if (!entry?.listeners.size) return;
-  if (denied) update(entry, { data: null, denied: true, error: 'Access changed. Rechecking authorization…' });
+  if (denied) {
+    // Drop any in-flight authorized read immediately: its response predates
+    // the access change and must never repopulate a now-unauthorized view.
+    entry.generation += 1;
+    entry.controller?.abort();
+    entry.promise = null;
+    update(entry, {
+      data: null, denied: true, loading: false, refreshing: false,
+      error: 'Access changed. Rechecking authorization…'
+    });
+  }
   if (entry.timer) return;
   entry.timer = setTimeout(() => { entry.timer = null; void read(url, true); }, 100);
 }

@@ -25,10 +25,10 @@ const collegeStudentQuery = (req, rollno) => ({
   collegeId: collegeQuery(req)
 });
 
-async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '') {
+async function notify(rollno, title, message, createdBy, category = 'general', link = '', recordId = '', collegeId = 'MAIN') {
   // A notification failure must never undo a successful money movement.
   try {
-    await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId });
+    await Notification.create({ title, message, audience: 'student', recipient: rollno, createdBy, category, link, recordId, collegeId: collegeId || 'MAIN' });
   } catch (error) {
     console.error('Fee notification could not be saved:', error.message);
   }
@@ -304,7 +304,7 @@ export async function recordPayment(req, res) {
       verifiedBy: req.user.identifier,
       verifiedAt: new Date()
     });
-    await notify(rollno, 'Fee payment received', `Rs ${doc.amount} received by the Accounts Office. Receipt ${doc.receiptNo}.`, req.user.identifier, 'fee-verification', `/student/fees?receipt=${doc._id}`, String(doc._id));
+    await notify(rollno, 'Fee payment received', `Rs ${doc.amount} received by the Accounts Office. Receipt ${doc.receiptNo}.`, req.user.identifier, 'fee-verification', `/student/fees?receipt=${doc._id}`, String(doc._id), req.collegeId || req.user.collegeId);
     emitSync('payment.confirmed', { users: [rollno], roles: ['admin', 'accounts'] },
       { resourceId: doc._id, version: Date.now() });
     res.status(201).json(doc);
@@ -374,7 +374,7 @@ export async function verifyPayment(req, res) {
       decision === 'Approve'
         ? `Your payment of Rs ${doc.amount} (${doc.attemptRef || doc.reference}) is verified. Receipt ${doc.receiptNo}.`
         : `Your payment ${doc.attemptRef || doc.reference} could not be verified: ${note}`,
-      req.user.identifier);
+      req.user.identifier, 'general', '', '', req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not verify payment');
@@ -404,7 +404,7 @@ export async function createAdjustment(req, res) {
     const doc = await FeeAdjustment.create({
       rollno, semesterId, type, amount, reason, reference, approvedBy: req.user.identifier
     });
-    await notify(rollno, `Fee ${type.toLowerCase()} approved`, `Rs ${amount} ${type.toLowerCase()} for ${semesterId}: ${reason}`, req.user.identifier);
+    await notify(rollno, `Fee ${type.toLowerCase()} approved`, `Rs ${amount} ${type.toLowerCase()} for ${semesterId}: ${reason}`, req.user.identifier, 'general', '', '', req.collegeId || req.user.collegeId);
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not save adjustment');
@@ -438,7 +438,7 @@ export async function sendReminders(req, res) {
     Object.assign(query, req.collegeId === 'MAIN'
       ? { collegeId: { $in: ['MAIN', ''] } }
       : { collegeId: req.collegeId });
-    const students = await Student.find(query).select('rollno name courseId semesterId -_id').lean();
+    const students = await Student.find(query).select('rollno name courseId semesterId collegeId -_id').lean();
     const status = await feeStatusFor(students);
     const due = students.filter((s) => status[s.rollno].configured && status[s.rollno].balance > 0);
     if (due.length) {
@@ -451,6 +451,7 @@ export async function sendReminders(req, res) {
             + (fee.fine ? ` Includes late fine Rs ${fee.fine}.` : ''),
           audience: 'student',
           recipient: s.rollno,
+          collegeId: s.collegeId || req.collegeId || req.user?.collegeId || 'MAIN',
           createdBy: req.user.identifier
         };
       }));
@@ -532,7 +533,8 @@ async function applyGatewayPayment(attemptId, payment) {
         { new: true }
       ).lean();
       if (done) {
-        await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online');
+        const feeStudent = await Student.findOne({ rollno: done.rollno }).select('collegeId -_id').lean();
+        await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online', 'general', '', '', feeStudent?.collegeId || 'MAIN');
         emitSync('payment.confirmed', { users: [done.rollno], roles: ['admin', 'accounts'] },
           { resourceId: done._id, version: Date.now() });
         return done;
@@ -856,7 +858,7 @@ export async function respondComplaint(req, res) {
       { new: true }
     ).lean();
     if (!doc) return res.status(409).json({ message: 'This complaint is already closed' });
-    await notify(doc.rollno, `Fee complaint ${status.toLowerCase()}`, `${doc.reference}: ${response || 'Accounts Office is looking into it.'}`, req.user.identifier, 'request', `/student/requests?ref=${encodeURIComponent(doc.reference)}`, doc.reference);
+    await notify(doc.rollno, `Fee complaint ${status.toLowerCase()}`, `${doc.reference}: ${response || 'Accounts Office is looking into it.'}`, req.user.identifier, 'request', `/student/requests?ref=${encodeURIComponent(doc.reference)}`, doc.reference, req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update complaint');

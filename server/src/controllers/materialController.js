@@ -110,7 +110,7 @@ async function notifyRecipients(material, rollnos, actor) {
       message: `${material.title}${material.subjectName ? ` · ${material.subjectName}` : ''}`,
       audience: 'student', recipient: rollno, category: 'general',
       link: `/student/materials?subjectId=${encodeURIComponent(material.subjectId || '')}`,
-      recordId: String(material._id), createdBy: actor
+      recordId: String(material._id), collegeId: material.collegeId || 'MAIN', createdBy: actor
     });
     sent += 1;
   }

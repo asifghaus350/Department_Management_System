@@ -182,13 +182,14 @@ export async function admitStateFor(student, session, registration, settings) {
   };
 }
 
-async function notifyStudent(rollno, title, message, link) {
+async function notifyStudent(rollno, title, message, link, collegeId = 'MAIN') {
   await Notification.create({
     title,
     message,
     audience: 'student',
     recipient: rollno,
     link: link || '',
+    collegeId: collegeId || 'MAIN',
     createdBy: 'exam-cell'
   });
 }
@@ -349,7 +350,8 @@ export async function submitRegistration(req, res) {
       student.rollno,
       'Exam form submitted',
       `Your exam form for ${session.name} was submitted (${acknowledgementNo}).`,
-      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=registration`
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=registration`,
+      req.collegeId || req.user?.collegeId || 'MAIN'
     );
     res.status(201).json(doc);
   } catch (error) {
@@ -390,7 +392,8 @@ export async function raiseAdmitCorrection(req, res) {
       student.rollno,
       'Admit card correction received',
       `Your ${field.toLowerCase()} correction request ${doc.reference} is with the Exam Cell.`,
-      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=requests`
+      `/student/exams?sessionId=${encodeURIComponent(sessionId)}&tab=requests`,
+      req.collegeId || req.user?.collegeId || 'MAIN'
     );
     res.status(201).json(doc);
   } catch (error) {

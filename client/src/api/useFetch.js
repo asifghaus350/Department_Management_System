@@ -2,7 +2,9 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { listen, query, read, setQueryData } from './queryStore';
 import { useRealtime } from '../context/RealtimeContext';
 
-const disabled = Object.freeze({ data: null, loading: false, error: '', refreshing: false });
+const disabled = Object.freeze({
+  data: null, loading: false, error: '', refreshing: false, denied: false, updatedAt: 0
+});
 // Existing Boolean second argument and {enabled} options remain compatible.
 // The shared provider manages focus, reconnect and one 25s recovery scheduler;
 // components do not open connections or create polling intervals.
@@ -19,5 +21,6 @@ export default function useFetch(url, options = true) {
   return { ...state,
     error: state.data !== null && !state.denied ? '' : state.error,
     backgroundError: state.data !== null ? state.error : '',
+    stale: Boolean(state.denied),
     loading: active && state.data === null && !state.error ? true : state.loading, reload, setData };
 }

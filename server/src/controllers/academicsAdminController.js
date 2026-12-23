@@ -363,6 +363,7 @@ export async function reviewElectiveRegistration(req, res) {
       message: `Your elective choice ${doc.subjectId} was ${status.toLowerCase()}.${remark ? ` ${remark}` : ''}`,
       audience: 'student',
       recipient: doc.rollno,
+      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       createdBy: req.user.identifier
     });
     res.json(doc);

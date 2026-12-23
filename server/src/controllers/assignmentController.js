@@ -95,7 +95,15 @@ function studentView(row, master) {
     window: windowFor(policy),
     marks: showMarks ? row.marks : null,
     feedback: showMarks ? row.feedback : '',
-    graded: showMarks && row.gradedAt != null
+    graded: showMarks && row.gradedAt != null,
+    // Never leak evaluation metadata before marks are published: otherwise an
+    // unpublished grade changes the student's query response and triggers a
+    // real-time refresh that reveals grading activity.
+    gradedAt: showMarks ? row.gradedAt : null,
+    gradedBy: showMarks ? row.gradedBy : '',
+    updatedAt: showMarks
+      ? row.updatedAt
+      : (row.submittedAt || row.draftSavedAt || row.createdAt || row.updatedAt)
   };
 }
 

@@ -124,6 +124,7 @@ export async function createStudent(req, res) {
           message: `Student ${doc.rollno} (${doc.name || ''}) has been enrolled in ${doc.courseId} ${doc.semesterId || ''}.`.trim(),
           audience: 'hod',
           departmentId: doc.courseId,
+          collegeId: doc.collegeId,
           category: 'general',
           recordId: doc.rollno,
           createdBy: req.user?.identifier || ''
