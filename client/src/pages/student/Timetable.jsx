@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
+import TimetablePdfButton from '../../components/TimetablePdfButton';
 import '../../styles/student-dashboard.css';
 import '../../styles/student-academics.css';
 
@@ -79,7 +80,7 @@ export default function StudentTimetable() {
 
   return (
     <>
-      <PageHeader title="Timetable" subtitle={subtitle || 'Your classes'} />
+      <PageHeader title="Timetable" subtitle={subtitle || 'Your classes'} action={<TimetablePdfButton />} />
 
       {!published ? (
         <Card>

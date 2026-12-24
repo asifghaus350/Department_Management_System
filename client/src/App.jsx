@@ -81,6 +81,7 @@ import ExamCellResults from './pages/examCell/Results';
 
 import FacultyDashboard from './pages/faculty/Dashboard';
 import FacultyAttendance from './pages/faculty/Attendance';
+import FacultyWorkload from './pages/faculty/Workload';
 import FacultyAssignments from './pages/faculty/Assignments';
 import FacultyTimetable from './pages/faculty/Timetable';
 import FacultyMarks from './pages/faculty/Marks';
@@ -94,6 +95,7 @@ import DeanDepartments from './pages/dean/Departments';
 import Events from './pages/Events';
 import LeaveRequests from './pages/LeaveRequests';
 import Reports from './pages/Reports';
+import AcademicReports from './pages/AcademicReports';
 import Profile from './pages/Profile';
 import Notifications from './pages/Notifications';
 
@@ -142,6 +144,7 @@ export default function App() {
         <Route path="exams" element={<AdminExams />} />
         <Route path="results" element={<AdminResults />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="academic-reports" element={<AcademicReports />} />
         <Route path="events" element={<Events />} />
         <Route path="certificates" element={<Certificates />} />
         <Route path="library" element={<AdminLibrary />} />
@@ -160,6 +163,7 @@ export default function App() {
         <Route path="assignments" element={<Assignments />} />
         <Route path="subjects" element={<StudentSubjects />} />
         <Route path="attendance" element={<StudentAttendance />} />
+        <Route path="reports" element={<AcademicReports />} />
         <Route path="fees" element={<StudentFees />} />
         <Route path="results" element={<StudentResults />} />
         <Route path="exams" element={<Exams />} />
@@ -184,6 +188,8 @@ export default function App() {
       <Route path="/faculty" element={<ProtectedRoute roles={['faculty']}><Layout role="faculty" /></ProtectedRoute>}>
         <Route index element={<FacultyDashboard />} />
         <Route path="attendance" element={<FacultyAttendance />} />
+        <Route path="workload" element={<FacultyWorkload />} />
+        <Route path="reports" element={<AcademicReports />} />
         <Route path="assignments" element={<FacultyAssignments />} />
         <Route path="marks" element={<FacultyMarks />} />
         <Route path="timetable" element={<FacultyTimetable />} />
@@ -213,6 +219,7 @@ export default function App() {
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="reports" element={<HodReports />} />
+        <Route path="academic-reports" element={<AcademicReports />} />
         <Route path="announcements" element={<Announcements />} />
         <Route path="events" element={<Events />} />
         {commonRoutes}
@@ -235,6 +242,7 @@ export default function App() {
         <Route path="results" element={<DeanResults />} />
         <Route path="notices" element={<DeanNotices />} />
         <Route path="reports" element={<DeanReports />} />
+        <Route path="academic-reports" element={<AcademicReports />} />
         <Route path="leave" element={<LeaveRequests />} />
         <Route path="profile-requests" element={<ProfileRequests />} />
         <Route path="announcements" element={<Announcements />} />

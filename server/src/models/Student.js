@@ -36,6 +36,9 @@ const studentSchema = new mongoose.Schema(
       enum: ['Active', 'Provisional', 'Suspended', 'Detained', 'Withdrawn', 'Graduated'],
       default: 'Active'
     },
+    // Optional date on which a withdrawn/graduated student exited; historical
+    // dates before this remain part of that date's roster and reports.
+    exitedOn: { type: Date, default: null },
     accountStatus: { type: String, enum: ['Active', 'Suspended', 'Inactive'], default: 'Active' },
     admissionRoute: {
       type: String,

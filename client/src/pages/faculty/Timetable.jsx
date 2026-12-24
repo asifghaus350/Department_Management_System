@@ -2,6 +2,7 @@ import { useState } from 'react';
 import useFetch from '../../api/useFetch';
 import TimetableGrid from '../../components/TimetableGrid';
 import EffectiveSessions from '../../components/EffectiveSessions';
+import TimetablePdfButton from '../../components/TimetablePdfButton';
 import TimetableChangeForm from '../../components/TimetableChangeForm';
 import TimetableChangePanel from '../../components/TimetableChangePanel';
 import { Alert, ErrorBox, Loading, PageHeader } from '../../components/UI';
@@ -29,7 +30,7 @@ export default function FacultyTimetable() {
 
   return (
     <>
-      <PageHeader title="Time table" subtitle="Your weekly schedule, effective changes and substitution invitations" />
+      <PageHeader title="Time table" subtitle="Your weekly schedule, effective changes and substitution invitations" action={<TimetablePdfButton />} />
       <Alert message={message} onClose={() => setMessage('')} />
       <TimetableGrid
         slots={weekly.data || []}

@@ -36,6 +36,9 @@ import LabGroup from '../models/LabGroup.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { DAY_KEYS } from '../utils/schedule.js';
 import { facultyWorkloadBreakdown, buildSchedule, ymd } from '../services/effectiveTimetable.js';
+import { computeWorkload, workloadPublicRow } from '../services/workloadService.js';
+import { getSettings } from '../utils/settings.js';
+import { buildCsv } from '../utils/csv.js';
 import { notifyRecipient } from '../utils/notify.js';
 import { emitSync } from '../realtime/index.js';
 import { assertAcademicAuthority, isSameEmployee, ACADEMIC_PERMISSIONS as P } from '../services/effectiveAuthority.js';
@@ -1045,6 +1048,7 @@ export async function listCorrections(req, res) {
     const facultyIds = new Set(ctx.faculty.map((f) => f.facultyId));
     // Student requests reach the HOD only after the faculty has verified them.
     query.stage = { $ne: 'Faculty' };
+    query.collegeId = ctx.collegeId;
     const rows = (await AttendanceCorrection.find(query).sort({ createdAt: -1 }).lean())
       .filter((c) => facultyIds.has(c.facultyId) || ctx.subjectIds.includes(c.subjectId));
     res.json(rows);
@@ -1151,7 +1155,10 @@ export async function requestCorrection(req, res) {
 
 export async function myCorrections(req, res) {
   try {
-    res.json(await AttendanceCorrection.find({ facultyId: req.user.identifier }).sort({ createdAt: -1 }).lean());
+    res.json(await AttendanceCorrection.find({
+      facultyId: req.user.identifier,
+      collegeId: collegeIdQuery(resolveCollegeId(req.collegeId ?? req.user?.collegeId))
+    }).sort({ createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch your correction requests');
   }
@@ -1430,35 +1437,42 @@ export async function facultyWorkload(req, res) {
       collegeId: ctx.collegeId
     }).lean();
     const range = currentWeekRange();
-    const breakdown = await facultyWorkloadBreakdown({
-      collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
-      departmentId: ctx.departmentId,
+    const settings = await getSettings();
+    const computed = await computeWorkload({
+      collegeId: ctx.rawCollegeId || 'MAIN',
+      departmentIds: [ctx.departmentId],
       facultyIds: ctx.faculty.map((f) => f.facultyId),
       from: range.from,
-      to: range.to
+      to: range.to,
+      settings
     });
     const rows = ctx.faculty.map((f) => {
       const mine = allocations.filter((a) => a.facultyId === f.facultyId);
-      const w = breakdown[f.facultyId] || {};
+      const w = workloadPublicRow(f.facultyId, f.name, computed.stats[f.facultyId], settings, range);
       return {
-        facultyId: f.facultyId,
-        name: f.name,
+        ...w,
         classes: mine.length,
         allocated: mine.length,
-        scheduled: w.scheduled || 0,
-        delivered: w.delivered || 0,
-        cancelled: w.cancelled || 0,
-        rescheduled: w.rescheduled || 0,
-        substitute: w.substitute || 0,
-        makeup: w.makeup || 0,
         workload: {
           allocated: mine.length,
-          scheduled: w.scheduled || 0,
-          delivered: w.delivered || 0,
-          cancelled: w.cancelled || 0,
-          rescheduled: w.rescheduled || 0,
-          substitute: w.substitute || 0,
-          makeup: w.makeup || 0
+          scheduled: w.scheduled,
+          delivered: w.delivered,
+          cancelled: w.cancelled,
+          rescheduled: w.rescheduled,
+          substitute: w.substitute,
+          makeup: w.makeup,
+          moved: w.moved,
+          blocked: w.blocked,
+          deliveryConfirmed: w.deliveryConfirmed,
+          unconfirmed: w.unconfirmed,
+          scheduledMinutes: w.scheduledMinutes,
+          deliveredMinutes: w.deliveredMinutes,
+          scheduledHours: w.scheduledHours,
+          deliveredHours: w.deliveredHours,
+          totalAttributedHours: w.totalAttributedHours,
+          expectedHours: w.expectedHours,
+          utilisationPercent: w.utilisationPercent,
+          fullTimeWeeklyHours: w.fullTimeWeeklyHours
         },
         period: range,
         subjects: mine.map((a) => a.subjectId),
@@ -1505,37 +1519,46 @@ async function facultyWorkloadData(ctx) {
     collegeId: ctx.collegeId
   }).lean();
   const range = currentWeekRange();
-  const breakdown = await facultyWorkloadBreakdown({
+  const settings = await getSettings();
+  const computed = await computeWorkload({
     collegeId: ctx.rawCollegeId || 'MAIN',
-    departmentId: ctx.departmentId,
+    departmentIds: [ctx.departmentId],
     facultyIds: ctx.faculty.map((f) => f.facultyId),
     from: range.from,
-    to: range.to
+    to: range.to,
+    settings
   });
   return ctx.faculty.map((f) => {
     const mine = allocations.filter((a) => a.facultyId === f.facultyId);
-    const w = breakdown[f.facultyId] || {};
+    const w = workloadPublicRow(f.facultyId, f.name, computed.stats[f.facultyId], settings, range);
     return {
-      facultyId: f.facultyId,
-      name: f.name,
+      ...w,
       classes: mine.length,
       allocated: mine.length,
-      scheduled: w.scheduled || 0,
-      delivered: w.delivered || 0,
-      cancelled: w.cancelled || 0,
-      rescheduled: w.rescheduled || 0,
-      substitute: w.substitute || 0,
-      makeup: w.makeup || 0,
       workload: {
         allocated: mine.length,
-        scheduled: w.scheduled || 0,
-        delivered: w.delivered || 0,
-        cancelled: w.cancelled || 0,
-        rescheduled: w.rescheduled || 0,
-        substitute: w.substitute || 0,
-        makeup: w.makeup || 0
+        scheduled: w.scheduled,
+        delivered: w.delivered,
+        cancelled: w.cancelled,
+        rescheduled: w.rescheduled,
+        substitute: w.substitute,
+        makeup: w.makeup,
+        moved: w.moved,
+        blocked: w.blocked,
+        deliveryConfirmed: w.deliveryConfirmed,
+        unconfirmed: w.unconfirmed,
+        scheduledMinutes: w.scheduledMinutes,
+        deliveredMinutes: w.deliveredMinutes,
+        scheduledHours: w.scheduledHours,
+        deliveredHours: w.deliveredHours,
+        totalAttributedHours: w.totalAttributedHours,
+        expectedHours: w.expectedHours,
+        utilisationPercent: w.utilisationPercent,
+        fullTimeWeeklyHours: w.fullTimeWeeklyHours
       },
-      subjects: mine.map((a) => a.subjectId)
+      period: range,
+      subjects: mine.map((a) => a.subjectId),
+      sections: [...new Set(mine.map((a) => a.section).filter(Boolean))]
     };
   });
 }
@@ -1632,9 +1655,10 @@ export async function exportHodReport(req, res) {
     let rows = [];
 
     if (type === 'workload') {
-      header = ['Faculty', 'ID', 'Classes', 'Subjects'];
+      header = ['Faculty', 'ID', 'Classes', 'Subjects', 'Scheduled Hours', 'Delivered Hours', 'Attributed Hours', 'Utilisation %'];
       const workloads = await facultyWorkloadData(ctx);
-      rows = workloads.map((w) => [w.name, w.facultyId, w.classes, w.subjects?.join('; ') || '']);
+      rows = workloads.map((w) => [w.name, w.facultyId, w.classes, w.subjects?.join('; ') || '',
+        w.scheduledHours ?? '', w.deliveredHours ?? '', w.totalAttributedHours ?? '', w.utilisationPercent ?? '']);
     } else if (type === 'unassigned') {
       header = ['Subject', 'Code', 'Semester'];
       const assignedIds = new Set((await TeachingAllocation.find({ courseId: ctx.departmentId, status: 'Approved', collegeId: ctx.collegeId }).lean()).map((a) => a.subjectId));
@@ -1671,8 +1695,15 @@ export async function exportHodReport(req, res) {
       }
     }
 
-    const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
-    res.type('text/csv').attachment(`hod-${type}-${new Date().toISOString().slice(0, 10)}.csv`).send(csv);
+    const columns = header.map((label, index) => ({ key: `c${index}`, label }));
+    const records = rows.map((row) => Object.fromEntries(row.map((value, index) => [`c${index}`, value])));
+    const csv = buildCsv({ columns, rows: records, bom: true });
+    await recordAuthority(req, {
+      action: 'report-export', entityType: 'Report', entityId: `hod-${type}`,
+      toStatus: 'Exported', comment: `rows=${rows.length}`, departmentId: ctx.departmentId
+    });
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.type('text/csv; charset=utf-8').attachment(`hod-${type}-${new Date().toISOString().slice(0, 10)}.csv`).send(csv);
   } catch (error) {
     sendError(res, error, 'Could not export report');
   }
