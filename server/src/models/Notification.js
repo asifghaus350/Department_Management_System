@@ -18,7 +18,7 @@ const notificationSchema = new mongoose.Schema(
     // admit card issue, result publication, request decision).
     category: {
       type: String,
-      enum: ['general', 'class-reschedule', 'fee-verification', 'admit-card', 'result', 'request', 'notice'],
+      enum: ['general', 'class-reschedule', 'fee-verification', 'admit-card', 'result', 'request', 'notice', 'attendance', 'workload', 'report'],
       default: 'general'
     },
     // Optional deep link to the exact record (exam form, admit card, request).

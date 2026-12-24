@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
+import AcademicAlerts from '../../components/AcademicAlerts';
 
 export default function DeanDashboard() {
   const { data, loading, error, reload } = useFetch('/api/dean/dashboard', {
@@ -27,6 +28,8 @@ export default function DeanDashboard() {
         <Link className="stat-link" to="/dean/academics"><StatCard label="Pending registers" value={stats.pendingRegisters} tone="amber" /></Link>
         <Link className="stat-link" to="/dean/reports"><StatCard label="Unassigned subjects" value={stats.unassigned} tone="blue" /></Link>
       </div>
+      <div className="pt-section-title"><h2>Attendance follow-up</h2><span>School-wide, from the academic reports</span></div>
+      <AcademicAlerts basePath="/dean" />
 
       <Card>
         <div className="card-title"><h2>Mere decision ka intezar</h2><span>{queue.length} requests</span></div>

@@ -51,6 +51,7 @@ const NAVIGATION = {
       { to: '/admin/password-requests', label: 'Support / Password Resets', icon: '⚿' }
     ] },
     { label: 'Reports & Audit', links: [
+      { to: '/admin/academic-reports', label: 'Academic Reports & Workload' },
       { to: '/admin/reports', label: 'Reports', icon: '◫' },
       { to: '/admin/reports-audit', label: 'Reports & Audit History', icon: '◫' },
       { to: '/admin/audit', label: 'Audit Trail', icon: '✓' }
@@ -61,6 +62,7 @@ const NAVIGATION = {
   student: [
     { links: [{ to: '/student', label: 'Dashboard', icon: '▦', end: true }] },
     { label: 'My Academics', links: [
+      { to: '/student/reports', label: 'Progress Reports' },
       { to: '/student/subjects', label: 'Subjects & Faculty', icon: '▤' },
       { to: '/student/timetable', label: 'Timetable', icon: '▦' },
       { to: '/student/attendance', label: 'Attendance', icon: '✓' },
@@ -97,9 +99,11 @@ const NAVIGATION = {
     ] }
   ],
   faculty: [
+    { to: '/faculty/reports', label: 'Reports & Workload' },
     { to: '/faculty', label: 'Dashboard', icon: '▦', end: true },
     { to: '/faculty/subjects', label: 'My Subjects', icon: '▤' },
     { to: '/faculty/attendance', label: 'Attendance', icon: '✓' },
+    { to: '/faculty/workload', label: 'My Workload', icon: '◫' },
     { to: '/faculty/assignments', label: 'Assignments', icon: '▤' },
     { to: '/faculty/marks', label: 'Marks Entry', icon: '★' },
     { to: '/faculty/timetable', label: 'Time Table', icon: '▦' },
@@ -110,6 +114,7 @@ const NAVIGATION = {
     { to: '/faculty/transport', label: 'Transport', icon: '▣' }
   ],
   hod: [
+    { to: '/hod/academic-reports', label: 'Academic Reports & Workload' },
     { to: '/hod', label: 'Dashboard', icon: '▦', end: true },
     { to: '/hod/overview', label: 'Department Overview', icon: '◫' },
     { to: '/hod/allocations', label: 'Teaching Allocation', icon: '◈' },
@@ -137,6 +142,7 @@ const NAVIGATION = {
     ] }
   ],
   dean: [
+    { to: '/dean/academic-reports', label: 'Academic Reports & Workload' },
     { to: '/dean', label: 'Dashboard', icon: '▦', end: true },
     { to: '/dean/timetable-oversight', label: 'Timetable Oversight', icon: '▦' },
     { to: '/dean/departments', label: 'Departments', icon: '▤' },

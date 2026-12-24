@@ -15,7 +15,14 @@ export async function getSettings() {
 
 const EDITABLE = [
   'minAttendance', 'attendanceLockDays', 'odCountsAsPresent', 'leaveExcludedFromAttendance', 'admitRequireFees', 'admitRequireAttendance',
-  'admitReleaseDate', 'examTitle', 'institutionName', 'feePaymentInfo', 'examRegistrationEnabled', 'services'
+  'admitReleaseDate', 'examTitle', 'institutionName', 'feePaymentInfo', 'examRegistrationEnabled', 'services',
+  'timetablePolicy', 'academicTimezone', 'academicTermStart', 'academicTermEnd', 'attendanceEligibilityStatuses',
+  'attendanceRequireFinalization', 'attendanceAllowDraft', 'attendanceShortageNotifications',
+  'workloadWeeklyFullTimeHours', 'workloadDefaultClassMinutes', 'reportPageSize',
+  'attendanceLateEnabled', 'attendanceExcusedEnabled', 'attendanceLateWeight', 'attendanceExcusedPolicy',
+  'attendanceOpenBeforeMinutes', 'attendanceCloseAfterMinutes', 'attendanceMaxBackdateDays',
+  'attendanceCorrectionWindowDays', 'attendanceStudentCorrections', 'attendanceRequireCompleteRoster',
+  'workloadDeliveryRequiresConfirmation'
 ];
 export { EDITABLE };
 

@@ -16,9 +16,12 @@ import AuditLog from '../models/AuditLog.js';
 import ExportPermission from '../models/ExportPermission.js';
 import { collegeOf, recordAuthority } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
+import { buildCsv } from '../utils/csv.js';
 
 const SENSITIVE = { users: 'personal', academic: 'academic', financial: 'financial' };
-const scope = (college) => ({ $in: [college, 'MAIN', ''] });
+const scope = (college) => (college === 'MAIN'
+  ? { $in: ['MAIN', '', null] }
+  : { $in: [college] });
 const liveRoles = (rows) => {
   const now = Date.now();
   return rows.filter((row) => row.status === 'Active' && (!row.endDate || new Date(row.endDate).getTime() > now));
@@ -137,8 +140,8 @@ async function exportRows(kind, college, filters) {
 const toCsv = (rows) => {
   if (!rows.length) return 'no data\n';
   const keys = Object.keys(rows[0]);
-  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  return [keys.join(','), ...rows.map((r) => keys.map((k) => cell(r[k])).join(','))].join('\n');
+  const columns = keys.map((key) => ({ key, label: key }));
+  return buildCsv({ columns, rows, bom: true });
 };
 
 /** Exports use the same college scope; sensitive kinds need separate permission. */

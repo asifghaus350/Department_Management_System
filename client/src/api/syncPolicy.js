@@ -34,7 +34,11 @@ export function domainsFor(url = '') {
   // prevents a browser from refetching when an unrelated write did not alter it.
   if (WILDCARD.test(path)) return ['*'];
   if (/\/reports?(?:\/|\?|$)/.test(path)) {
-    add('people', 'academic', 'attendance', 'results', 'finance', 'timetable', 'allocations', 'access', 'requests');
+    add('people', 'academic', 'attendance', 'results', 'finance', 'timetable', 'allocations', 'access', 'requests', 'workload', 'audit');
+  }
+  // Step 04.7 academic reporting, workload and audit views.
+  if (/\/step047\//.test(path)) {
+    add('attendance', 'timetable', 'allocations', 'people', 'academic', 'workload', 'audit', 'notifications');
   }
 
   // Specific compound routes first so their primary dependencies are clear.
@@ -97,11 +101,12 @@ export function mutationDomains(url = '') {
   const primary = primaryDomain(path);
   const domains = new Set([primary]);
 
-  if (/timetable/.test(path)) addAll(domains, 'timetable', 'allocations');
+  if (/timetable/.test(path)) addAll(domains, 'timetable', 'allocations', 'workload');
   if (/elective/.test(path)) domains.add('electives');
   if ((/attendance/.test(path) || /correction/.test(path)) && !isExamCorrection(path)) {
-    addAll(domains, 'attendance', 'requests');
+    addAll(domains, 'attendance', 'requests', 'workload');
   }
+  if (/allocation|allotment|shared-request/.test(path)) domains.add('workload');
   if (isExamCorrection(path)) addAll(domains, 'exams', 'requests');
   if (/shared-request/.test(path)) addAll(domains, 'allocations', 'requests');
   if (/\/dean\/notices/.test(path) || /announcement/.test(path) || /\/events(?:\/|$)/.test(path)) {

@@ -7,6 +7,11 @@ import { collegeScope } from '../middleware/collegeScope.js';
 import { expireActingAssignments } from '../services/authorityLifecycle.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
 import { requireDeanPermission } from '../middleware/deanAccess.js';
+import { requireReportAccess } from '../middleware/reportAccess.js';
+import {
+  listReports as listStep047Reports, getReport as getStep047Report,
+  exportReportFile as exportStep047Report, auditView as step047AuditView
+} from '../controllers/reportingController.js';
 
 import { login, me, changePassword, myRoles, setActiveRole } from '../controllers/authController.js';
 import {
@@ -34,14 +39,20 @@ import {
 import { getThread, replyToThread } from '../controllers/requestThreadController.js';
 import {
   listAttendance, studentsForSubject, submitAttendance,
-  listAllAttendance, updateAttendanceRecord, deleteAttendanceRecord
+  listAllAttendance, updateAttendanceRecord, deleteAttendanceRecord,
+  listAttendanceSessions as listOccurrenceSessions, getAttendanceSession, sessionHistory,
+  submitSession, finalizeSession, lockSession, reopenSession, cancelSession, attendanceOccurrences,
+  openSession, confirmDelivery
 } from '../controllers/attendanceController.js';
 import {
   listAssignments, listMasterAssignments, createAssignment, updateAssignment, removeAssignment,
   submitAssignmentFile, uploadDraftAttachment, removeDraftAttachment, assignmentReceipt,
   masterSubmissions, gradeSubmission, publishAssignmentMarks, previewAssignment, assignmentScope
 } from '../controllers/assignmentController.js';
-import { studentRequestCorrection, facultyVerifyCorrection } from '../controllers/attendanceCorrectionController.js';
+import {
+  studentRequestCorrection, facultyVerifyCorrection, facultyRequestCorrection, withdrawCorrection,
+  hodReviewCorrection, adminReviewCorrection, listAdminCorrections, resubmitCorrection
+} from '../controllers/attendanceCorrectionController.js';
 import {
   adminDashboard, facultyDashboard, hodDashboard, deanDashboard
 } from '../controllers/dashboardController.js';
@@ -236,6 +247,8 @@ router.put('/admin/setup/:type/:id/archive', admin, archiveSetup);
 router.delete('/admin/setup/:type/:id', admin, removeSetup);
 
 // Reports, exports and read-only audit history.
+router.get('/admin/corrections', admin, listAdminCorrections);
+router.put('/admin/corrections/:id/review', admin, adminReviewCorrection);
 router.get('/admin/reports/college', admin, collegeReport);
 router.get('/admin/reports/export', admin, exportReport);
 router.get('/admin/reports/export-permission', admin, exportPermission);
@@ -363,8 +376,12 @@ router.put('/profile-requests/:id/review', leadership, reviewRequest);
 router.get('/faculty/allocations', faculty, facultyAllocations);
 router.get('/faculty/assignment-scope', faculty, assignmentScope);
 router.get('/faculty/corrections', faculty, myCorrections);
-router.post('/faculty/corrections', faculty, requestCorrection);
+router.post('/faculty/corrections', faculty, facultyRequestCorrection);
 router.put('/faculty/corrections/:id/verify', faculty, facultyVerifyCorrection);
+router.post('/faculty/corrections/:id/withdraw', faculty, withdrawCorrection);
+router.post('/student/corrections/:id/withdraw', student, withdrawCorrection);
+router.post('/faculty/corrections/:id/resubmit', faculty, resubmitCorrection);
+router.post('/student/corrections/:id/resubmit', student, resubmitCorrection);
 
 // Dashboards
 router.get('/dashboard/admin', admin, adminDashboard);
@@ -482,6 +499,17 @@ router.post('/requests/:kind/:reference/reply', replyToThread);
 // Attendance
 router.get('/attendance/students', faculty, studentsForSubject);
 router.get('/attendance/all', requireRole('admin', 'hod'), listAllAttendance);
+router.get('/attendance/occurrences', requireRole('faculty', 'hod', 'dean', 'admin'), attendanceOccurrences);
+router.get('/attendance/sessions', requireRole('faculty', 'hod', 'dean', 'admin'), listOccurrenceSessions);
+router.post('/attendance/sessions/open', requireRole('faculty', 'hod'), openSession);
+router.post('/attendance/sessions/:id/delivery', requireRole('faculty', 'hod'), confirmDelivery);
+router.get('/attendance/sessions/:id', requireRole('faculty', 'hod', 'dean', 'admin'), getAttendanceSession);
+router.get('/attendance/sessions/:id/history', requireRole('faculty', 'hod', 'dean', 'admin'), sessionHistory);
+router.post('/attendance/sessions/:id/submit', requireRole('faculty', 'hod', 'admin'), submitSession);
+router.post('/attendance/sessions/:id/finalize', requireRole('faculty', 'hod', 'admin'), finalizeSession);
+router.post('/attendance/sessions/:id/lock', requireRole('hod', 'admin'), lockSession);
+router.post('/attendance/sessions/:id/reopen', requireRole('hod', 'admin'), reopenSession);
+router.post('/attendance/sessions/:id/cancel', requireRole('faculty', 'hod', 'admin'), cancelSession);
 router.get('/attendance', listAttendance);
 router.post('/attendance', faculty, submitAttendance);
 // Admin/HOD correction of attendance recorded by faculty
@@ -522,6 +550,13 @@ router.put('/leave-requests/:id/review', leadership, reviewLeave);
 // Reports
 router.get('/reports/attendance', requireRole('admin', 'hod', 'dean'), attendanceReport);
 router.get('/reports/shortage', requireRole('admin', 'hod', 'dean'), shortageReport);
+
+// Step 04.7 - role-scoped academic reporting, exports and audit views.
+const step047Reporter = requireRole('student', 'faculty', 'hod', 'dean', 'admin');
+router.get('/step047/reports', step047Reporter, requireReportAccess('view'), listStep047Reports);
+router.get('/step047/audit', requireRole('faculty', 'hod', 'dean', 'admin'), requireReportAccess('view'), step047AuditView);
+router.get('/step047/reports/:type/export', step047Reporter, requireReportAccess('export'), exportStep047Report);
+router.get('/step047/reports/:type', step047Reporter, requireReportAccess('view'), getStep047Report);
 
 // Student portal
 router.get('/student/subjects', student, mySubjects);
@@ -649,7 +684,7 @@ router.post('/hod/attendance/sessions', ...hodAssign, scheduleAttendance);
 router.put('/hod/attendance/sessions/:id/cancel', ...hodApprove, cancelAttendanceSession);
 router.post('/hod/attendance/remind', ...hodView, remindAttendance);
 router.get('/hod/corrections', ...hodView, listCorrections);
-router.put('/hod/corrections/:id/review', ...hodApprove, reviewCorrection);
+router.put('/hod/corrections/:id/review', ...hodApprove, hodReviewCorrection);
 router.get('/hod/marks', ...hodView, marksOverview);
 router.post('/hod/marks/verify', ...hodApprove, verifyMarksheet);
 router.post('/hod/results/publish', ...hodLegacyPublish, publishInternalResults);

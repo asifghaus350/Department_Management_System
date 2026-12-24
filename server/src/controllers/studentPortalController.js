@@ -13,7 +13,7 @@ import { summarizeAttendance } from '../utils/attendance.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
 import { buildSchedule, facultyResolver, DAY_KEYS, parseYmd, ymd } from '../utils/schedule.js';
-import { attendanceFor } from '../utils/attendancePolicy.js';
+import { attendanceFor, allowedAttendanceStatuses, attendanceStatusPolicy } from '../utils/attendancePolicy.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
 import AttendanceCorrection from '../models/AttendanceCorrection.js';
 import FeeComplaint from '../models/FeeComplaint.js';
@@ -306,7 +306,12 @@ export async function myAttendance(req, res) {
         lockDays: settings.attendanceLockDays ?? 3,
         odCountsAsPresent: settings.odCountsAsPresent !== false,
         leaveExcluded: Boolean(settings.leaveExcludedFromAttendance),
-        enrolledOn: student.enrolledOn || null
+        enrolledOn: student.enrolledOn || null,
+        allowedStatuses: allowedAttendanceStatuses(settings),
+        lateWeight: attendanceStatusPolicy(settings).lateWeight,
+        excusedPolicy: attendanceStatusPolicy(settings).excusedPolicy,
+        studentCorrections: settings.attendanceStudentCorrections !== false,
+        correctionWindowDays: settings.attendanceCorrectionWindowDays ?? null
       },
       records: records.map((r) => ({ ...r, subjectName: names[r.subjectId] || r.subjectId })),
       corrections: corrections.map((c) => ({
@@ -318,8 +323,10 @@ export async function myAttendance(req, res) {
         oldStatus: c.oldStatus,
         newStatus: c.newStatus,
         reason: c.reason,
+        evidence: c.evidence || '',
         status: c.status,
         stage: c.stage,
+        returnReason: c.returnReason || '',
         facultyName: c.facultyName,
         facultyRemark: c.facultyRemark,
         remark: c.remark,

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading } from '../../components/UI';
 import { useAuthority } from '../../context/AuthorityContext.jsx';
+import AcademicAlerts from '../../components/AcademicAlerts';
 import { fmtDate, fileUrl } from '../../utils/format';
 import '../../styles/portal.css';
 import '../../styles/student-dashboard.css';
@@ -99,6 +100,9 @@ export default function HodDashboard() {
           <Link to="/hod/overview" className="sd-hero-btn">Department overview</Link>
         </div>
       </section>
+
+      {/* Step 04.7 attendance follow-up, scoped to the department */}
+      <AcademicAlerts basePath="/hod" />
 
       {/* Key numbers */}
       <div className="sd-quick-grid">

@@ -54,6 +54,9 @@ export async function createNotification(req, res) {
 
 export async function markRead(req, res) {
   try {
+    if (!/^[a-f0-9]{24}$/i.test(String(req.params.id))) {
+      return res.status(404).json({ message: 'Notification not found' });
+    }
     const visibleToUser = {
       $and: [
         { $or: [{ audience: 'all' }, { audience: req.user.role }] },
@@ -76,7 +79,13 @@ export async function markRead(req, res) {
 
 export async function removeNotification(req, res) {
   try {
-    const doc = await Notification.findByIdAndDelete(req.params.id);
+    if (!/^[a-f0-9]{24}$/i.test(String(req.params.id))) {
+      return res.status(404).json({ message: 'Notification not found' });
+    }
+    const doc = await Notification.findOneAndDelete({
+      _id: req.params.id,
+      collegeId: collegeIdQuery(callerCollege(req))
+    });
     if (!doc) return res.status(404).json({ message: 'Notification not found' });
     res.json({ message: 'Notification deleted' });
   } catch (error) {

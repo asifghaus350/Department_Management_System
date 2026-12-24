@@ -27,6 +27,9 @@ import { ensureAllocation, dedupeAllocations } from '../services/teachingScope.j
 import { emitSync } from '../realtime/index.js';
 import { inSchool } from '../middleware/deanAccess.js';
 import { collegeIdQuery } from '../middleware/collegeScope.js';
+import { computeWorkload, workloadPublicRow } from '../services/workloadService.js';
+import { getSettings } from '../utils/settings.js';
+import { buildCsv } from '../utils/csv.js';
 
 async function audit(req, action, entityType, entityId, fromStatus, toStatus, comment, departmentId = '') {
   await AuditLog.create({
@@ -956,11 +959,35 @@ export async function exportReport(req, res) {
     let rows = [];
 
     if (type === 'workload') {
-      header = ['Department', 'Faculty', 'ID', 'Classes'];
+      header = ['Department', 'Faculty', 'ID', 'Classes', 'Scheduled', 'Delivered', 'Cancelled', 'Rescheduled',
+        'Substitute', 'Makeup', 'Scheduled Hours', 'Delivered Hours', 'Attributed Hours', 'Utilisation %'];
+      const settings = await getSettings();
+      const dateKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const validDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+      const to = validDate(req.query.to) ? String(req.query.to) : dateKey(new Date());
+      const from = validDate(req.query.from) ? String(req.query.from)
+        : dateKey(new Date(Date.now() - 6 * 86400000));
+      const college = req.collegeId || req.user?.collegeId || 'MAIN';
       for (const d of departments) {
         const faculty = await Faculty.find({ departmentId: d.courseId }).select('facultyId name -_id').lean();
         const allocations = dedupeAllocations(await TeachingAllocation.find({ courseId: d.courseId, status: 'Approved' }).lean());
-        faculty.forEach((f) => rows.push([d.name, f.name, f.facultyId, allocations.filter((a) => a.facultyId === f.facultyId).length]));
+        const computed = await computeWorkload({
+          collegeId: college,
+          departmentIds: [d.courseId],
+          facultyIds: faculty.map((f) => f.facultyId),
+          from,
+          to,
+          settings
+        });
+        faculty.forEach((f) => {
+          const w = workloadPublicRow(f.facultyId, f.name, computed.stats[f.facultyId], settings, { from, to });
+          rows.push([
+            d.name, f.name, f.facultyId,
+            allocations.filter((a) => a.facultyId === f.facultyId).length,
+            w.scheduled, w.delivered, w.cancelled, w.rescheduled, w.substitute, w.makeup,
+            w.scheduledHours, w.deliveredHours, w.totalAttributedHours, w.utilisationPercent ?? ''
+          ]);
+        });
       }
     } else if (type === 'pending') {
       header = ['Type', 'Department', 'Status', 'Reason'];
@@ -993,9 +1020,12 @@ export async function exportReport(req, res) {
       approvals.forEach((r) => rows.push([r.departmentId, r.semesterId, r.status, r.version]));
     }
 
-    const csv = [header, ...rows].map((r) => r.map(cell).join(',')).join('\n');
+    const columns = header.map((label, index) => ({ key: `c${index}`, label }));
+    const records = rows.map((row) => Object.fromEntries(row.map((value, index) => [`c${index}`, value])));
+    const csv = buildCsv({ columns, rows: records, bom: true });
     await audit(req, 'Exported', type, '', '', '', `rows=${rows.length}`, departmentId);
-    res.type('text/csv').attachment(`dean-${type}-${new Date().toISOString().slice(0, 10)}.csv`).send(csv);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.type('text/csv; charset=utf-8').attachment(`dean-${type}-${new Date().toISOString().slice(0, 10)}.csv`).send(csv);
   } catch (error) {
     sendError(res, error, 'Could not export report');
   }
