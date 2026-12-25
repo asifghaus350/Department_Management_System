@@ -21,6 +21,26 @@ import { emitSync } from '../realtime/index.js';
 import { storePublication } from '../services/resultPublication.js';
 import ExamSession from '../models/ExamSession.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
+import {
+  DEFAULT_COLLEGE, academicCollegeFor, assertAcademicCollege, collegeIdQuery,
+  collegeSemesterIds, resolveCollegeId, sameCollege
+} from '../middleware/collegeScope.js';
+
+// Faculty marks authority can come from a legacy FacultySubject row whose
+// courseId links to the subject's college, even when the faculty account itself
+// predates collegeId (and therefore defaults to MAIN). Preserve that legacy
+// grant without letting a non-MAIN caller or an admin bypass college isolation.
+async function assertMarksSubjectCollege(req, subjectId, authority) {
+  const college = await academicCollegeFor('subject', subjectId);
+  if (college !== null && sameCollege(req, college)) return college;
+  if (authority.source === 'FacultySubject (legacy)'
+      && resolveCollegeId(req.collegeId ?? req.user?.collegeId) === DEFAULT_COLLEGE) {
+    const legacy = await FacultySubject.findOne({ facultyId: req.user.identifier, subjectId }).lean();
+    const grantCollege = legacy?.courseId ? await academicCollegeFor('course', legacy.courseId) : null;
+    if (college !== null && grantCollege && sameCollege({ collegeId: college }, grantCollege)) return college;
+  }
+  throw Object.assign(new Error('Subject not found'), { status: 404 });
+}
 
 async function schemeFor(semesterId) {
   return (await ResultScheme.findOne({ semesterId }).lean()) || defaultScheme(semesterId);
@@ -120,6 +140,7 @@ export async function internalForStudent(rollno, subjectId, semesterId, scheme, 
 /* GET /api/results/scheme/:semesterId */
 export async function getScheme(req, res) {
   try {
+    await assertAcademicCollege(req, 'semester', req.params.semesterId, 'Semester');
     res.json({ ...(await schemeFor(req.params.semesterId)), gradeScale: GRADE_SCALE });
   } catch (error) {
     sendError(res, error, 'Could not load scheme');
@@ -130,7 +151,7 @@ export async function getScheme(req, res) {
 export async function saveScheme(req, res) {
   try {
     const { semesterId } = req.params;
-    if (!(await Semester.exists({ semesterId }))) return res.status(404).json({ message: 'Semester not found' });
+    await assertAcademicCollege(req, 'semester', semesterId, 'Semester');
     const seen = new Set();
     const components = (req.body.components || [])
       .map((c) => ({ key: c.key || slug(c.name), name: String(c.name || '').trim(), max: Number(c.max) || 0 }))
@@ -159,14 +180,15 @@ export async function resultOverview(req, res) {
   try {
     const { semesterId } = req.query;
     if (!semesterId) return res.status(400).json({ message: 'semesterId is required' });
+    const college = await assertAcademicCollege(req, 'semester', semesterId, 'Semester');
     const [scheme, subjects, studentCount, sheets] = await Promise.all([
       schemeFor(semesterId),
       Subject.find({ semesterId }).sort({ subjectId: 1 }).lean(),
-      Student.countDocuments({ semesterId }),
+      Student.countDocuments({ semesterId, collegeId: collegeIdQuery(college) }),
       MarkSheet.find({ semesterId }).lean()
     ]);
     const allotments = await FacultySubject.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).lean();
-    const faculty = await Faculty.find({ facultyId: { $in: allotments.map((a) => a.facultyId) } })
+    const faculty = await Faculty.find({ facultyId: { $in: allotments.map((a) => a.facultyId) }, collegeId: collegeIdQuery(college) })
       .select('facultyId name -_id').lean();
     const fName = Object.fromEntries(faculty.map((f) => [f.facultyId, f.name]));
     const sheetMap = Object.fromEntries(sheets.map((s) => [s.subjectId, s]));
@@ -200,6 +222,7 @@ export async function resultOverview(req, res) {
 export async function publishResults(req, res) {
   try {
     const { semesterId } = req.params;
+    const college = await assertAcademicCollege(req, 'semester', semesterId, 'Semester');
     const published = req.body.published !== false;
     const base = await schemeFor(semesterId);
     const doc = await ResultScheme.findOneAndUpdate(
@@ -216,7 +239,7 @@ export async function publishResults(req, res) {
     ).lean();
     await ResultPublication.updateOne({ semesterId }, { $set: { published } });
     const students = published
-      ? await Student.find({ semesterId }).select('rollno collegeId -_id').lean()
+      ? await Student.find({ semesterId, collegeId: collegeIdQuery(college) }).select('rollno collegeId -_id').lean()
       : [];
     if (published && !base.published) {
       // Notify every student of the semester; the link opens the exact result.
@@ -229,7 +252,7 @@ export async function publishResults(req, res) {
           category: 'result',
           link: `/student/results?semesterId=${encodeURIComponent(semesterId)}`,
           recordId: semesterId,
-          collegeId: s.collegeId || req.collegeId || req.user?.collegeId || 'MAIN',
+          collegeId: s.collegeId || college,
           createdBy: req.user.identifier
         })));
       }
@@ -262,7 +285,9 @@ export async function canEdit(user, subjectId, opts = {}) {
 /* GET /api/marks/subjects — every effective approved allocation with marks authority */
 export async function facultyMarkSubjects(req, res) {
   try {
-    let allocations = await activeAllocations(req.user.identifier);
+    let allocations = await activeAllocations(req.user.identifier, {
+      collegeId: resolveCollegeId(req.collegeId ?? req.user?.collegeId)
+    });
     let legacy = false;
     if (!allocations.length) {
       const rows = await FacultySubject.find({ facultyId: req.user.identifier }).lean();
@@ -272,12 +297,13 @@ export async function facultyMarkSubjects(req, res) {
       }));
       legacy = true;
     }
+    const semesterIds = await collegeSemesterIds(req);
     const ids = [...new Set(allocations.map((a) => a.subjectId))];
     const [subjects, sheets, semesters, schemes] = await Promise.all([
-      Subject.find({ subjectId: { $in: ids } }).lean(),
-      MarkSheet.find({ subjectId: { $in: ids } }).lean(),
-      Semester.find().select('semesterId name courseId session -_id').lean(),
-      ResultScheme.find().lean()
+      Subject.find({ subjectId: { $in: ids }, semesterId: { $in: semesterIds } }).lean(),
+      MarkSheet.find({ subjectId: { $in: ids }, semesterId: { $in: semesterIds } }).lean(),
+      Semester.find({ semesterId: { $in: semesterIds } }).select('semesterId name courseId session -_id').lean(),
+      ResultScheme.find({ semesterId: { $in: semesterIds } }).lean()
     ]);
     const subjectMap = Object.fromEntries(subjects.map((s) => [s.subjectId, s]));
     const semMap = Object.fromEntries(semesters.map((s) => [s.semesterId, s]));
@@ -354,18 +380,19 @@ const sheetForContext = (allocation, opts) => (allocation?._id
     section: opts.section || '', labGroup: opts.labGroup || '', batch: opts.batch || ''
   });
 
-async function rosterFor(user, subject, authority, opts) {
+async function rosterFor(user, subject, authority, opts, college) {
   if (authority.allocation) {
     const resolved = await resolveRecipients({
       facultyId: user.identifier, subjectId: subject.subjectId,
-      semesterId: subject.semesterId, section: authority.allocation.section || opts.section,
+      semesterId: subject.semesterId, collegeId: college,
+      section: authority.allocation.section || opts.section,
       labGroup: authority.allocation.labGroup || opts.labGroup,
       batch: authority.allocation.batch || opts.batch,
       isElective: subject.type === 'Elective', electiveGroup: subject.electiveGroup || ''
     });
     if (!resolved.error) return resolved.students;
   }
-  const query = { semesterId: subject.semesterId };
+  const query = { semesterId: subject.semesterId, collegeId: collegeIdQuery(college) };
   if (opts.section) query.section = opts.section;
   if (opts.labGroup) query.labGroup = opts.labGroup;
   return Student.find(query).select('rollno name enroll section labGroup -_id').sort({ rollno: 1 }).lean();
@@ -375,8 +402,11 @@ export async function getMarkSheet(req, res) {
   try {
     const { subjectId } = req.params;
     const opts = contextOpts(req);
-    const authority = await marksAuthority(req.user, subjectId, opts);
+    const authority = await marksAuthority(req.user, subjectId, {
+      ...opts, collegeId: resolveCollegeId(req.collegeId ?? req.user?.collegeId)
+    });
     if (!authority.allowed) return res.status(403).json({ message: authority.reason || 'This subject is not allotted to you' });
+    const college = await assertMarksSubjectCollege(req, subjectId, authority);
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const allocation = authority.allocation || null;
@@ -385,7 +415,7 @@ export async function getMarkSheet(req, res) {
       MarkSheet.findOne(sheetForContext(allocation || { subjectId }, opts)).lean()
         || MarkSheet.findOne({ subjectId }).lean()
     ]);
-    const students = await rosterFor(req.user, subject, authority, opts);
+    const students = await rosterFor(req.user, subject, authority, opts, college);
     const byRoll = Object.fromEntries((sheet?.entries || []).map((e) => [e.rollno, e]));
     const status = sheet?.status || 'Not started';
     const windowClosed = Boolean(scheme.marksWindowClosed || (scheme.marksDeadline && new Date(scheme.marksDeadline) < new Date()));
@@ -417,8 +447,11 @@ export async function saveMarkSheet(req, res) {
   try {
     const { subjectId } = req.params;
     const opts = contextOpts(req);
-    const authority = await marksAuthority(req.user, subjectId, opts);
+    const authority = await marksAuthority(req.user, subjectId, {
+      ...opts, collegeId: resolveCollegeId(req.collegeId ?? req.user?.collegeId)
+    });
     if (!authority.allowed) return res.status(403).json({ message: authority.reason || 'This subject is not allotted to you' });
+    const college = await assertMarksSubjectCollege(req, subjectId, authority);
     const subject = await Subject.findOne({ subjectId }).lean();
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     const scheme = await schemeFor(subject.semesterId);
@@ -435,7 +468,7 @@ export async function saveMarkSheet(req, res) {
     if (!hasExternalAuthority(req.user) && (existing?.status === 'Submitted' || scheme.published)) {
       return res.status(409).json({ message: 'Marksheet is locked. Use the correction workflow to change approved marks.' });
     }
-    const roster = await rosterFor(req.user, subject, authority, opts);
+    const roster = await rosterFor(req.user, subject, authority, opts, college);
     const authorized = new Set(roster.map((s) => s.rollno));
 
     if (!Array.isArray(req.body.entries) || req.body.entries.some((e) => !e || typeof e.rollno !== 'string')) {
@@ -537,6 +570,7 @@ export async function saveMarkSheet(req, res) {
 /* POST /api/marks/:subjectId/unlock (admin) */
 export async function unlockMarkSheet(req, res) {
   try {
+    await assertAcademicCollege(req, 'subject', req.params.subjectId, 'Subject');
     const doc = await MarkSheet.findOneAndUpdate(
       { subjectId: req.params.subjectId },
       { $set: { status: 'Draft', submittedAt: null } },
@@ -843,9 +877,11 @@ export async function enterExternalMarks(req, res) {
     const { sessionId, rollno, subjectId, externalMarks } = req.body;
     if (!sessionId || !rollno || !subjectId || externalMarks === undefined) return res.status(400).json({ message: 'Session, rollno, subjectId and externalMarks are required' });
 
+    const college = await assertAcademicCollege(req, 'subject', subjectId, 'Subject');
+    await assertAcademicCollege(req, 'student', rollno, 'Student');
     const [subject, student] = await Promise.all([
       Subject.findOne({ subjectId }).lean(),
-      Student.findOne({ rollno }).select('name semesterId semesterHistory -_id').lean()
+      Student.findOne({ rollno, collegeId: collegeIdQuery(college) }).select('name semesterId semesterHistory -_id').lean()
     ]);
     if (!subject) return res.status(404).json({ message: 'Subject not found' });
     if (!student) return res.status(404).json({ message: 'Student not found' });
@@ -854,6 +890,7 @@ export async function enterExternalMarks(req, res) {
       return res.status(403).json({ message: 'Subject is outside the student academic history' });
     }
     const examSession = await ExamSession.findOne({ sessionId }).lean();
+    if (examSession) await assertAcademicCollege(req, 'semester', examSession.semesterId, 'Examination session');
     if (examSession && examSession.semesterId !== subject.semesterId
         && !examSession.backlogSubjects?.some((s) => s.subjectId === subjectId)) {
       return res.status(400).json({ message: 'Subject does not belong to this examination session' });
@@ -912,6 +949,7 @@ export async function enterExternalMarks(req, res) {
 export async function finalizeResults(req, res) {
   try {
     const { semesterId } = req.params;
+    const college = await assertAcademicCollege(req, 'semester', semesterId, 'Semester');
     const base = await schemeFor(semesterId);
     const maxMarks = base.components.reduce((n, c) => n + c.max, 0);
     const internalMax = base.components.filter((c) => /internal/i.test(c.key)).reduce((n, c) => n + c.max, 0)
@@ -920,7 +958,7 @@ export async function finalizeResults(req, res) {
       || maxMarks - internalMax;
 
     const [students, subjects, allMarks, previous, electives] = await Promise.all([
-      Student.find({ semesterId }).select('rollno name -_id').sort({ rollno: 1 }).lean(),
+      Student.find({ semesterId, collegeId: collegeIdQuery(college) }).select('rollno name -_id').sort({ rollno: 1 }).lean(),
       Subject.find({ semesterId }).select('subjectId name credits type -_id').sort({ subjectId: 1 }).lean(),
       Marks.find({ $or: [{ semesterId }, { session: semesterId }], examType: 'Final',
         ...(req.body.sessionId ? { session: req.body.sessionId } : {}) }).lean(),
@@ -1059,7 +1097,7 @@ export async function finalizeResults(req, res) {
         .filter((row) => ['Published', 'Absent'].includes(row.status))
         .map((row) => row.rollno))];
       if (!previous && recipients.length) {
-        const notificationCollege = req.collegeId || req.user?.collegeId || 'MAIN';
+        const notificationCollege = resolveCollegeId(college);
         await Notification.insertMany(recipients.map((rollno) => ({
           title: 'Result published',
           message: `Your result for ${semesterId} has been published. View your marks and grade card.`,
@@ -1105,6 +1143,8 @@ export async function applyRevaluation(req, res) {
     if (!rollno || !subjectId || !sessionId || !reason) return res.status(400).json({ message: 'rollno, subjectId, sessionId and reason are required' });
     const exam = await ExamSession.findOne({ sessionId }).lean();
     const semesterId = exam?.semesterId || sessionId;
+    await assertAcademicCollege(req, 'semester', semesterId, 'Examination session');
+    await assertAcademicCollege(req, 'subject', subjectId, 'Subject');
     if (req.user.role === 'student') {
       const student = await loadStudent(rollno, req.collegeId);
       if (!student) return res.status(404).json({ message: 'Student not found' });
@@ -1112,6 +1152,8 @@ export async function applyRevaluation(req, res) {
       if (!semesters.some((s) => s.semesterId === semesterId)) {
         return res.status(403).json({ message: 'This examination session is not yours' });
       }
+    } else {
+      await assertAcademicCollege(req, 'student', rollno, 'Student');
     }
     const publication = await ResultPublication.findOne({ semesterId, published: { $ne: false },
       rows: { $elemMatch: { rollno, subjectId } } }).lean();
@@ -1142,10 +1184,11 @@ export async function applyRevaluation(req, res) {
 export async function listRevaluationRequests(req, res) {
   try {
     const { sessionId } = req.query;
-    const query = {};
+    // Students may only see their own requests; staff sees their college's queue.
+    const query = req.user.role === 'student'
+      ? { rollno: req.user.identifier }
+      : { rollno: { $in: await Student.distinct('rollno', { collegeId: collegeQuery(req) }) } };
     if (sessionId) query.sessionId = sessionId;
-    // Students may only see their own requests; staff sees the review queue.
-    if (req.user.role === 'student') query.rollno = req.user.identifier;
     const requests = await RevaluationRequest.find(query)
       .sort({ createdAt: 1 })
       .lean();
@@ -1164,6 +1207,10 @@ export async function reviewRevaluation(req, res) {
 
     const request = await RevaluationRequest.findById(id).lean();
     if (!request) return res.status(404).json({ message: 'Revaluation request not found' });
+    await assertAcademicCollege(req, 'student', request.rollno, 'Student');
+    await assertAcademicCollege(req, 'subject', request.subjectId, 'Subject');
+    const requestExam = await ExamSession.findOne({ sessionId: request.sessionId }).lean();
+    await assertAcademicCollege(req, 'semester', requestExam?.semesterId || request.sessionId, 'Examination session');
     if (!['Pending', 'Under Review'].includes(request.status)) return res.status(409).json({ message: 'This request has already been decided' });
     let revision = {};
     let outcome = null;
@@ -1241,7 +1288,7 @@ export async function reviewRevaluation(req, res) {
         category: 'result',
         link: `/student/results?semesterId=${encodeURIComponent(outcome.semesterId)}`,
         recordId: request.sessionId,
-        collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
+        collegeId: resolveCollegeId(req.collegeId || req.user?.collegeId),
         createdBy: req.user.identifier
       });
     }
