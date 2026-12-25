@@ -7,17 +7,22 @@ import FacultySubject from '../models/FacultySubject.js';
 import Faculty from '../models/Faculty.js';
 import { defaultScheme, evaluateEntry, gpa } from '../utils/grades.js';
 import { sendError } from '../utils/crud.js';
+import { collegeIdQuery, collegeQuery, collegeSemesterIds, resolveCollegeId } from '../middleware/collegeScope.js';
+
+const callerCollege = (req) => resolveCollegeId(req.collegeId ?? req.user?.collegeId);
 
 export async function departmentResults(req, res) {
   try {
     const departmentId = req.user.departmentId;
     const semesterFilter = req.query.semesterId || '';
-    const semesters = await Semester.find({ courseId: departmentId }).select('semesterId name -_id').lean();
+    const ownedSemesterIds = await collegeSemesterIds(req);
+    const semesters = await Semester.find({ courseId: departmentId, semesterId: { $in: ownedSemesterIds } })
+      .select('semesterId name -_id').lean();
     const semesterIds = semesters.map((s) => s.semesterId);
     const selected = semesterFilter ? semesterIds.filter((id) => id === semesterFilter) : semesterIds;
 
     const [students, subjects, schemes, allotments] = await Promise.all([
-      Student.find({ courseId: departmentId, semesterId: { $in: selected } })
+      Student.find({ courseId: departmentId, semesterId: { $in: selected }, collegeId: collegeQuery(req) })
         .select('rollno name semesterId section -_id').lean(),
       Subject.find({ semesterId: { $in: selected } }).select('subjectId name semesterId credits -_id').lean(),
       ResultScheme.find({ semesterId: { $in: selected } }).lean(),
@@ -30,7 +35,8 @@ export async function departmentResults(req, res) {
     const sheetMap = Object.fromEntries(realSheets.map((s) => [s.subjectId, s]));
     const schemeMap = Object.fromEntries(schemes.map((s) => [s.semesterId, s]));
     const facultyMap = Object.fromEntries(
-      (await Faculty.find().select('facultyId name -_id').lean()).map((f) => [f.facultyId, f.name])
+      (await Faculty.find({ collegeId: collegeIdQuery(callerCollege(req)) })
+        .select('facultyId name -_id').lean()).map((f) => [f.facultyId, f.name])
     );
     const allotMap = Object.fromEntries(allotments.map((a) => [a.subjectId, a.facultyId]));
 

@@ -1,4 +1,7 @@
 import Course from '../models/Course.js';
+import Semester from '../models/Semester.js';
+import Subject from '../models/Subject.js';
+import Student from '../models/Student.js';
 
 // Legacy records created before collegeId existed belong to the founding MAIN
 // college. MAIN is a normal isolated college: it never grants access to another
@@ -51,4 +54,65 @@ export async function collegeCourseIds(req) {
   const id = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
   const rows = await Course.find({ collegeId: collegeIdQuery(id) }).select('courseId -_id').lean();
   return rows.map((row) => row.courseId);
+}
+
+// Semester ids reached through the caller's college courses. Legacy MAIN
+// semesters without a courseId are included for the MAIN college.
+export async function collegeSemesterIds(req) {
+  const id = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+  const courseIds = await collegeCourseIds(req);
+  if (id === DEFAULT_COLLEGE) courseIds.push('', null);
+  const rows = await Semester.find({ courseId: { $in: courseIds } }).select('semesterId -_id').lean();
+  return rows.map((row) => row.semesterId);
+}
+
+// Owning college of an academic identifier. Semester -> Course.collegeId,
+// Subject -> Semester -> Course.collegeId, Student -> own collegeId (falling
+// back to its course's college for legacy rows), Course -> collegeId.
+// Returns null when the identifier does not exist.
+export async function academicCollegeFor(kind, identifier) {
+  if (!identifier) return null;
+  if (kind === 'course') {
+    const course = await Course.findOne({ courseId: identifier }).select('collegeId -_id').lean();
+    return course ? resolveCollegeId(course.collegeId) : null;
+  }
+  if (kind === 'semester') {
+    const semester = await Semester.findOne({ semesterId: identifier }).select('courseId -_id').lean();
+    if (!semester) return null;
+    // Course is authoritative when it exists; older fixtures may omit it, in
+    // which case the students placed in the semester reveal its college.
+    const courseCollege = semester.courseId
+      ? await academicCollegeFor('course', semester.courseId)
+      : null;
+    if (courseCollege) return courseCollege;
+    const studentColleges = await Student.distinct('collegeId', { semesterId: identifier });
+    const known = [...new Set(studentColleges.map(resolveCollegeId))];
+    if (known.length === 1) return known[0];
+    return DEFAULT_COLLEGE;
+  }
+  if (kind === 'subject') {
+    const subject = await Subject.findOne({ subjectId: identifier }).select('semesterId -_id').lean();
+    if (!subject) return null;
+    return academicCollegeFor('semester', subject.semesterId);
+  }
+  if (kind === 'student') {
+    const student = await Student.findOne({ rollno: identifier }).select('collegeId courseId -_id').lean();
+    if (!student) return null;
+    if (student.collegeId) return resolveCollegeId(student.collegeId);
+    return student.courseId
+      ? ((await academicCollegeFor('course', student.courseId)) ?? DEFAULT_COLLEGE)
+      : DEFAULT_COLLEGE;
+  }
+  throw new Error(`Unsupported academic identifier kind: ${kind}`);
+}
+
+// Shared guard for semesterId / subjectId / rollno-keyed academic handlers.
+// Unknown identifiers and records owned by another college both produce 404,
+// so a caller cannot probe the existence of another college's records.
+export async function assertAcademicCollege(req, kind, identifier, label = kind) {
+  const college = await academicCollegeFor(kind, identifier);
+  if (college === null || !sameCollege(req, college)) {
+    throw Object.assign(new Error(`${label} not found`), { status: 404 });
+  }
+  return college;
 }

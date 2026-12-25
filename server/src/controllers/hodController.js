@@ -18,7 +18,9 @@ import ResultScheme from '../models/ResultScheme.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
-import { collegeQuery, collegeIdQuery, sameCollege, resolveCollegeId } from '../middleware/collegeScope.js';
+import {
+  assertAcademicCollege, collegeQuery, collegeIdQuery, collegeSemesterIds, sameCollege, resolveCollegeId
+} from '../middleware/collegeScope.js';
 import { recordAuthority } from '../utils/authority.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
@@ -80,7 +82,8 @@ async function deptContext(req) {
   const departmentId = req.user.departmentId;
   const rawCollegeId = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
   const collegeId = collegeIdQuery(rawCollegeId);
-  const semesters = await Semester.find({ courseId: departmentId })
+  const ownedSemesterIds = await collegeSemesterIds(req);
+  const semesters = await Semester.find({ courseId: departmentId, semesterId: { $in: ownedSemesterIds } })
     .select('semesterId name courseId -_id')
     .lean();
   const semesterIds = semesters.map((s) => s.semesterId);
@@ -1239,6 +1242,7 @@ export async function verifyMarksheet(req, res) {
     if (!ctx.subjectIds.includes(subjectId)) {
       return res.status(403).json({ message: 'Mark sheet is outside your department' });
     }
+    await assertAcademicCollege(req, 'subject', subjectId, 'Subject');
     const query = { subjectId };
     if (allocationId) query.allocationId = String(allocationId);
     else {
@@ -1288,6 +1292,7 @@ export async function publishInternalResults(req, res) {
     if (!ctx.semesterIds.includes(semesterId)) {
       return res.status(403).json({ message: 'Semester is outside your department' });
     }
+    await assertAcademicCollege(req, 'semester', semesterId, 'Semester');
     const value = publish !== false;
     if (value) {
       const dept = await Course.findOne({ courseId: req.user.departmentId }).select('schoolId -_id').lean();
@@ -1328,7 +1333,8 @@ export async function publishInternalResults(req, res) {
       const sheets = await MarkSheet.find({ semesterId, status: 'Submitted' }).lean();
       const scheme = doc.components || defaultScheme(semesterId).components;
       const max = scheme.reduce((n, c) => n + c.max, 0);
-      const students = await Student.find({ semesterId }).select('rollno name -_id').lean();
+      const students = await Student.find({ semesterId, collegeId: collegeIdQuery(resolveCollegeId(ctx.rawCollegeId)) })
+        .select('rollno name -_id').lean();
       const nameMap = Object.fromEntries(students.map((s) => [s.rollno, s.name]));
       const rows = [];
       sheets.forEach((sheet) => {
