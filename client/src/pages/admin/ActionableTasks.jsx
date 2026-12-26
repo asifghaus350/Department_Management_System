@@ -12,12 +12,28 @@ const GROUPS = [
   { key: 'actingExpiring', label: 'Acting roles expiring' }
 ];
 
+// Sections configured in college setup for the student's course, falling back
+// to all configured sections when none name a department. Archived sections are
+// only offered if nothing active is configured.
+function sectionOptions(sections, student) {
+  const rows = Array.isArray(sections) ? sections : [];
+  const forCourse = rows.filter((s) => !s.departmentId || s.departmentId === student?.courseId);
+  const preferred = forCourse.length ? forCourse : rows;
+  const active = preferred.filter((s) => s.status !== 'Archived');
+  const codes = (active.length ? active : preferred)
+    .map((s) => String(s.code || '').trim()).filter(Boolean);
+  return [...new Set(codes)];
+}
+
 export default function ActionableTasks({ initialKind }) {
   const [params, setParams] = useSearchParams();
   const requested = params.get('kind') || initialKind;
   const kind = GROUPS.some((g) => g.key === requested) ? requested : 'sectionPending';
   const { data, loading, error, reload } = useFetch(`/api/admin/actionable?kind=${kind}`);
-  const [form, setForm] = useState({ section: 'A', labGroup: '', resolution: 'Corrected and re-checked by College Admin' });
+  const configured = useFetch('/api/admin/setup/sections', { enabled: kind === 'sectionPending' });
+  const [form, setForm] = useState({ resolution: 'Corrected and re-checked by College Admin' });
+  const [sectionByRollno, setSectionByRollno] = useState({});
+  const [labByRollno, setLabByRollno] = useState({});
   const [create, setCreate] = useState({
     identifier: '', name: '', role: kind === 'actingExpiring' ? 'hod' : 'faculty',
     departmentId: '', expiresAt: '', until: '', reason: ''
@@ -57,16 +73,28 @@ export default function ActionableTasks({ initialKind }) {
       key: 'actions', label: 'Authorised action', render: (row) => {
         if (kind === 'sectionPending') {
           const student = raw.find((r) => r.rollno === row.reference);
+          const rollno = student?.rollno || row.reference;
+          const options = sectionOptions(configured.data, student);
+          const section = sectionByRollno[rollno] ?? options[0] ?? '';
+          const labGroup = labByRollno[rollno] ?? '';
+          const setSection = (value) => setSectionByRollno((prev) => ({ ...prev, [rollno]: value }));
+          const setLab = (value) => setLabByRollno((prev) => ({ ...prev, [rollno]: value }));
+          const validSection = Boolean(section.trim()) && (!options.length || options.includes(section));
           return (
             <div className="row-actions">
-              <select value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} aria-label="Section">
-                <option value="A">A</option><option value="B">B</option><option value="C">C</option>
-              </select>
-              <input value={form.labGroup} onChange={(e) => setForm({ ...form, labGroup: e.target.value })} placeholder="Lab (A1/A2)" aria-label="Lab group" />
-              <button className="btn small primary" disabled={busy}
-                onClick={() => act('put', `/api/admin/enrolments/${student?.rollno || row.reference}/section`,
-                  { section: form.section, labGroup: form.labGroup, authority: 'College Admin', note: 'Section assigned from action list' },
-                  `Section assigned to ${student?.rollno || row.reference}`)}>Assign section</button>
+              {options.length ? (
+                <select value={section} onChange={(e) => setSection(e.target.value)} aria-label="Section">
+                  {!options.includes(section) && <option value={section}>{section}</option>}
+                  {options.map((code) => <option key={code} value={code}>{code}</option>)}
+                </select>
+              ) : (
+                <input value={section} onChange={(e) => setSection(e.target.value)} placeholder="Section" aria-label="Section" />
+              )}
+              <input value={labGroup} onChange={(e) => setLab(e.target.value)} placeholder="Lab group (optional)" aria-label="Lab group" />
+              <button className="btn small primary" disabled={busy || !validSection}
+                onClick={() => act('put', `/api/admin/enrolments/${rollno}/placement`,
+                  { section: section.trim(), labGroup: labGroup.trim(), authority: 'College Admin', note: 'Section assigned from action list' },
+                  `Section assigned to ${rollno}`)}>Assign section</button>
             </div>
           );
         }
@@ -109,6 +137,7 @@ export default function ActionableTasks({ initialKind }) {
       <PageHeader title="Actionable tasks" subtitle={`${data.collegeId || 'MAIN'} · every action records decision authority and system entry`} />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={issue} onClose={() => setIssue('')} />
+      {kind === 'sectionPending' && <Alert type="error" message={configured.error} />}
 
       <div className="action-tabs">
         {GROUPS.map((group) => (
