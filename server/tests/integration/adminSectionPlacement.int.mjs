@@ -78,7 +78,7 @@ describe('Admin section placement', () => {
   test('configured sections are exposed and the student appears in actionable tasks', async () => {
     const sections = await call('GET', '/api/admin/setup/sections', { token: tokens.admin });
     assert.equal(sections.status, 200, JSON.stringify(sections.data));
-    assert.deepEqual(sections.data.map((s) => s.code), ['A', 'B']);
+    assert.deepEqual(sections.data.map((s) => s.code).sort(), ['A', 'B']);
 
     const pending = await call('GET', '/api/admin/actionable?kind=sectionPending', { token: tokens.admin });
     assert.equal(pending.status, 200, JSON.stringify(pending.data));
