@@ -1444,19 +1444,22 @@ describe('TC101-TC115 timetable occurrence, cancellation, reschedule/makeup and 
     }
   });
 
+  // The report defaults to the last 30 days; the fixture changes fall later in
+  // the current week, so the week is requested explicitly (date-independent).
   test('TC106 rescheduled_makeup_classes report kinds Rescheduled (original)|Rescheduled (new date)|Makeup', async () => {
-    const res = await report(tokens.admin, 'rescheduled_makeup_classes');
+    const res = await report(tokens.admin, 'rescheduled_makeup_classes', { from: weekFrom, to: weekTo });
     assert.equal(res.status, 200);
+    assert.ok(res.data.rows.length > 0, 'the fixture reschedule/makeup changes must be reported');
     const kinds = ['Rescheduled (original)', 'Rescheduled (new date)', 'Makeup'];
-    const row = res.data.rows[0];
-    assert.ok(kinds.includes(row.kind), `kind should be one of ${kinds.join(', ')}`);
+    for (const row of res.data.rows) assert.ok(kinds.includes(row.kind), `kind ${row.kind} should be one of ${kinds.join(', ')}`);
+    assert.ok(res.data.rows.some((r) => r.kind === 'Makeup'), 'the makeup class is reported');
   });
 
   test('TC107 rescheduled_makeup_classes originalDate field present', async () => {
-    const res = await report(tokens.admin, 'rescheduled_makeup_classes');
+    const res = await report(tokens.admin, 'rescheduled_makeup_classes', { from: weekFrom, to: weekTo });
     assert.equal(res.status, 200);
-    const row = res.data.rows[0];
-    assert.ok(row.originalDate, 'originalDate should be present');
+    assert.ok(res.data.rows.length > 0, 'the fixture reschedule/makeup changes must be reported');
+    for (const row of res.data.rows) assert.ok(row.originalDate, 'originalDate should be present');
   });
 
   test('TC108 rescheduled_makeup_classes summary period,total,rescheduled,makeup,delivered', async () => {
