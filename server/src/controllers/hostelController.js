@@ -2,13 +2,22 @@ import HostelRoom from '../models/HostelRoom.js';
 import HostelAllocation from '../models/HostelAllocation.js';
 import HostelComplaint from '../models/HostelComplaint.js';
 import Student from '../models/Student.js';
+import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeOf } from '../utils/authority.js';
+
+// Rooms, allocations and complaints belong to one college. Room
+// create/update/delete go through crudHandlers, which scopes by collegeId.
 
 export const rooms = crudHandlers(HostelRoom, 'roomNo');
 
 export async function listRooms(req, res) {
   try {
-    res.json(await HostelRoom.find().sort({ roomNo: 1 }).lean());
+    const rows = await HostelRoom.find({ collegeId: collegeQuery(req) }).sort({ roomNo: 1 }).lean();
+    if (req.user.role !== 'student') return res.json(rows);
+    // Students see free beds, never who sleeps where.
+    res.json(rows.map(({ occupants = [], ...room }) => ({ ...room, occupied: occupants.length, available: Math.max(0, (room.capacity || 0) - occupants.length) })));
   } catch (error) {
     sendError(res, error, 'Could not fetch rooms');
   }
@@ -18,7 +27,7 @@ export async function allocateRoom(req, res) {
   try {
     const { rollno, roomNo, bedNo } = req.body;
     if (!rollno || !roomNo) return res.status(400).json({ message: 'rollno and roomNo are required' });
-    const room = await HostelRoom.findOne({ roomNo });
+    const room = await HostelRoom.findOne({ roomNo, collegeId: collegeQuery(req) });
     if (!room) return res.status(404).json({ message: 'Room not found' });
     if (room.occupants.length >= room.capacity) {
       return res.status(400).json({ message: 'Room is full' });
@@ -26,8 +35,10 @@ export async function allocateRoom(req, res) {
     const existing = await HostelAllocation.findOne({ rollno, status: 'Active' });
     if (existing) return res.status(400).json({ message: 'Student already has an active room' });
 
-    const student = await Student.findOne({ rollno }).select('name -_id').lean();
+    const student = await Student.findOne({ rollno, collegeId: collegeQuery(req) }).select('name -_id').lean();
+    if (!student) return res.status(404).json({ message: 'Student not found in this college' });
     const doc = await HostelAllocation.create({
+      collegeId: collegeOf(req),
       rollno,
       studentName: student?.name || rollno,
       roomNo,
@@ -45,13 +56,14 @@ export async function allocateRoom(req, res) {
 
 export async function deallocateRoom(req, res) {
   try {
-    const allocation = await HostelAllocation.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Allocation not found' });
+    const allocation = await HostelAllocation.findOne({ _id: req.params.id, collegeId: collegeQuery(req) });
     if (!allocation) return res.status(404).json({ message: 'Allocation not found' });
     allocation.status = 'Left';
     allocation.checkOut = new Date();
     await allocation.save();
     await HostelRoom.updateOne(
-      { roomNo: allocation.roomNo },
+      { roomNo: allocation.roomNo, collegeId: collegeQuery(req) },
       { $pull: { occupants: allocation.rollno }, $set: { status: 'Available' } }
     );
     res.json({ message: 'Room deallocated', allocation });
@@ -65,6 +77,7 @@ export async function listAllocations(req, res) {
     const query = {};
     if (req.query.status) query.status = req.query.status;
     if (req.user.role === 'student') query.rollno = req.user.identifier;
+    else query.collegeId = collegeQuery(req);
     res.json(await HostelAllocation.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch allocations');
@@ -74,9 +87,14 @@ export async function listAllocations(req, res) {
 export async function createComplaint(req, res) {
   try {
     const { roomNo, type, description } = req.body;
-    if (!description) return res.status(400).json({ message: 'Description is required' });
+    // Checked here so the student gets a plain message, not a database error.
+    const TYPES = HostelComplaint.schema.path('type').enumValues;
+    if (!String(description || '').trim()) return res.status(400).json({ message: 'Describe the problem' });
+    if (String(description).length > 1000) return res.status(400).json({ message: 'Keep the description under 1000 characters' });
+    if (type && !TYPES.includes(type)) return res.status(400).json({ message: `Choose a complaint type: ${TYPES.join(', ')}` });
     const student = await Student.findOne({ rollno: req.user.identifier }).select('name -_id').lean();
     const doc = await HostelComplaint.create({
+      collegeId: collegeOf(req),
       rollno: req.user.identifier,
       studentName: student?.name || req.user.name,
       roomNo: roomNo || '',
@@ -93,6 +111,7 @@ export async function listComplaints(req, res) {
   try {
     const query = {};
     if (req.user.role === 'student') query.rollno = req.user.identifier;
+    else query.collegeId = collegeQuery(req);
     if (req.query.status) query.status = req.query.status;
     res.json(await HostelComplaint.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
@@ -103,8 +122,9 @@ export async function listComplaints(req, res) {
 export async function resolveComplaint(req, res) {
   try {
     const { status, remark } = req.body;
-    const doc = await HostelComplaint.findByIdAndUpdate(
-      req.params.id,
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found' });
+    const doc = await HostelComplaint.findOneAndUpdate(
+      { _id: req.params.id, collegeId: collegeQuery(req) },
       { status, remark: remark || '' },
       { new: true, runValidators: true }
     ).lean();
@@ -117,11 +137,12 @@ export async function resolveComplaint(req, res) {
 
 export async function hostelStats(req, res) {
   try {
+    const college = collegeQuery(req);
     const [rooms, occupied, active, openComplaints] = await Promise.all([
-      HostelRoom.countDocuments(),
-      HostelRoom.aggregate([{ $group: { _id: null, total: { $sum: { $size: '$occupants' } } } }]),
-      HostelAllocation.countDocuments({ status: 'Active' }),
-      HostelComplaint.countDocuments({ status: 'Open' })
+      HostelRoom.countDocuments({ collegeId: college }),
+      HostelRoom.aggregate([{ $match: { collegeId: college } }, { $group: { _id: null, total: { $sum: { $size: '$occupants' } } } }]),
+      HostelAllocation.countDocuments({ collegeId: college, status: 'Active' }),
+      HostelComplaint.countDocuments({ collegeId: college, status: 'Open' })
     ]);
     res.json({ rooms, occupied: occupied[0]?.total || 0, active, openComplaints });
   } catch (error) {

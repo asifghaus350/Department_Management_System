@@ -5,7 +5,7 @@ import {
   Alert, Badge, Card, ConfirmDialog, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard
 } from '../../components/UI';
 
-const EMPTY = { busNo: '', routeName: '', driverName: '', capacity: 40, timing: '', stoppages: '', status: 'Active' };
+const EMPTY = { busNo: '', routeName: '', driverName: '', capacity: 40, timing: '', stoppages: '', fee: 0, status: 'Active' };
 
 export default function AdminTransport() {
   const [tab, setTab] = useState('buses');
@@ -29,6 +29,7 @@ export default function AdminTransport() {
       const payload = {
         ...editing,
         capacity: Number(editing.capacity),
+        fee: Math.max(0, Number(editing.fee) || 0),
         stoppages: String(editing.stoppages || '').split(',').map((s) => s.trim()).filter(Boolean)
       };
       if (editing._id) await api.put(`/api/transport/buses/${editing._id}`, payload);
@@ -64,9 +65,10 @@ export default function AdminTransport() {
       <PageHeader title="Transport" subtitle="Buses, routes and passes" />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={error} onClose={() => setError('')} />
-      <div className="stat-grid three">
+      <div className="stat-grid four">
         <StatCard label="Buses" value={stats.data?.buses} tone="primary" />
         <StatCard label="Active passes" value={stats.data?.active} tone="teal" />
+        <StatCard label="Awaiting approval" value={stats.data?.pending} tone="amber" />
         <StatCard label="Total passes" value={stats.data?.total} tone="violet" />
       </div>
 
@@ -84,6 +86,7 @@ export default function AdminTransport() {
               { key: 'routeName', label: 'Route' },
               { key: 'driverName', label: 'Driver', render: (r) => r.driverName || '—' },
               { key: 'capacity', label: 'Capacity' },
+              { key: 'fee', label: 'Pass fee', render: (r) => (r.fee ? `₹${r.fee}` : '—') },
               { key: 'timing', label: 'Timing', render: (r) => r.timing || '—' },
               { key: 'stoppages', label: 'Stoppages', render: (r) => r.stoppages?.join(', ') || '—' },
               { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Active' ? 'success' : 'neutral'}>{r.status}</Badge> },
@@ -111,11 +114,12 @@ export default function AdminTransport() {
               { key: 'routeName', label: 'Route' },
               { key: 'endDate', label: 'Valid till', render: (r) => new Date(r.endDate).toLocaleDateString() },
               { key: 'fee', label: 'Fee', render: (r) => r.fee ? `₹${r.fee}` : '—' },
-              { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Active' ? 'success' : 'warning'}>{r.status}</Badge> },
+              { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Active' ? 'success' : r.status === 'Rejected' ? 'danger' : 'warning'}>{r.status}</Badge> },
               { key: 'actions', label: 'Actions', render: (r) => (
                 <div className="row-actions">
-                  {r.status !== 'Active' && <button className="btn small primary" onClick={() => updatePass(r, 'Active')}>Activate</button>}
-                  {r.status !== 'Expired' && <button className="btn small ghost" onClick={() => updatePass(r, 'Expired')}>Expire</button>}
+                  {r.status === 'Pending' && <button className="btn small primary" onClick={() => updatePass(r, 'Active')}>Approve</button>}
+                  {r.status === 'Pending' && <button className="btn small danger-ghost" onClick={() => updatePass(r, 'Rejected')}>Reject</button>}
+                  {r.status === 'Active' && <button className="btn small ghost" onClick={() => updatePass(r, 'Expired')}>Expire</button>}
                 </div>
               ) }
             ]}
@@ -133,6 +137,7 @@ export default function AdminTransport() {
             <Field label="Driver"><input value={editing.driverName || ''} onChange={(e) => setEditing({ ...editing, driverName: e.target.value })} /></Field>
             <Field label="Capacity"><input type="number" min="1" value={editing.capacity} onChange={(e) => setEditing({ ...editing, capacity: e.target.value })} /></Field>
             <Field label="Timing"><input value={editing.timing || ''} onChange={(e) => setEditing({ ...editing, timing: e.target.value })} placeholder="08:00 AM" /></Field>
+            <Field label="Pass fee (₹)"><input type="number" min="0" value={editing.fee ?? 0} onChange={(e) => setEditing({ ...editing, fee: e.target.value })} /></Field>
             <Field label="Stoppages" hint="Comma separated"><input value={editing.stoppages || ''} onChange={(e) => setEditing({ ...editing, stoppages: e.target.value })} /></Field>
             <Field label="Status">
               <select value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>

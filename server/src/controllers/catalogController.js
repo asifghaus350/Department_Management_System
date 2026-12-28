@@ -5,6 +5,7 @@ import Exam from '../models/Exam.js';
 import Student from '../models/Student.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeIdQuery, resolveCollegeId, DEFAULT_COLLEGE } from '../middleware/collegeScope.js';
+import { studentExamVisibility } from './studentExamController.js';
 
 export const courses = crudHandlers(Course, 'courseId');
 export const semesters = crudHandlers(Semester, 'semesterId');
@@ -74,16 +75,25 @@ export async function listSubjects(req, res) {
   }
 }
 
-// Students only see the date sheet of their own semester's subjects.
+// Students only see the date sheet of their own semester's subjects, and only
+// papers whose session date sheet has been published.
 export async function listExams(req, res) {
   try {
+    if (req.user.role === 'student') {
+      const student = await Student.findOne({ rollno: req.user.identifier }).lean();
+      if (!student) return res.json([]);
+      const { sessionIds, filter } = await studentExamVisibility(student);
+      if (req.query.sessionId) {
+        // A session the student cannot see looks the same as an empty one.
+        if (!sessionIds.includes(String(req.query.sessionId))) return res.json([]);
+        return res.json(await Exam.find({ sessionId: String(req.query.sessionId) }).sort({ date: 1 }).lean());
+      }
+      const own = await Subject.find({ semesterId: student.semesterId }).select('subjectId -_id').lean();
+      return res.json(await Exam.find({ subjectId: { $in: own.map((s) => s.subjectId) }, ...filter }).sort({ date: 1 }).lean());
+    }
     const query = {};
     if (req.query.sessionId) {
       query.sessionId = req.query.sessionId;
-    } else if (req.user.role === 'student') {
-      const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId').lean();
-      const own = await Subject.find({ semesterId: student?.semesterId }).select('subjectId -_id').lean();
-      query.subjectId = { $in: own.map((s) => s.subjectId) };
     } else if (req.query.semesterId) {
       const own = await Subject.find({ semesterId: req.query.semesterId }).select('subjectId -_id').lean();
       query.subjectId = { $in: own.map((s) => s.subjectId) };

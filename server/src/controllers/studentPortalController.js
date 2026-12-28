@@ -356,7 +356,22 @@ const NEXT_ROLE = {
   elective: 'Head of Department',
   fee: 'Accounts Office',
   admitCard: 'Exam Cell',
-  revaluation: 'Exam Cell'
+  revaluation: 'Exam Cell',
+  document: 'Exam Cell',
+  transport: 'Transport Office',
+  hostel: 'Hostel Office',
+  placement: 'Placement Cell',
+  project: 'Project guide',
+  payment: 'Accounts Office'
+};
+
+// Where a request stands, whatever words its own model uses. "returned" means
+// it came back to the student for action; it is neither open nor decided.
+const OPEN_STATUSES = ['pending', 'open', 'in review', 'under review', 'applied', 'shortlisted', 'interview', 'submitted', 'initiated'];
+const requestState = (status) => {
+  const s = String(status || '').toLowerCase();
+  if (s === 'returned') return 'returned';
+  return OPEN_STATUSES.includes(s) ? 'open' : 'decided';
 };
 
 export async function collectRequests(user) {
@@ -373,6 +388,28 @@ export async function collectRequests(user) {
   const attendanceRequests = await AttendanceCorrection.find({ rollno: user.identifier, raisedBy: 'student' })
     .sort({ createdAt: -1 }).lean();
   const feeComplaints = await FeeComplaint.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean();
+  const documentComplaints = await (await import('../models/DocumentComplaint.js')).default
+    .find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean();
+  const DOC_LABEL = { admitCard: 'Admit card', result: 'Result' };
+  const load = async (name) => (await import(`../models/${name}.js`)).default;
+  const [TransportPass, HostelComplaint, PlacementApplication, PlacementDrive, ProjectSubmission, Project, FeePayment] = await Promise.all(
+    ['TransportPass', 'HostelComplaint', 'PlacementApplication', 'PlacementDrive', 'ProjectSubmission', 'Project', 'FeePayment'].map(load)
+  );
+  const [passes, hostelComplaints, applications, submissions, offlineClaims] = await Promise.all([
+    TransportPass.find({ memberId: user.identifier, memberRole: 'student' }).sort({ createdAt: -1 }).lean(),
+    HostelComplaint.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean(),
+    PlacementApplication.find({ rollno: user.identifier }).sort({ createdAt: -1 }).lean(),
+    ProjectSubmission.find({ submittedBy: user.identifier }).sort({ createdAt: -1 }).lean(),
+    FeePayment.find({ rollno: user.identifier, source: 'offline', recordedBy: user.identifier }).sort({ createdAt: -1 }).lean()
+  ]);
+  const [drives, projects] = await Promise.all([
+    PlacementDrive.find({ driveId: { $in: applications.map((a) => a.driveId) } }).select('driveId company role -_id').lean(),
+    Project.find({ projectId: { $in: submissions.map((x) => x.projectId) } }).select('projectId title -_id').lean()
+  ]);
+  const driveName = Object.fromEntries(drives.map((d) => [d.driveId, `${d.company} · ${d.role}`]));
+  const projectName = Object.fromEntries(projects.map((x) => [x.projectId, x.title]));
+  const PASS_STATUS = { Pending: 'pending', Active: 'approved', Expired: 'expired', Rejected: 'rejected' };
+  const PAYMENT_STATUS = { Pending: 'pending', Success: 'verified', Failed: 'rejected', Initiated: 'pending' };
   const threads = await (await import('../models/RequestThread.js')).default.find({ rollno: user.identifier }).lean();
   const threadMap = Object.fromEntries(threads.map((t) => [`${t.kind}:${t.reference}`, t.messages || []]));
   const FEE_STATUS = { Open: 'pending', 'In review': 'pending', Resolved: 'resolved', Rejected: 'rejected' };
@@ -400,17 +437,26 @@ export async function collectRequests(user) {
       }]
       : []);
 
-  const row = (base) => ({
-    ...base,
-    thread: threadMap[`${base.kind}:${base.reference}`] || [],
-    history: base.history || []
-  });
+  // The short reference is for people; threadRef is what the thread API
+  // resolves (prefix + full record id for id-based kinds).
+  const THREAD_PREFIX = { leave: 'LV', certificate: 'CR', attendance: 'AC', elective: 'EL', revaluation: 'RV' };
+  const row = (base) => {
+    const threadRef = base.threadRef || (THREAD_PREFIX[base.kind] ? `${THREAD_PREFIX[base.kind]}-${base.id}` : base.reference);
+    return {
+      ...base,
+      threadRef,
+      state: requestState(base.status),
+      thread: threadMap[`${base.kind}:${threadRef}`] || threadMap[`${base.kind}:${base.reference}`] || [],
+      history: base.history || []
+    };
+  };
 
   return [
     ...profile.map((r) => row({
       id: r._id,
       kind: 'profile',
       reference: r.reference || ref('PCR', r._id),
+      threadRef: r.reference || `PCR-${r._id}`,
       title: PROFILE_FIELD_LABEL[r.field] || `Profile change: ${r.field}`,
       detail: r.field === 'photo' ? 'New photo submitted' : `${r.currentValue || '—'} → ${r.requestedValue}`,
       status: norm(r.status),
@@ -526,6 +572,91 @@ export async function collectRequests(user) {
       decidedAt: r.reviewedAt || null,
       history: history(r),
       link: '/student/results'
+    })),
+    ...documentComplaints.map((r) => row({
+      id: r._id,
+      kind: 'document',
+      reference: r.reference,
+      title: `${DOC_LABEL[r.kind] || r.kind} download issue`,
+      detail: `${[r.semesterId, r.sessionId].filter(Boolean).join(' · ')}${r.semesterId || r.sessionId ? ' · ' : ''}${r.description}`,
+      status: FEE_STATUS[r.status] || norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: ['Open', 'In review'].includes(r.status) ? `${NEXT_ROLE.document}${r.status === 'In review' ? ' (in review)' : ''}` : '',
+      reviewer: r.handledBy || '',
+      comment: r.response || '',
+      decidedAt: ['Resolved', 'Rejected'].includes(r.status) ? r.handledAt : null,
+      history: history(r),
+      link: '/student/service-authority'
+    })),
+    ...passes.map((r) => row({
+      id: r._id,
+      kind: 'transport',
+      reference: ref('TP', r._id),
+      title: `Bus pass · ${r.busNo}`,
+      detail: `${r.routeName || ''}${r.fee ? ` · Fee ${r.fee}` : ''} · until ${new Date(r.endDate).toLocaleDateString('en-IN')}`,
+      status: PASS_STATUS[r.status] || norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: r.status === 'Pending' ? NEXT_ROLE.transport : '',
+      reviewer: r.decidedBy || '',
+      comment: r.remark || '',
+      decidedAt: r.decidedAt || null,
+      link: '/student/transport'
+    })),
+    ...hostelComplaints.map((r) => row({
+      id: r._id,
+      kind: 'hostel',
+      reference: ref('HC', r._id),
+      title: `Hostel complaint · ${r.type}`,
+      detail: `${r.roomNo ? `Room ${r.roomNo} · ` : ''}${r.description}`,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: r.status === 'Open' ? NEXT_ROLE.hostel : '',
+      reviewer: '',
+      comment: r.remark || '',
+      decidedAt: r.status === 'Resolved' ? r.updatedAt : null,
+      link: '/student/hostel'
+    })),
+    ...applications.map((r) => row({
+      id: r._id,
+      kind: 'placement',
+      reference: ref('PL', r._id),
+      title: `Placement application · ${driveName[r.driveId] || r.driveId}`,
+      detail: r.driveId,
+      status: norm(r.status),
+      submittedAt: r.appliedAt || r.createdAt,
+      nextRole: requestState(r.status) === 'open' ? NEXT_ROLE.placement : '',
+      reviewer: '',
+      comment: r.remark || '',
+      decidedAt: requestState(r.status) === 'decided' ? r.updatedAt : null,
+      link: '/student/placements'
+    })),
+    ...submissions.map((r) => row({
+      id: r._id,
+      kind: 'project',
+      reference: ref('PS', r._id),
+      title: `Project submission · ${projectName[r.projectId] || r.projectId}`,
+      detail: r.milestoneTitle,
+      status: norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: r.status === 'Submitted' ? NEXT_ROLE.project : '',
+      reviewer: r.reviewedBy || '',
+      comment: r.feedback || '',
+      decidedAt: r.reviewedAt || null,
+      link: '/student/projects'
+    })),
+    ...offlineClaims.map((r) => row({
+      id: r._id,
+      kind: 'payment',
+      reference: r.attemptRef || ref('PAY', r._id),
+      title: `Offline fee payment · ${r.mode}`,
+      detail: `Amount ${r.amount}${r.reference ? ` · Ref ${r.reference}` : ''}`,
+      status: PAYMENT_STATUS[r.status] || norm(r.status),
+      submittedAt: r.createdAt,
+      nextRole: r.status === 'Pending' ? NEXT_ROLE.payment : '',
+      reviewer: r.verifiedBy || '',
+      comment: r.failureReason || r.note || '',
+      decidedAt: r.verifiedAt || null,
+      link: '/student/fees'
     }))
   ].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
 }

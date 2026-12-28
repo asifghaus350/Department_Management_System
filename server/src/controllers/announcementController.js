@@ -3,6 +3,8 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { uploadDocuments } from '../config/upload.js';
+import { collegeIdQuery, collegeQuery } from '../middleware/collegeScope.js';
+import { collegeOf } from '../utils/authority.js';
 
 export const { update: updateAnnouncement, remove: removeAnnouncement } =
   crudHandlers(Announcement, 'content');
@@ -75,6 +77,8 @@ export async function audienceFilter(user) {
 
   return {
     $and: [
+      // A notice belongs to one college; nobody reads another college's notices.
+      { collegeId: collegeIdQuery(user.collegeId) },
       { published: { $ne: false } },
       { $or: [{ publishDate: { $exists: false } }, { publishDate: null }, { publishDate: { $lte: new Date() } }] },
       { $or: clauses },
@@ -105,7 +109,7 @@ export async function listAnnouncements(req, res) {
 // Full list for authorized staff (unfiltered by audience).
 export async function listAllAnnouncements(req, res) {
   try {
-    res.json(await Announcement.find().sort({ publishDate: -1, date: -1, createdAt: -1 }).lean());
+    res.json(await Announcement.find({ collegeId: collegeQuery(req) }).sort({ publishDate: -1, date: -1, createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch announcements');
   }
@@ -116,6 +120,7 @@ export async function createAnnouncement(req, res) {
     const { title, content, audienceScope = 'all' } = req.body;
     if (!content) return res.status(400).json({ message: 'Content is required' });
     const doc = await Announcement.create({
+      collegeId: collegeOf(req),
       title,
       content,
       audienceScope,
@@ -143,7 +148,8 @@ export async function createAnnouncement(req, res) {
 export async function uploadNoticeAttachment(req, res) {
   try {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
-    const doc = await Announcement.findById(req.params.id);
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ message: 'Notice not found' });
+    const doc = await Announcement.findOne({ _id: req.params.id, collegeId: collegeQuery(req) });
     if (!doc) return res.status(404).json({ message: 'Notice not found' });
     doc.attachments.push({
       name: req.file.originalname,

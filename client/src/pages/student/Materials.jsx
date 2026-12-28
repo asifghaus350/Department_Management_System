@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
 import { fileUrl, fmtDate } from '../../utils/format';
@@ -15,7 +16,9 @@ export default function StudentMaterials() {
     refetchOnFocus: true,
     refetchOnReconnect: true
   });
-  const [subjectId, setSubjectId] = useState('');
+  // A "new material" notification links here with ?subjectId=.
+  const [params] = useSearchParams();
+  const [subjectId, setSubjectId] = useState(() => params.get('subjectId') || '');
   const [kind, setKind] = useState('All');
 
   if (materials.loading && !materials.data) return <Loading />;

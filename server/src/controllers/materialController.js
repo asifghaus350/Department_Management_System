@@ -13,6 +13,7 @@ import { uploadMaterial, uploadDir } from '../config/upload.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
 import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
 import { recordAuthority, collegeOf } from '../utils/authority.js';
+import { collegeIdQuery, collegeOwns } from '../middleware/collegeScope.js';
 
 const KINDS = ['Notes', 'Syllabus', 'Link', 'Reference', 'File'];
 const isHttp = (value) => /^https?:\/\/\S+$/i.test(String(value || '').trim());
@@ -35,7 +36,8 @@ export async function studentMaterialQuery(rollno) {
           { courseId: student.courseId || '__none__' },
           { schoolId: student.schoolId || '__none__' },
           { collegeId: student.collegeId || '__none__' },
-          { 'audience.scopeType': 'institution' }
+          // "Institution" means the publisher's own college, never every college.
+          { 'audience.scopeType': 'institution', collegeId: collegeIdQuery(student.collegeId) }
         ]
       }
     ]
@@ -71,7 +73,7 @@ export async function isMaterialVisible(material, student) {
   }
   // General material needs an explicit audience scope.
   const scopeType = audience.scopeType || 'general';
-  if (scopeType === 'institution') return true;
+  if (scopeType === 'institution') return collegeOwns(student.collegeId, material.collegeId);
   if (scopeType === 'school') return Boolean(student.schoolId && material.schoolId === student.schoolId);
   if (scopeType === 'department') return Boolean(student.courseId && material.courseId === student.courseId);
   return Boolean(student.courseId && material.courseId === student.courseId);
@@ -100,6 +102,16 @@ const generalScope = (req, body) => {
     }
   };
 };
+
+// Students a general (non-subject) material reaches, always inside the
+// publisher's college. Department scope narrows to the course; institution and
+// school scope cover the college (school further narrowed by schoolId).
+async function generalRecipients(req, audience, schoolId = '') {
+  const query = { collegeId: collegeIdQuery(collegeOf(req)) };
+  if (audience.courseIds?.length) query.courseId = { $in: audience.courseIds };
+  if (audience.scopeType === 'school' && schoolId) query.schoolId = schoolId;
+  return Student.find(query).select('rollno name courseId semesterId section labGroup -_id').lean();
+}
 
 async function notifyRecipients(material, rollnos, actor) {
   if (material.notificationSent || !rollnos.length) return 0;
@@ -167,9 +179,7 @@ export async function materialPreview(req, res) {
     } else {
       const g = generalScope(req, b);
       if (g.error) return res.status(g.error.status).json({ message: g.error.message });
-      const query = {};
-      if (g.value.courseIds.length) query.courseId = { $in: g.value.courseIds };
-      const students = await Student.find(query).select('rollno name courseId semesterId section labGroup -_id').lean();
+      const students = await generalRecipients(req, g.value, req.user.schoolId || '');
       resolved = { ...g.value, students, rollnos: students.map((s) => s.rollno) };
     }
     res.json({
@@ -227,11 +237,10 @@ export const createMaterial = [
         const g = generalScope(req, req.body);
         if (g.error) { discard(req.file); return res.status(g.error.status).json({ message: g.error.message }); }
         audience = g.value;
-        const query = audience.courseIds.length ? { courseId: { $in: audience.courseIds } } : {};
-        rollnos = (await Student.find(query).select('rollno -_id').lean()).map((s) => s.rollno);
+        rollnos = (await generalRecipients(req, audience, req.user.schoolId || '')).map((s) => s.rollno);
       }
 
-      const faculty = await Faculty.findOne({ facultyId: req.user.identifier }).select('name departmentId schoolId -_id').lean();
+      const faculty = await Faculty.findOne({ facultyId: req.user.identifier }).select('name departmentId schoolId collegeId -_id').lean();
       const published = req.body.published !== 'false' && req.body.published !== false;
       const doc = await StudyMaterial.create({
         title: text(title), description: text(description), kind, linkUrl,
@@ -252,9 +261,11 @@ export const createMaterial = [
         createdBy: req.user.identifier, updatedBy: req.user.identifier
       });
       if (published) {
+        // Notify first: notifyRecipients skips a material already marked as
+        // sent, so marking it before the call meant nobody was ever told (N1).
+        await notifyRecipients(doc, rollnos, req.user.identifier);
         doc.notificationSent = true;
         await doc.save();
-        await notifyRecipients(doc, rollnos, req.user.identifier);
       }
       emitSync(published ? 'material.published' : 'material.created', {
         users: [doc.facultyId, ...rollnos],
@@ -311,7 +322,7 @@ export async function publishMaterial(req, res) {
         const g = generalScope(req, req.body);
         if (g.error) return res.status(g.error.status).json({ message: g.error.message });
         doc.audience = g.value;
-        rollnos = (await Student.find({ courseId: { $in: g.value.courseIds } }).select('rollno -_id').lean()).map((s) => s.rollno);
+        rollnos = (await generalRecipients(req, g.value, doc.schoolId || '')).map((s) => s.rollno);
       }
       if (!doc.published || !doc.notificationSent) {
         await notifyRecipients(doc, rollnos, req.user.identifier);

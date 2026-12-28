@@ -103,7 +103,11 @@ describe('Student services', () => {
     assert.equal(r.data.hostel, false);
   });
 
-  test('library shows issued books with overdue computed; student returns own book', async () => {
+  // Step S5 (Student_Portal_Issue_List.md): a student may only request a
+  // return; the library confirms receipt, which frees the copy and fixes the
+  // fine. Previously this test asserted that the student's own call returned
+  // the book, which let a student stop fines while still holding it.
+  test('library shows issued books with overdue computed; student requests return, library confirms', async () => {
     const before = await call('GET', '/api/student/library', { token: tokens.s1 });
     assert.equal(before.data.rows.length, 1);
     assert.equal(before.data.rows[0].statusLabel, 'Overdue');
@@ -112,12 +116,27 @@ describe('Student services', () => {
     const id = list.data.rows[0]._id;
     const denied = await call('POST', `/api/student/library/return/${id}`, { token: tokens.s2 });
     assert.equal(denied.status, 404);
-    const returned = await call('POST', `/api/student/library/return/${id}`, { token: tokens.s1 });
-    assert.equal(returned.status, 200);
-    assert.equal(returned.data.status, 'Returned');
-    assert.ok(returned.data.fine > 0);
+    const requested = await call('POST', `/api/student/library/return/${id}`, { token: tokens.s1 });
+    assert.equal(requested.status, 200);
+    assert.equal(requested.data.status, 'Issued', 'the student cannot close the issue');
+    assert.ok(requested.data.returnRequestedAt);
+    assert.equal((await Book.findOne({ title: 'DBMS' }).lean()).available, 2, 'copy not freed before receipt');
+    const again = await call('POST', `/api/student/library/return/${id}`, { token: tokens.s1 });
+    assert.equal(again.status, 409);
+    const view = await call('GET', '/api/student/library', { token: tokens.s1 });
+    assert.equal(view.data.rows[0].statusLabel, 'Return requested');
+    const studentConfirm = await call('POST', `/api/library/return/${id}`, { token: tokens.s1 });
+    assert.equal(studentConfirm.status, 403, 'only the library confirms receipt');
+    const confirmed = await call('POST', `/api/library/return/${id}`, { token: tokens.admin });
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.data.status, 'Returned');
+    assert.ok(confirmed.data.fine > 0);
+    assert.equal(confirmed.data.receivedBy, 'admin');
     const book = await Book.findOne({ title: 'DBMS' }).lean();
     assert.equal(book.available, 3);
+    const twice = await call('POST', `/api/library/return/${id}`, { token: tokens.admin });
+    assert.equal(twice.status, 400);
+    assert.equal((await Book.findOne({ title: 'DBMS' }).lean()).available, 3, 'copy freed only once');
   });
 
   test('placements show only eligible published drives; apply works and blocks duplicate', async () => {

@@ -22,6 +22,7 @@ import Assignment from '../models/Assignment.js';
 import Hod from '../models/Hod.js';
 import Faculty from '../models/Faculty.js';
 import { collegeOf, recordAuthority } from '../utils/authority.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 
 const TYPES = {
@@ -125,7 +126,7 @@ export async function overview(req, res) {
       LabGroup.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
       AcademicRoom.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
       Subject.countDocuments(),
-      AcademicSession.countDocuments(),
+      AcademicSession.countDocuments({ collegeId: collegeIdQuery(college) }),
       Semester.countDocuments()
     ]);
     const tree = await School.find({ collegeId: { $in: [college, 'MAIN', ''] } }).lean();

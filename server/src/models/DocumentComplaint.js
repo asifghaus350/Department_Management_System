@@ -6,6 +6,8 @@ const documentComplaintSchema = new mongoose.Schema(
   {
     reference: { type: String, required: true, unique: true, trim: true },
     rollno: { type: String, required: true, trim: true },
+    // Owning college (the student's). Older rows without it count as MAIN.
+    collegeId: { type: String, trim: true, default: 'MAIN' },
     kind: { type: String, enum: ['admitCard', 'result'], required: true },
     sessionId: { type: String, trim: true, default: '' },
     semesterId: { type: String, trim: true, default: '' },

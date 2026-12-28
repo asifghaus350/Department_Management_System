@@ -22,7 +22,7 @@ export default function StudentLibrary() {
     setBusyId(id); setMessage('');
     try {
       const res = await api.post(`/api/student/library/return/${id}`);
-      setMessage(res.data.lateDays ? `Returned with ₹${res.data.fine} late fine` : 'Book returned');
+      setMessage(res.data.message || 'Return requested. Hand the book over at the library desk.');
       issues.reload();
     } catch (err) {
       setMessage(apiMessage(err, 'Could not return book'));
@@ -76,18 +76,22 @@ export default function StudentLibrary() {
             { key: 'dueDate', label: 'Due', render: (r) => fmtDate(r.dueDate) },
             {
               key: 'status', label: 'Status', render: (r) => (
-                <Badge tone={r.statusLabel === 'Overdue' ? 'danger' : r.statusLabel === 'Returned' ? 'success' : 'primary'}>
+                <Badge tone={r.statusLabel === 'Overdue' ? 'danger' : r.statusLabel === 'Returned' ? 'success' : r.returnRequested ? 'warning' : 'primary'}>
                   {r.statusLabel}{r.overdue ? ` · ${r.fine || 0} fine` : ''}
                 </Badge>
               )
             },
             { key: 'fine', label: 'Fine', render: (r) => r.fine ? `₹${r.fine}` : '—' },
             {
-              key: 'actions', label: 'Return', render: (r) => r.status === 'Issued' ? (
-                <button className="btn small primary" disabled={!!busyId} onClick={() => returnBook(r._id)}>
-                  {busyId === r._id ? 'Returning…' : 'Return'}
-                </button>
-              ) : '—'
+              key: 'actions', label: 'Return', render: (r) => {
+                if (r.status !== 'Issued') return '—';
+                if (r.returnRequested) return <span className="muted-sm">Waiting for library to confirm</span>;
+                return (
+                  <button className="btn small primary" disabled={!!busyId} onClick={() => returnBook(r._id)}>
+                    {busyId === r._id ? 'Sending…' : 'Request return'}
+                  </button>
+                );
+              }
             }
           ]}
           rows={issues.data?.rows}

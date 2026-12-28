@@ -51,6 +51,20 @@ export default function Fees() {
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
+  // A "payment received" notification links here with ?receipt=<paymentId>.
+  const receiptParam = params.get('receipt') || '';
+  useEffect(() => {
+    if (receiptParam) setReceiptId(receiptParam);
+  }, [receiptParam]);
+  const closeReceipt = () => {
+    setReceiptId('');
+    if (receiptParam) {
+      const next = new URLSearchParams(params);
+      next.delete('receipt');
+      setParams(next, { replace: true });
+    }
+  };
+
   useEffect(() => {
     if (data && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
   }, [data, location.hash]);
@@ -389,7 +403,7 @@ export default function Fees() {
           }}
         />
       )}
-      {receiptId && <FeeReceipt paymentId={receiptId} onClose={() => setReceiptId('')} />}
+      {receiptId && <FeeReceipt paymentId={receiptId} onClose={closeReceipt} />}
     </>
   );
 }

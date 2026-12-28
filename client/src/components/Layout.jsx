@@ -63,7 +63,7 @@ const NAVIGATION = {
   student: [
     { links: [{ to: '/student', label: 'Dashboard', icon: '▦', end: true }] },
     { label: 'My Academics', links: [
-      { to: '/student/reports', label: 'Progress Reports' },
+      { to: '/student/reports', label: 'Progress Reports', icon: '▥' },
       { to: '/student/subjects', label: 'Subjects & Faculty', icon: '▤' },
       { to: '/student/timetable', label: 'Timetable', icon: '▦' },
       { to: '/student/attendance', label: 'Attendance', icon: '✓' },

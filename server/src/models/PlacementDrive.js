@@ -5,6 +5,9 @@ import mongoose from 'mongoose';
 // see and can apply to it.
 const placementDriveSchema = new mongoose.Schema(
   {
+    // Owning college. Records written before this field existed have none
+    // and count as MAIN (collegeIdQuery matches '', null and missing).
+    collegeId: { type: String, trim: true, default: 'MAIN', index: true },
     driveId: { type: String, required: true, trim: true, unique: true },
     company: { type: String, required: true, trim: true },
     role: { type: String, required: true, trim: true },

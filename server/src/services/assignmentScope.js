@@ -8,7 +8,7 @@ import { collegeIdQuery } from '../middleware/collegeScope.js';
 export const ALL_ASSIGNED = '__ALL_ASSIGNED__';
 
 const uniq = (rows) => [...new Set(rows.filter((v) => v !== undefined && v !== null && v !== '').map(String))];
-const activeOn = (allocation, now) => {
+export const activeOn = (allocation, now) => {
   if (allocation.startDate && new Date(allocation.startDate) > now) return false;
   if (allocation.endDate && new Date(allocation.endDate) < now) return false;
   return true;

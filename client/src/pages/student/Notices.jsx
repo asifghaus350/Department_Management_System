@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import api from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Alert, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
 import { fmtDate, fileUrl } from '../../utils/format';

@@ -1,0 +1,284 @@
+# Student Portal: Issue List
+
+**Source:** live API probe (115 student routes, 353 calls) and code audit, 2026-12-28.
+
+**Overall:** the main student features work (26/26 flows passed), and students cannot see each other's data. The problems below remain.
+
+**Status values:** `Open`, `In progress`, `Fixed`, `Needs decision`
+
+---
+
+## Step-by-step order
+
+| Step | IDs | Why this order |
+|---|---|---|
+| 1 | S1 | Security; the smallest change |
+| 2 | S8, S7, S6 | Data visible across colleges or before it should be |
+| 3 | S4, S5 | Student can change records without approval |
+| 4 | S2, S3 | Menus open admin pages; need student pages |
+| 5 | C1–C7 | Needs a model change; decision required first |
+| 6 | M1–M6 | Wrong data or weaker exposure |
+| 7 | L1–L8 | Small fixes |
+
+---
+
+## Serious (8)
+
+| ID | Problem | Location | Planned fix | Status |
+|---|---|---|---|---|
+| S1 | Any student can read the college audit log and authority handover history: who did what, old/new values, reasons | `server/src/routes/index.js:363-364`, `academicAuthorityController.js:74-102` | Admin, HOD and Dean only (others 403). HOD/Dean narrowed to their resolved department/school, and refused if the scope is missing. Test: `studentPortalSecurity.int.mjs` | **Fixed** |
+| S2 | "Support Requests" menu opens the admin page (Publish notice form, admin queue). No route lets a student create a support request | `client/src/App.jsx:181`, `pages/admin/NoticesSupport.jsx` | New student page `pages/student/SupportRequests.jsx`. A student's own open requests are tracked automatically. Admin queue/sync/assign/forward/decide scoped to college. Test: `studentPortalSecurity.int.mjs` | **Fixed** |
+| S3 | "Download Help" menu opens the admin page. Students can submit a complaint but never see its status; session and semester are free text | `client/src/App.jsx:180`, `pages/admin/FeesExamsAuthority.jsx:21,146,161-177` | New student page `pages/student/DocumentHelp.jsx` with dropdowns and a "My complaints" table. Server validates session/semester, blocks duplicates, stores college; Exam Cell is college-scoped; complaints appear in My Requests | **Fixed** |
+| S4 | Transport pass: the student types the fee (can be 0), the pass is Active at once, and there is no duplicate check | `client/src/pages/Transport.jsx:22,46`, `transportController.js:37-38` | Fee taken from the bus or settings on the server; pass created as `Pending`; duplicates blocked | **Fixed** |
+| S5 | A student can mark a library book returned themselves: fines stop and the copy is freed while they still hold it | `routes/index.js:745`, `studentServicesController.js:64-80` | Student can only request a return; the librarian or admin confirms | **Fixed** |
+| S6 | Feedback: students see faculty from every college and can rate anyone, for any subject | `feedbackController.js:21-27, 49-52` | Only faculty who teach the student's subjects, in the student's college, in both the list and the save | **Fixed** |
+| S7 | Study material with scope "institution" is visible and downloadable in every college | `materialController.js:38,74`, `fileController.js:105-110` | Add a college condition to that branch | **Fixed** |
+| S8 | Exam date sheet: `?sessionId=` shows any session's papers, including drafts. The dashboard shows the schedule before it is published | `catalogController.js:81-86`, `studentDashboardController.js:90` | Students see only their own sessions and published schedules | **Fixed** |
+
+## Other colleges' data visible (7)
+
+These models had **no `collegeId` field**. Each now has `collegeId` (default MAIN). Existing records with no college count as MAIN; the database was not rewritten.
+
+| ID | Data | Location | Status |
+|---|---|---|---|
+| C1 | Notices: list, by id, dashboard widget | `models/Announcement.js`, `announcementController.js:11-97`, `studentDashboardController.js:150` | **Fixed** |
+| C2 | Events, including the dashboard | `models/Event.js`, `eventController.js:4-10`, dashboard line 155 | **Fixed** |
+| C3 | Library books | `models/Book.js`, `libraryController.js:7-19` | **Fixed** |
+| C4 | Hostel rooms | `models/HostelRoom.js`, `hostelController.js:9-11` | **Fixed** |
+| C5 | Buses (a student can also book a pass on another college's bus) | `models/Bus.js`, `transportController.js:9-22` | **Fixed** |
+| C6 | Placement drives | `models/PlacementDrive.js`, `studentServicesController.js:143` | **Fixed** |
+| C7 | Academic sessions (the response also includes a global student count) | `models/AcademicSession.js`, `academicController.js:14-16` | **Fixed** |
+
+## Medium (6)
+
+| ID | Problem | Location | Planned fix | Status |
+|---|---|---|---|---|
+| M1 | Every student can see roll numbers of hostel room occupants | `hostelController.js:11`, `routes/index.js:766` | Remove `occupants` from the student response | **Fixed** |
+| M2 | Staff-only notifications and events from the student's department show to students; "mark read" on them returns 404 | `notificationController.js:15-23,60-66`, `eventController.js:6-9` | Combine the department condition with the audience (AND) | **Fixed** |
+| M3 | Any faculty in any college can read or reply to a student's request thread; staff do not get proper notification of student replies | `requestThreadController.js:47-92` | Reviewer scope check; recipient's role used for the notification | **Fixed** |
+| M4 | "My Requests" leaves out transport, hostel, complaints, support, placement, project and offline fee claims. Requests marked `Returned` or `Under Review` show as "Decided" | `studentPortalController.js:333-339`, `client/src/pages/student/Requests.jsx:91` | Add the missing sources and correct the status mapping | **Fixed** |
+| M5 | Certificate requests skip the service flag, eligibility (fee dues, passed final semester) and duplicate checks | `certificateController.js:6-21`, `Certificates.jsx:29` | Check these on the server | **Fixed** |
+| M6 | Dashboard admit-card widget can pick a draft exam session (suspected) | `studentDashboardController.js:101` | Add `status: 'Published'` | **Fixed** (in S8) |
+
+## Small (8)
+
+| ID | Problem | Location | Status |
+|---|---|---|---|
+| L1 | Pages ignore notification link parameters: `?receipt=` (Fees), `?subjectId=` (Materials), `?change=` (Timetable) | `Fees.jsx:36`, `Materials.jsx:18`, `Timetable.jsx` | **Fixed** |
+| L2 | Assignment submit can return 500 if the master record is missing, even though the submission saved (suspected) | `assignmentController.js:631` | **Fixed** (confirmed) |
+| L3 | Reply errors show in a success-style alert. Profile requests without a stored reference get a `PCR-…` id, and replying to them returns 404 | `Requests.jsx:47`, `requestThreadController.js:31` | **Fixed** |
+| L4 | Admit-card correction accepts any active session, not only the student's own | `studentExamController.js:375` | **Fixed** |
+| L5 | Students cannot withdraw a leave, profile correction or certificate request | `leaveController`, `profileRequestController`, `certificateController` | **Fixed** |
+| L6 | Raw database validation message shown on invalid certificate type or hostel complaint input | `certificateController`, `hostelController` | **Fixed** |
+| L7 | Withdrawing or resubmitting another student's correction returns 403 instead of 404, which reveals that the record exists | `attendanceCorrectionController.js:477,764` | **Fixed** (by decision; ATT15 updated) |
+| L8 | "Progress Reports" nav item has no icon; `Notices.jsx` imports `api` but never uses it | `Layout.jsx:66`, `Notices.jsx:2` | **Fixed** |
+
+### Found while fixing (new)
+| # | Problem | Where | Status |
+|---|---|---|---|
+| N2 | Admin certificate list and review are not limited to the admin's college: `CertificateRequest` has no `collegeId` and the admin query is `{}`. Admin portal, same kind of fix as C1–C7. | `certificateController.js` (`listCertificateRequests`, `reviewCertificateRequest`, `printCertificate`) | **Fixed** |
+| N1 | Study material published at upload time never notifies students. `createMaterial` sets `notificationSent = true` before calling `notifyRecipients`, which then returns early. Only draft-then-publish notifies. Affects every college, not a security leak. | `materialController.js` (createMaterial, `if (published)` block) | **Fixed** |
+
+---
+
+## Totals
+| Category | Count |
+|---|---|
+| Serious | 8 |
+| Cross-college (needs decision) | 7 |
+| Medium | 6 (1 suspected) |
+| Small | 8 (1 suspected) |
+| **Total** | **29** (+2 new: N1, N2) |
+| Fixed so far | **29 of 29 + N1, N2** (all items) |
+
+---
+
+## Fix log
+### S1 (fixed)
+- **Problem found while fixing:** besides the missing role guard, nothing set `req.authority` on these routes, so the HOD/Dean narrowing never ran. Any HOD or Dean saw the whole college's audit log.
+- **Changes:**
+  - `server/src/routes/index.js`: `requireRole('admin','hod','dean')` on `/authority/handover` and `/authority/audit`.
+  - `server/src/controllers/academicAuthorityController.js`: new `governanceScope()`. Admin sees the college. HOD/Dean authority is resolved and narrowed to their department/school, failing closed if the scope is missing. Used by both handlers.
+- **Test:** new `server/tests/integration/studentPortalSecurity.int.mjs`, 6 tests. On the old code 4 of them fail (student, faculty, HOD, dean).
+- **Verification:** full integration suite 647/647 pass; `git diff --check` clean.
+
+### S2 (fixed)
+- **Found while fixing:**
+  - `SupportRequest` tracks existing requests (profile, fee, admit card, marks review). Those rows were created only when an admin pressed "sync", so a student saw nothing until then.
+  - The admin queue, sync, assign, forward and decide had **no college filter**. Sync also stamped every college's requests with the admin's college.
+  - Titles showed garbled characters (`Â·`).
+- **Changes:**
+  - `server/src/controllers/supportController.js`: shared `trackSources()`; `mine` tracks the student's own open requests on demand; sync limited to the admin's college students, stamped with the student's college; queue filtered by college; assign/forward/decide refuse other colleges (404) and invalid ids. Garbled characters fixed.
+  - `client/src/pages/student/SupportRequests.jsx` (new): reference, office, status, pending duration, final response, history, and links to raise each kind of request.
+  - `client/src/App.jsx`: `/student/notices-support` uses the new page.
+- **Tests:** 5 in `studentPortalSecurity.int.mjs`.
+
+### S3 (fixed)
+- **Found while fixing:** `DocumentComplaint` had **no college field**. The Exam Cell list and decide covered every college.
+- **Changes:**
+  - `server/src/models/DocumentComplaint.js`: `collegeId` (default MAIN; legacy rows count as MAIN).
+  - `server/src/controllers/serviceAuthorityController.js`: semester must be the student's own; session must be a Published session of that semester (required for admit card); open duplicates return 409; college stored. List: student sees own, Exam Cell/Admin see own college, others 403. Decide is college-scoped with an id check. New `documentComplaintOptions`.
+  - `server/src/routes/index.js`: `GET /api/student/document-complaints/options`.
+  - `server/src/controllers/studentPortalController.js`: document complaints in My Requests (kind `document`).
+  - `server/src/controllers/requestThreadController.js`: reply threads work for `document`.
+  - `client/src/pages/student/DocumentHelp.jsx` (new); `client/src/App.jsx` route; `client/src/pages/student/Requests.jsx` filter "Download issues".
+- **Tests:** 6 in `studentPortalSecurity.int.mjs`.
+
+### Verification after S1–S3
+- `studentPortalSecurity.int.mjs`: 17/17. On the old code, 10 of the 11 S2/S3 tests fail.
+- Full integration suite 658/658, unit 16/16, client build OK, `git diff --check` clean.
+
+### S4 (fixed)
+- **Changes:**
+  - `server/src/models/Bus.js`: `fee` (≥ 0), set by the office.
+  - `server/src/models/TransportPass.js`: status now `Pending/Active/Expired/Rejected` (default `Pending`), plus `decidedBy`, `decidedAt`, `remark`. A partial unique index allows only one `Pending` request per member, so two requests sent at the same moment cannot both get through.
+  - `server/src/controllers/transportController.js`: the fee comes from the bus, and any fee in the request body is ignored. The bus must be Active. The end date must be in the future and after the start date. If the member already has a Pending or still-valid Active pass, the request returns 409 `DUPLICATE_PASS`. The office decides with fixed steps only: Pending→Active/Rejected and Active→Expired. Any other change returns 409 `INVALID_TRANSITION`. A fee below 0 returns 400 and an invalid id returns 404. Stats now count `pending`.
+  - `client/src/pages/Transport.jsx`: the fee is shown read-only from the bus, along with the status ("Awaiting approval") and the office remark.
+  - `client/src/pages/admin/Transport.jsx`: bus fee field and column, an "Awaiting approval" count, and Approve/Reject/Expire buttons.
+- **Tests:** 5 in `studentPortalSecurity.int.mjs`. They cover the fee from the bus, Pending status, duplicate/inactive bus/past date, 4 requests sent at once (exactly 1 created), a student trying to approve (403), the fixed steps, and asking again after a rejection.
+- **Old passes:** existing `Active` passes keep working. Existing buses get fee 0 until the office sets one.
+
+### S5 (fixed)
+- **Changes:**
+  - `server/src/models/BookIssue.js`: `returnRequestedAt`, `returnRequestNote`, `receivedBy`.
+  - `server/src/controllers/studentServicesController.js`: "return" by a student now only records a request. The book stays `Issued`, the fine keeps running and the copy is not freed. A second request returns 409 `RETURN_ALREADY_REQUESTED`. The student's list shows "Return requested".
+  - `server/src/controllers/libraryController.js`: the library/admin confirm step is atomic. Only one confirm can succeed, so the stock is not counted twice. It records `receivedBy`; an invalid id returns 404 and a book already returned returns 400.
+  - `client/src/pages/student/Library.jsx`: a "Request return" button and a "Waiting for library to confirm" note.
+  - `client/src/pages/admin/Library.jsx`: a "Return requested" badge and a "Confirm received" button.
+- **Existing test changed:** the library test in `services.int.mjs` checked that a student could return a book themselves, which is the S5 bug. It now checks the request-then-confirm flow instead (request leaves the book Issued with stock unchanged; a repeat request returns 409; a student calling the library return gets 403; admin confirm sets Returned with fine > 0 and stock +1; a second confirm returns 400 with stock unchanged). A comment in the test explains the change.
+
+### Verification after S4–S5
+- On the old code, all 6 new or changed S4/S5 tests fail; on the new code they pass.
+- Full integration suite 663/663, unit 16/16, client build OK, `git diff --check` clean.
+- **Still open (cross-college group):** `Bus`, `TransportPass` and `BookIssue` have no college field, so the admin pass and book-return actions are not checked by college yet. This is covered by C3/C5 and waits for the model decision.
+
+### S6 (fixed)
+- **Changes:**
+  - `server/src/controllers/feedbackController.js`: new `teachersOf(rollno)`. A student's teachers are faculty with an Approved, currently effective `TeachingAllocation` for one of the student's enrolled subjects, in the student's semester, section (or all sections) and college. A legacy `FacultySubject` grant counts only when that faculty has no allocation for the subject, which is the same rule as `scopeFor`.
+    - The faculty list for a student shows only these teachers, each with the subjects they teach the student.
+    - Saving feedback for anyone else gives 403 `NOT_YOUR_TEACHER`. A subject the teacher does not teach the student gives 400 `SUBJECT_MISMATCH`. "General" (no subject) is still allowed for the student's own teachers.
+    - Staff views of the list are unchanged.
+  - `server/src/services/assignmentScope.js`: `activeOn` is exported (no change in behaviour).
+  - `client/src/pages/student/Feedback.jsx`: the subject dropdown now follows the chosen teacher. It shows a "No teachers assigned to you yet" message and disables submit when the list is empty.
+- **Tests:** 3 in `studentPortalSecurity.int.mjs`. They cover pending, other-section, expired, other-programme and other-college allocations, the legacy grant, a wrong subject, and a valid save.
+
+### S7 (fixed)
+- **Changes:**
+  - `server/src/controllers/materialController.js`:
+    - "Institution" material now means the publisher's college. Both the database filter (`studentMaterialQuery`) and the final check (`isMaterialVisible`) require the same college, and file download uses the same two functions.
+    - New `generalRecipients()` keeps preview, upload and publish recipients inside the publisher's college. School scope is also narrowed to the school.
+    - Before this fix, institution/school material reached students in every college. Publishing a draft as institution reached nobody, because the course list was empty.
+- **Tests:** 3. They cover both colleges' lists, `canAccessFile` for each college, and a college-B material reaching only the college-B student.
+- **Note:** see new issue N1 (no notification when material is published at upload time). Not changed here.
+
+### S8 (fixed)
+- **Changes:**
+  - `server/src/controllers/studentExamController.js`: new `studentExamVisibility(student)`. A student sees papers from sessions that are Published, belong to their own semesters and have a published date sheet (`schedulePublished`). Papers with no session (the admin's plain date sheet) stay visible.
+  - `server/src/controllers/catalogController.js` `listExams`:
+    - Students get only their own semester's visible papers.
+    - `?sessionId=` for a session they cannot see returns an empty list, so the response does not reveal whether the session exists.
+    - Staff behaviour is unchanged.
+  - `server/src/controllers/studentDashboardController.js`:
+    - The exams widget uses the same rule.
+    - The admit widget picks only a Published session, and counts papers only after the date sheet is published.
+- **Tests:** 3. They cover the hidden draft, other-programme and other-college sessions, the unpublished date sheet, the dashboard before and after publishing, and staff still seeing the draft.
+
+### Verification after S6–S8
+- On the old code, 8 of the 9 new tests fail. The 9th checks that staff can still read every session, so it should pass on both versions.
+- Full integration suite 672/672, unit 16/16, client build OK, `git diff --check` clean.
+
+### C1–C7 (fixed)
+- **Decision used:** the rule the project already uses. Records with no `collegeId` belong to MAIN (`collegeIdQuery` matches `''`, `null` and missing). The college of a new record always comes from the login, never from the request body. No data migration was run.
+- **Models (`collegeId`, default MAIN, indexed):** Announcement, Event, Book, HostelRoom, Bus, PlacementDrive, AcademicSession. The child records get the same field so the office can only act on its own college: BookIssue, TransportPass, HostelAllocation, HostelComplaint, PlacementApplication.
+- **Shared fix, `server/src/utils/crud.js`:** the generic list/get/update/delete scope for MAIN was `{$in: ['MAIN','']}`, which skipped records where the field is missing. Every existing book, room, bus, session and notice would have become uneditable, so it now uses `collegeIdQuery`.
+- **C1 Notices:** `audienceFilter` requires the reader's college, which covers the list, get by id, student dashboard and attachment download. The staff "all" list, HOD list/create, admin publish, generic create and attachment upload are college-scoped. The admin dashboard notice count and recent list are college-scoped.
+- **C2 Events:** list, create, edit and delete are college-scoped (id check; `collegeId` cannot be changed by an edit). The student, HOD and Dean dashboard event widgets are college-scoped.
+- **C3 Library:** the book list, stats and book CRUD are college-scoped. Issuing a book requires the book **and the member** to be in the admin's college (an unknown member now gets 404 instead of an issue with a blank name). Issue records carry the college; staff lists and return are college-scoped.
+- **C4 Hostel:** rooms, stats and room CRUD are college-scoped. Allocation requires the room and the student in the same college. Deallocate, the allocation list, the complaint list and resolve are college-scoped, with id checks.
+- **C5 Transport:** buses and stats are college-scoped. A member can book only a bus of their own college (another college's bus returns 404). The pass list and decision are college-scoped. The decision is also atomic now (`STALE_PASS` 409 if two people decide at once).
+- **C6 Placements:** students see and apply to their own college's drives only. The admin list, edit (`_id` must be own college), create (a drive id owned by another college returns 409 `DRIVE_ID_TAKEN`), application list and application decision are college-scoped.
+- **C7 Academic sessions:** the list is college-scoped, and the counts (students, subjects, marks) are for the caller's college only. Create and edit stamp or keep the college. "Current" is cleared only inside the same college. Edit and delete of another college's session return 404. The setup overview count is college-scoped.
+- **Tests:** new file `server/tests/integration/studentPortalCollege.int.mjs` (12 tests, DB `dms_stucol_*`). Legacy records are inserted without the field to prove they stay MAIN's.
+
+### Verification after C1–C7
+- On the old code, all 12 new tests fail. On the new code they pass.
+- Full integration suite 684/684, unit 16/16, client build OK, `git diff --check` clean.
+
+### Known limits (not changed)
+- **Existing data:** a college other than MAIN that already created notices, books, buses and so on in a real database will now see those records as MAIN's, because they were saved without a college. They must be reassigned (for example `updateMany({ ... }, { $set: { collegeId: 'COL-X' } })`) by someone who knows which college owns them. No script was run.
+- **Unique numbers are still global:** `HostelRoom.roomNo`, `Bus.busNo`, `PlacementDrive.driveId` and `AcademicSession.sessionId` are unique across all colleges, so two colleges cannot both have room "101". Making them unique per college means dropping and rebuilding indexes on the live database. Not done.
+- **Admin and Dean dashboards** still count students, faculty and courses across all colleges. That is the admin portal, outside this student-portal list.
+
+### M1–M6 (fixed)
+- **M1 Hostel occupants:** `hostelController.listRooms`. Students get `occupied` and `available` counts instead of `occupants` roll numbers. Staff still get the occupant list.
+- **M2 Department-targeted notifications and events:** `notificationController` (list and mark read) and `eventController.listEvents`. The department now *narrows* a row (AND) instead of widening it (OR):
+  - A row reaches users whose role matches its audience **and** whose department matches, or the row has no department.
+  - A staff notice for CSE no longer reaches CSE students, and an ECE notice no longer reaches CSE.
+  - Mark read uses the same rule.
+- **M3 Request threads:** `requestThreadController`.
+  - Besides the owner, only the offices that decide that request type can read or reply:
+    - fee: admin / accounts
+    - profile, leave, certificate: admin / HOD / Dean
+    - admit card, document, revaluation: admin / Exam Cell
+    - attendance: admin / HOD / the assigned faculty
+    - elective: admin / HOD
+  - They must be in the owner's college; HOD must match the department, Dean the school, faculty the correction's `facultyId`. Users holding several roles are checked against all of them.
+  - Reviewer messages are stored with the reviewing role.
+  - Notifications use the **recipient's** role, so staff now see the student's reply in their bell, and staff links no longer point to student pages.
+- **M4 My Requests:** `studentPortalController.collectRequests` adds transport passes, hostel complaints, placement applications, project submissions and offline fee claims.
+  - Every row has `state` = `open` / `returned` / `decided`. "Under Review", "Applied", "Shortlisted" and "Submitted" are open; "Returned" is returned.
+  - Support requests are not added separately: they only track profile/fee/admit/revaluation requests, which are already listed.
+  - `client/src/pages/student/Requests.jsx` uses `state`, shows a "Returned to you" note and a returned count, adds the new filters, and shows the reply button only for types that support threads.
+- **M5 Certificates:** `certificateController.createCertificateRequest` + `certificateBlockers()`.
+  - The service switch is enforced (403).
+  - A Pending request of the same type returns 409 `DUPLICATE_REQUEST`. Transfer/Migration already approved or issued returns 409 `ALREADY_ISSUED`.
+  - Eligibility returns 400 `NOT_ELIGIBLE` with reasons:
+    - Bonafide and Character: active enrolment
+    - Transfer: no fee dues and no library books
+    - Migration: graduated (passed final semester) and no fee dues
+  - `/api/student/certificates/options` returns `eligible` and `reasons`; `client/src/pages/Certificates.jsx` shows them and disables submit.
+  - **Decision:** Bonafide does **not** require clear fee dues. The existing acceptance test issues a Bonafide "for a bank loan" to a student who owes fees, so the "No pending fee dues" text was removed from Bonafide instead of changing that test.
+  - "No disciplinary action" is still listed but not checked, because there is no disciplinary record in the system.
+- **M6:** already fixed in S8 (admit widget only picks a Published session; covered by the S8 tests).
+- **Tests:** new file `server/tests/integration/studentPortalMedium.int.mjs` (10 tests, DB `dms_stumed_*`).
+
+### Verification after M1–M6
+- On the old controllers, 9 of the 10 new tests fail. The 10th checks that another student sees none of S1's requests, so it should pass on both versions.
+- Full integration suite 694/694, unit 16/16, client build OK, `git diff --check` clean.
+
+### L1–L8
+- **L1 (fixed, client only):** the pages now act on the links in notifications:
+  - `Fees.jsx`: `?receipt=<paymentId>` opens that receipt (the server only serves the student's own); closing it removes the parameter.
+  - `Materials.jsx`: `?subjectId=` preselects the subject.
+  - `Timetable.jsx`: `?change=<id>` looks the change up in `/api/student/timetable-changes` (the student's own changes only), opens that week and day, and highlights the class; it shows a note if the change is gone.
+- **L2 (confirmed and fixed):** `assignmentController.submitAssignmentFile`.
+  - With no master assignment (`facultyAssignmentId` empty), `own.master.createdBy` threw **after** the submission was saved. The `catch` then deleted the uploaded file and returned 500, so the student saw an error, the submission was recorded, and its file was gone.
+  - Now `own.master?.createdBy`, and once the row is saved the uploaded file is never deleted.
+- **L3 (fixed, wider than listed):** My Requests showed short references (`LV-ABC123`, the last 6 id characters), but the thread API needs the full id, so replies to **leave, certificate, attendance, elective and revaluation** requests all returned 404, not only profile.
+  - Each row now also has `threadRef` (prefix + full id). Profile requests without a stored reference use `PCR-<id>`, which the thread API now resolves (only for rows with no reference).
+  - Reply errors show as an error alert inside the reply window.
+- **L4 (fixed):** `raiseAdmitCorrection` accepts only a session from `accessibleSessions` (Published, active, the student's own semesters).
+- **L5 (fixed):** new `POST /api/leave-requests/:id/withdraw`, `/api/profile-requests/:id/withdraw` and `/api/certificates/:id/withdraw`.
+  - The owner only (others get 404), Pending only (409 otherwise); atomic on status. New status `Withdrawn` / `withdrawn` + `withdrawnAt`.
+  - Leave and certificate review now refuse a withdrawn request (409); profile review already refused non-pending ones.
+  - A support-desk decision now updates a profile request only while it is pending, so it cannot overwrite a withdrawn or reviewed one.
+  - My Requests has a Withdraw button for open leave/profile/certificate requests.
+- **L6 (fixed):** the hostel complaint type and description are checked first, with plain messages. The certificate type was already checked in M5.
+- **L7 (not changed, needs decision):** returning 404 instead of 403 for someone else's correction breaks the Step 04.7 spec test ATT15 ("only its requester can resubmit it": a stranger must get 403). The change was reverted rather than editing that test. The risk is low (the id is a random ObjectId). If you want 404, ATT15's expected value has to be changed too.
+- **L8 (fixed):** "Progress Reports" has an icon; the unused `api` import was removed from `Notices.jsx`.
+- **Tests:** new file `server/tests/integration/studentPortalSmall.int.mjs` (7 tests, DB `dms_stusmall_*`). L1 and L8 are client-only and covered by the client build only. They were **not** checked in a browser.
+
+### Verification after L1–L8
+- On the old code (all of `server/src` taken from HEAD, then restored and checked identical with `diff -r`), every one of the new tests fails.
+- First full run: 3 failures in `attendanceStep047` (ATT15, then ATT16 and ATT17, which depend on it), caused by L7. L7 was reverted.
+- Final run: full integration suite 701/701, unit 16/16, client build OK, `git diff --check` clean.
+
+### L7, N1, N2 (fixed)
+- **L7 (by your decision):** `attendanceCorrectionController` withdraw and resubmit return 404 "Request not found" for anyone who is not the requester, so the response no longer confirms that the record exists. **Existing test changed:** `attendanceStep047.int.mjs` ATT15 expected 403 for a stranger's resubmit and now expects 404. A new assertion checks that the stranger changed nothing, and a comment points to L7.
+- **N1:** `materialController.createMaterial` now calls `notifyRecipients` **before** marking `notificationSent`. Material published at upload notifies its students once; publishing it again does not notify a second time.
+- **N2:** `CertificateRequest` has `collegeId` (default MAIN; older requests without it count as MAIN). It is stamped with the student's college. Staff list, review and print are limited to the caller's college (HOD department and Dean school rules unchanged); review and print check the id.
+- **Tests:** 3 more in `studentPortalSmall.int.mjs` (now 10). On the old code all 3 fail.
+
+### Final verification
+- Full integration suite 704/704, unit 16/16, client build OK, `git diff --check` clean.
+- Not done: browser testing of the client changes.

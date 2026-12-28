@@ -7,18 +7,29 @@ import Subject from '../models/Subject.js';
 import Marks from '../models/Marks.js';
 import MarkSheet from '../models/MarkSheet.js';
 import AcademicSession from '../models/AcademicSession.js';
+import Course from '../models/Course.js';
+import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
 
+// Academic sessions belong to one college. Delete goes through crudHandlers,
+// which scopes by collegeId; "current" is per college.
 export const sessions = crudHandlers(AcademicSession, 'sessionId');
 
 export async function listSessionsWithMeta(req, res) {
   try {
-    const rows = await AcademicSession.find().sort({ startDate: -1 }).lean();
-    const [students, subjects, marks] = await Promise.all([
-      Student.countDocuments(),
-      Subject.countDocuments(),
-      Marks.countDocuments()
+    const college = collegeQuery(req);
+    const rows = await AcademicSession.find({ collegeId: college }).sort({ startDate: -1 }).lean();
+    // Counts for this college only: Subject has no college of its own, so it is
+    // reached through Course.collegeId -> Semester.courseId -> Subject.semesterId.
+    const courseIds = await Course.distinct('courseId', { collegeId: college });
+    const semesterIds = await Semester.distinct('semesterId', { courseId: { $in: courseIds } });
+    const subjectIds = await Subject.distinct('subjectId', { semesterId: { $in: semesterIds } });
+    const [students, marks] = await Promise.all([
+      Student.countDocuments({ collegeId: college }),
+      Marks.countDocuments({ subjectId: { $in: subjectIds } })
     ]);
+    const subjects = subjectIds.length;
     res.json({ rows, meta: { students, subjects, marks } });
   } catch (error) {
     sendError(res, error, 'Could not fetch sessions');
@@ -31,8 +42,9 @@ export async function createSessionRecord(req, res) {
     if (!sessionId || !label) {
       return res.status(400).json({ message: 'sessionId and label are required' });
     }
-    if (isCurrent) await AcademicSession.updateMany({}, { isCurrent: false });
+    if (isCurrent) await AcademicSession.updateMany({ collegeId: collegeQuery(req) }, { isCurrent: false });
     const doc = await AcademicSession.create({
+      collegeId: collegeOf(req),
       sessionId,
       label,
       startDate: startDate ? new Date(startDate) : undefined,
@@ -48,11 +60,17 @@ export async function createSessionRecord(req, res) {
 
 export async function updateSessionRecord(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Session not found' });
+    const college = collegeQuery(req);
+    if (!(await AcademicSession.exists({ _id: req.params.id, collegeId: college }))) {
+      return res.status(404).json({ message: 'Session not found' });
+    }
     const data = { ...req.body };
+    delete data.collegeId;
     if (data.startDate) data.startDate = new Date(data.startDate);
     if (data.endDate) data.endDate = new Date(data.endDate);
-    if (data.isCurrent) await AcademicSession.updateMany({}, { isCurrent: false });
-    const doc = await AcademicSession.findByIdAndUpdate(req.params.id, data, {
+    if (data.isCurrent) await AcademicSession.updateMany({ collegeId: college }, { isCurrent: false });
+    const doc = await AcademicSession.findOneAndUpdate({ _id: req.params.id, collegeId: college }, data, {
       new: true,
       runValidators: true
     }).lean();

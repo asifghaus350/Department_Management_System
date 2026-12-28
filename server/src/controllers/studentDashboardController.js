@@ -14,7 +14,7 @@ import { sendError } from '../utils/crud.js';
 import { loadStudent, placementFor, collectRequests } from './studentPortalController.js';
 import ExamSession from '../models/ExamSession.js';
 import ExamRegistration from '../models/ExamRegistration.js';
-import { admitStateFor } from './studentExamController.js';
+import { admitStateFor, studentExamVisibility } from './studentExamController.js';
 import { audienceFilter } from './announcementController.js';
 
 // Each widget loads on its own: a failure in one shows "could not load" in that
@@ -87,7 +87,8 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('exams', async () => {
-        const rows = await Exam.find({ subjectId: { $in: subjectIds }, date: { $gte: today } })
+        const { filter } = await studentExamVisibility(student);
+        const rows = await Exam.find({ subjectId: { $in: subjectIds }, date: { $gte: today }, ...filter })
           .sort({ date: 1, time: 1 }).limit(3).lean();
         return { items: rows.map((e) => ({ ...e, subjectName: names[e.subjectId] || e.subjectName || e.subjectId })) };
       }),
@@ -98,15 +99,16 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('admit', async () => {
-        const session = await ExamSession.findOne({ semesterId: student.semesterId, active: true })
+        const session = await ExamSession.findOne({ semesterId: student.semesterId, active: true, status: 'Published' })
           .sort({ createdAt: -1 }).lean();
         const registration = session
           ? await ExamRegistration.findOne({ rollno: student.rollno, sessionId: session.sessionId }).lean()
           : null;
         const state = await admitStateFor(student, session, registration, settings);
+        const { filter: visiblePapers } = await studentExamVisibility(student);
         const papers = session
-          ? await Exam.countDocuments({ sessionId: session.sessionId })
-          : await Exam.countDocuments({ subjectId: { $in: subjectIds } });
+          ? (session.schedulePublished ? await Exam.countDocuments({ sessionId: session.sessionId }) : 0)
+          : await Exam.countDocuments({ subjectId: { $in: subjectIds }, ...visiblePapers });
         const releaseDate = session?.admitReleaseDate || settings.admitReleaseDate || null;
         return {
           status: state.status,
@@ -152,7 +154,7 @@ export async function studentDashboard(req, res) {
       })),
 
       widget('events', async () => ({
-        items: await Event.find({ $or: [{ audience: 'all' }, { audience: 'student' }], date: { $gte: today } })
+        items: await Event.find({ collegeId: collegeQuery(req), $or: [{ audience: 'all' }, { audience: 'student' }], date: { $gte: today } })
           .sort({ date: 1 }).limit(4).lean()
       }))
     ]);

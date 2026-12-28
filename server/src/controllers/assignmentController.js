@@ -594,7 +594,10 @@ export async function removeDraftAttachment(req, res) {
 export const submitAssignmentFile = [
   uploadSubmission.single('file'),
   async (req, res) => {
-    const drop = () => req.file && removeFile(`/uploads/${req.file.filename}`);
+    // Once the submission is saved the uploaded file belongs to it: nothing
+    // after that point may delete it, even if a later step fails.
+    let saved = false;
+    const drop = () => !saved && req.file && removeFile(`/uploads/${req.file.filename}`);
     try {
       const own = await guardStudentWrite(req, res);
       if (!own) return drop();
@@ -630,8 +633,10 @@ export const submitAssignmentFile = [
       row.completionStatus = 'Complete';
       row.submissionHistory.push({ receiptNo, file: row.submissionFile, fileName: row.submissionName, submittedAt, late: window.late });
       await row.save();
+      saved = true;
+      // Legacy rows may have no master assignment; the submission still stands.
       emitSync('assignment.submitted', {
-        users: [own.master.createdBy || req.user.identifier]
+        users: [own.master?.createdBy || req.user.identifier]
       }, { resourceId: row._id, version: row.attempts });
       res.json({
         ...studentView(row.toObject(), own.master),

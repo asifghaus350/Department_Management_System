@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 
 const bookSchema = new mongoose.Schema(
   {
+    // Owning college. Records written before this field existed have none
+    // and count as MAIN (collegeIdQuery matches '', null and missing).
+    collegeId: { type: String, trim: true, default: 'MAIN', index: true },
     title: { type: String, required: true, trim: true },
     author: { type: String, trim: true },
     isbn: { type: String, trim: true },
