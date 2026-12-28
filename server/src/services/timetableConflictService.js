@@ -519,3 +519,24 @@ export async function withScheduleGuard({ collegeId, day, owner, timeoutMs = 200
     await guardModel.updateOne({ _id: key, owner: String(owner) }, { $set: { locked: false, lockedAt: new Date() } });
   }
 }
+
+/**
+ * Read-only conflict indicator for a set of stored slots: the number of other
+ * slots on the same day whose interval overlaps and that share a room, faculty
+ * or audience. Shared by the admin/HOD timetable list and Dean oversight so
+ * both report the same figure (the count is never stored on the document).
+ */
+export function annotateConflictCounts(rows, college = 'MAIN') {
+  return rows.map((row) => {
+    const mine = { ...row, collegeId: row.collegeId || college, interval: toInterval(row) };
+    let count = 0;
+    rows.forEach((other) => {
+      if (String(other._id) === String(row._id) || String(other.day).toUpperCase() !== String(row.day).toUpperCase()) return;
+      if (!overlaps(mine.interval, toInterval(other))) return;
+      const sameRoom = Boolean(row.roomno && String(row.roomno).toUpperCase() === String(other.roomno || '').toUpperCase());
+      const sameFaculty = Boolean(row.facultyId && row.facultyId === other.facultyId);
+      if (sameRoom || sameFaculty || audienceOverlap(mine, other)) count += 1;
+    });
+    return { ...row, conflictCount: count };
+  });
+}

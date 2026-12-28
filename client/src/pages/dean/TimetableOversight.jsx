@@ -12,7 +12,12 @@ export default function DeanTimetableOversight() {
   const [selected, setSelected] = useState('');
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== '')).toString();
   const data = useFetch(`/api/dean/timetable-oversight${query ? `?${query}` : ''}`);
-  const detail = useFetch(selected ? `/api/dean/timetable-oversight/departments/${encodeURIComponent(selected)}` : '');
+  // The drill-down keeps the semester, faculty and subject filters of the summary.
+  const detailQuery = new URLSearchParams(Object.entries(filters)
+    .filter(([k, v]) => v !== '' && ['semesterId', 'facultyId', 'subjectId'].includes(k))).toString();
+  const detail = useFetch(selected
+    ? `/api/dean/timetable-oversight/departments/${encodeURIComponent(selected)}${detailQuery ? `?${detailQuery}` : ''}`
+    : '');
 
   if (data.loading) return <><PageHeader title="Timetable Oversight" /><Loading /></>;
   if (data.error && !data.data) return <><PageHeader title="Timetable Oversight" /><ErrorBox message={data.error} onRetry={data.reload} /></>;

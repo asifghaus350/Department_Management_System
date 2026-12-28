@@ -6,6 +6,7 @@ import { useRealtime } from '../context/RealtimeContext';
 import useServices from '../api/useServices';
 import NotificationBell from './NotificationBell';
 import ActingBanner from './ActingBanner.jsx';
+import ActingAppointments from './ActingAppointments.jsx';
 
 const NAVIGATION = {
   admin: [
@@ -364,6 +365,7 @@ export default function Layout({ role }) {
           {(role === 'hod' || role === 'dean') && (
             <ActingBanner banner={actingBanner} permissions={permissions} />
           )}
+          {['faculty', 'hod', 'dean', 'examCell'].includes(role) && <ActingAppointments />}
           <Outlet />
         </main>
       </div>

@@ -1394,7 +1394,8 @@ async function computeScopedWorkload(scope, filters, departmentIds, settings, fa
     facultyIds,
     from: period.from,
     to: period.to,
-    settings
+    settings,
+    subjectIds: filters.subjectId ? [filters.subjectId] : []
   });
   return { ...computed, period };
 }

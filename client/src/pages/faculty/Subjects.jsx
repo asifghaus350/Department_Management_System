@@ -72,12 +72,18 @@ export default function FacultySubjects() {
       <Card style={{ marginTop: 16 }}>
         <div className="card-title"><h2>Today's classes</h2><span>{today.toLowerCase()}</span></div>
         {slots.length ? slots.map((slot) => {
-          const allocation = allocations.find((a) => a.subjectId === slot.subjectId);
+          // Match the allocation of this exact class (subject + section + lab
+          // group); a subject taught to several sections must not open the
+          // first section's register. Fall back to the slot's own placement.
+          const sameSubject = allocations.filter((a) => a.subjectId === slot.subjectId);
+          const allocation = sameSubject.find((a) => (!slot.section || a.section === slot.section)
+            && (!slot.labGroup || a.labGroup === slot.labGroup))
+            || (sameSubject.length === 1 && !slot.section ? sameSubject[0] : null);
           return (
             <div key={slot._id} className="faculty-row">
               <div>
                 <strong>{slot.subjectName || slot.subjectId}</strong>
-                <small>{slot.time} · Room {slot.roomno || '—'} · Semester {slot.semesterId}{allocation?.section ? ` · Section ${allocation.section}` : ''}</small>
+                <small>{slot.time} · Room {slot.roomno || '—'} · Semester {slot.semesterId}{(allocation?.section || slot.section) ? ` · Section ${allocation?.section || slot.section}` : ''}</small>
               </div>
               <a className="btn small primary" href={`/faculty/attendance?${contextOf(allocation || slot)}`}>Open register</a>
             </div>

@@ -13,6 +13,7 @@ import { sendError } from '../utils/crud.js';
 import { recordAuthority } from '../utils/authority.js';
 import { validateSchedule, conflictResponse } from '../services/timetableConflictService.js';
 import { expireStaleChanges, enrichChanges } from '../services/timetableChangeService.js';
+import { effectiveChangeFilter, isEffectiveChange } from '../services/effectiveTimetable.js';
 
 // HOD works inside their own department (including an acting HOD whose login
 // role may be faculty); admin sees the whole college.
@@ -51,7 +52,12 @@ export async function listTimetableChanges(req, res) {
   try {
     const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
     await expireStaleChanges({ college });
-    const query = { collegeId: collegeIdQuery(college), active: { $ne: false } };
+    // Without an explicit status filter, list only changes that are in effect
+    // (approved / legacy rows). Draft, Pending, Returned and substitute
+    // invitations are requests, shown in the change-request workflow instead.
+    const query = req.query.status
+      ? { collegeId: collegeIdQuery(college), active: { $ne: false } }
+      : { collegeId: collegeIdQuery(college), ...effectiveChangeFilter() };
     const dept = deptScope(req);
     if (dept) query.courseId = dept;
     if (isYmd(req.query.from) || isYmd(req.query.to)) {
@@ -252,6 +258,15 @@ export async function removeTimetableChange(req, res) {
     if (dept) query.courseId = dept;
     const before = await TimetableChange.findOne(query).lean();
     if (!before) return notFound(res, 'Change');
+    // Only an effective change can be undone here. Requests still in review
+    // (Draft/Pending/Returned/AwaitingSubstituteAcceptance) go through the
+    // review, withdraw or reverse workflow so owners and substitutes are notified.
+    if (!isEffectiveChange({ status: before.status })) {
+      return res.status(409).json({
+        message: 'This request is still in the review workflow. Review or withdraw it instead.',
+        code: 'INVALID_TRANSITION'
+      });
+    }
     const doc = await TimetableChange.findOneAndUpdate(
       { _id: before._id, active: { $ne: false } },
       {

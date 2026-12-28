@@ -17,12 +17,13 @@ import {
   notifyActingEvent, terminateActingAuthority, expireActingAssignments
 } from '../services/authorityLifecycle.js';
 
-const KINDS = ['sectionPending', 'staffInvitations', 'importRejections', 'profileCorrections', 'actingExpiring'];
+const KINDS = ['sectionPending', 'staffInvitations', 'importRejections', 'profileCorrections', 'actingPending', 'actingExpiring'];
 const AUTHORITY = {
   sectionPending: 'College Admin',
   staffInvitations: 'College Admin',
   importRejections: 'College Admin',
   profileCorrections: 'College Admin / HOD / Dean',
+  actingPending: 'College Admin (approval) / Appointee (acceptance)',
   actingExpiring: 'College Admin'
 };
 const collegeFilter = (college) => (college === 'MAIN' ? { $in: ['MAIN', ''] } : college);
@@ -62,6 +63,10 @@ const detail = (row, kind) => {
   if (kind === 'staffInvitations') return row.note || `Awaiting acceptance${row.expiresAt ? ` by ${new Date(row.expiresAt).toLocaleDateString('en-IN')}` : ''}`;
   if (kind === 'importRejections') return `${row.rejectedRows.filter((r) => !r.resolved).length} rejected row(s) from ${row.totalRows} imported`;
   if (kind === 'profileCorrections') return `${row.currentValue || '—'} → ${row.requestedValue}`;
+  if (kind === 'actingPending') {
+    const scopeLabel = row.role === 'dean' ? `school ${row.schoolId || '—'}` : `department ${row.departmentId || '—'}`;
+    return `${scopeLabel} · ${row.status === 'Approved' ? 'approved, awaiting acceptance by appointee' : 'awaiting College Admin approval'}`;
+  }
   const days = Math.ceil((new Date(row.until) - Date.now()) / 86400000);
   return `${row.reason || 'Temporary authority'} · ${days < 0 ? `expired ${-days} day(s) ago` : `${days} day(s) left`}`;
 };
@@ -82,7 +87,8 @@ export async function actionable(req, res) {
       staffInvitations,
       importRejections,
       profileCorrections,
-      actingExpiring
+      actingExpiring,
+      actingPending
     ] = await Promise.all([
       Student.find({ collegeId: ownCollege(college), $or: [{ section: { $exists: false } }, { section: '' }] })
         .select('rollno name courseId semesterId enrolmentStatus createdBy -_id').sort({ rollno: 1 }).lean(),
@@ -95,7 +101,14 @@ export async function actionable(req, res) {
         collegeId: scope,
         status: { $in: ['Active', 'Accepted'] },
         until: { $lte: soon }
-      }).sort({ until: 1 }).lean()
+      }).sort({ until: 1 }).lean(),
+      // New appointments waiting for approval, or approved and waiting for
+      // the appointee to accept (authority starts only after acceptance).
+      ActingAssignment.find({
+        collegeId: scope,
+        status: { $in: ['Pending Approval', 'Approved'] },
+        until: { $gt: now }
+      }).sort({ createdAt: -1 }).lean()
     ]);
 
     const profileCorrectionsF = await profileRequestsForCollege(profileCorrections, college);
@@ -109,6 +122,7 @@ export async function actionable(req, res) {
       staffInvitations,
       importRejections: importsWithRejections,
       profileCorrections: profileCorrectionsF,
+      actingPending,
       actingExpiring
     };
     const summary = Object.fromEntries(KINDS.map((kind) => [kind, groups[kind].length]));
@@ -672,5 +686,36 @@ export async function auditTrail(req, res) {
     })));
   } catch (error) {
     sendError(res, error, 'Could not load audit trail');
+  }
+}
+// GET /api/acting-assignments/mine
+// The signed-in employee's own acting appointments that still need, or have,
+// their decision: approved ones are accepted or declined from here.
+export async function myActingAssignments(req, res) {
+  try {
+    const rows = await ActingAssignment.find({
+      collegeId: collegeFilter(collegeOf(req)),
+      identifier: req.user.identifier,
+      status: { $in: ['Pending Approval', 'Approved', 'Scheduled', 'Active', 'Accepted'] },
+      until: { $gt: new Date() }
+    }).sort({ createdAt: -1 }).lean();
+    res.json({
+      assignments: rows.map((row) => ({
+        _id: row._id,
+        reference: row.reference,
+        role: row.role,
+        departmentId: row.departmentId || '',
+        schoolId: row.schoolId || '',
+        from: row.from,
+        until: row.until,
+        reason: row.reason || '',
+        status: row.status,
+        acceptedAt: row.acceptedAt || null,
+        delegatedPermissions: row.delegatedPermissions || null,
+        canRespond: row.status === 'Approved' && !row.acceptedAt
+      }))
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not load acting assignments');
   }
 }

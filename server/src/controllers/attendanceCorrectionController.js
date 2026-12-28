@@ -115,7 +115,7 @@ export async function studentRequestCorrection(req, res) {
 
     const record = await Attendance.findOne({ _id: req.params.id, rollno: req.user.identifier }).lean();
     if (!record) return res.status(404).json({ message: 'Attendance entry not found' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, record.collegeId)) {
+    if (!sameCollege(req, record.collegeId)) {
       return res.status(404).json({ message: 'Attendance entry not found' });
     }
     const replay = await idempotentReplay(req, res, {
@@ -181,7 +181,7 @@ export async function studentRequestCorrection(req, res) {
       recipient: record.facultyId, audience: 'faculty', category: 'attendance',
       title: 'Attendance correction request',
       message: `${req.user.identifier} asked to correct ${record.subjectId} on ${policyDateKey(record.attendanceDate)}.`,
-      link: '/faculty/corrections', recordId: String(doc._id),
+      link: '/faculty/attendance', recordId: String(doc._id),
       createdBy: req.user.identifier, collegeId,
       departmentId: subject?.courseId || ''
     }).catch((error) => console.error('Correction notification failed:', error.message));
@@ -232,7 +232,7 @@ export async function facultyRequestCorrection(req, res) {
       || await Attendance.findOne({ rollno, subjectId, attendanceDate: day }).sort({ updatedAt: -1 }).lean()
       || null;
     if (!record) return res.status(404).json({ message: 'No attendance entry exists for this student, subject and date' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, record.collegeId)) {
+    if (!sameCollege(req, record.collegeId)) {
       return res.status(404).json({ message: 'No attendance entry exists for this student, subject and date' });
     }
     const replay = await idempotentReplay(req, res, {
@@ -284,7 +284,7 @@ export async function facultyRequestCorrection(req, res) {
       recipient: '', audience: 'hod', category: 'attendance',
       title: 'Faculty attendance correction request',
       message: `${req.user.identifier} requested a correction for ${record.rollno} in ${subjectId} on ${dateStr}.`,
-      link: '/hod/corrections', recordId: String(doc._id),
+      link: '/hod/attendance', recordId: String(doc._id),
       createdBy: req.user.identifier, collegeId,
       departmentId: subject.courseId || ''
     }).catch((error) => console.error('Correction notification failed:', error.message));
@@ -318,7 +318,7 @@ export async function facultyVerifyCorrection(req, res) {
 
     const doc = await AttendanceCorrection.findOne({ _id: req.params.id, facultyId: req.user.identifier });
     if (!doc) return res.status(404).json({ message: 'Request not found' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, doc.collegeId)) {
+    if (!sameCollege(req, doc.collegeId)) {
       return res.status(404).json({ message: 'Request not found' });
     }
     if (doc.status !== 'Pending' || doc.stage !== 'Faculty') {
@@ -465,7 +465,7 @@ export async function withdrawCorrection(req, res) {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
     const doc = await AttendanceCorrection.findById(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Request not found' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, doc.collegeId)) {
+    if (!sameCollege(req, doc.collegeId)) {
       return res.status(404).json({ message: 'Request not found' });
     }
     const role = effectiveRole(req);
@@ -498,7 +498,7 @@ export async function withdrawCorrection(req, res) {
       recipient: notifyTarget, audience: role === 'student' ? 'faculty' : 'student',
       category: 'attendance', title: 'Attendance correction withdrawn',
       message: `The correction request for ${doc.subjectId} on ${policyDateKey(doc.attendanceDate)} was withdrawn.`,
-      link: role === 'student' ? '/faculty/corrections' : '/student/attendance',
+      link: role === 'student' ? '/faculty/attendance' : '/student/attendance',
       recordId: String(doc._id), createdBy: req.user.identifier,
       collegeId: resolveCollegeId(doc.collegeId || req.collegeId || req.user?.collegeId)
     }).catch((error) => console.error('Correction notification failed:', error.message));
@@ -539,7 +539,7 @@ async function reviewScopedCorrection(req, res, { roleLabel, allowedStages, noti
 
     const doc = await AttendanceCorrection.findById(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Correction request not found' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, doc.collegeId)) {
+    if (!sameCollege(req, doc.collegeId)) {
       return res.status(403).json({ message: 'Correction belongs to another college' });
     }
     if (roleLabel === 'HOD') {
@@ -687,7 +687,7 @@ async function reviewScopedCorrection(req, res, { roleLabel, allowedStages, noti
       recipient: doc.facultyId, audience: 'faculty', category: 'attendance',
       title: 'Attendance correction decision',
       message: `Correction for ${doc.rollno} in ${doc.subjectId} on ${policyDateKey(doc.attendanceDate)} was ${status.toLowerCase()} by the ${roleLabel}.`,
-      link: '/faculty/corrections', recordId: String(doc._id),
+      link: '/faculty/attendance', recordId: String(doc._id),
       createdBy: req.user.identifier, collegeId, departmentId: subject?.courseId || ''
     }).catch((error) => console.error('Correction notification failed:', error.message));
 
@@ -754,7 +754,7 @@ export async function resubmitCorrection(req, res) {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
     const doc = await AttendanceCorrection.findById(req.params.id);
-    if (!doc || !sameCollege(req.collegeId ?? req.user?.collegeId, doc.collegeId)) {
+    if (!doc || !sameCollege(req, doc.collegeId)) {
       return res.status(404).json({ message: 'Request not found' });
     }
     const role = effectiveRole(req);

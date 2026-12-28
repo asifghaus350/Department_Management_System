@@ -82,7 +82,10 @@ function EscalationSection({ onChanged }) {
 }
 
 export default function HodTimetable() {
-  const { hasPermission } = useAuthority();
+  const { hasPermission, authority } = useAuthority();
+  // The legacy one-day change and undo routes require permanent HOD authority
+  // and publish permission; Acting HODs use the change-request workflow.
+  const canUseLegacyChanges = hasPermission('timetable.publish') && !authority?.isActing;
   const canReviewTimetable = ['timetable.approve', 'timetable.reject', 'timetable.returnCorrection']
     .some((k) => hasPermission(k));
   const canApproveTimetable = hasPermission('timetable.approve');
@@ -190,7 +193,7 @@ export default function HodTimetable() {
           </button>
         )}
         {canPublish(r) && !canPublishTimetable && <span className="muted-sm">Approved · awaiting authorized publisher</span>}
-        {isPublished(r) && canPublishTimetable && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
+        {isPublished(r) && canUseLegacyChanges && <button className="btn small ghost" onClick={() => openChange(r)}>Change a date</button>}
         {isPublished(r) && <button className="btn small ghost" onClick={() => { setRequesting(r); setErrorMessage(''); }}>Request change</button>}
         {isPublished(r) && <Badge tone="success">Published</Badge>}
       </div>
@@ -209,7 +212,9 @@ export default function HodTimetable() {
       ].filter(Boolean).join(' · ') || '—'
     },
     { key: 'reason', label: 'Reason' },
-    { key: 'actions', label: '', render: (r) => <button className="btn small danger-ghost" disabled={busy} onClick={() => removeChange(r)}>Undo</button> }
+    { key: 'actions', label: '', render: (r) => (canUseLegacyChanges
+      ? <button className="btn small danger-ghost" disabled={busy} onClick={() => removeChange(r)}>Undo</button>
+      : null) }
   ];
 
   const faculty = options.data?.faculty || [];

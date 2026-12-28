@@ -4,10 +4,14 @@ import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
 import { sendError } from '../utils/crud.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
 
 export async function attendanceReport(req, res) {
   try {
-    const query = {};
+    // Reports never cross colleges: attendance rows and the student/subject
+    // lookups are restricted to the caller's college.
+    const college = collegeQuery(req);
+    const query = { collegeId: college };
     if (req.query.subjectId) query.subjectId = req.query.subjectId;
     if (req.query.from || req.query.to) {
       query.attendanceDate = {};
@@ -17,7 +21,7 @@ export async function attendanceReport(req, res) {
 
     const [rows, students, subjects] = await Promise.all([
       Attendance.find(query).sort({ attendanceDate: -1 }).limit(2000).lean(),
-      Student.find().select('rollno name courseId -_id').lean(),
+      Student.find({ collegeId: college }).select('rollno name courseId -_id').lean(),
       Subject.find().select('subjectId name semesterId -_id').lean()
     ]);
     const sMap = Object.fromEntries(students.map((s) => [s.rollno, s]));
@@ -58,7 +62,7 @@ export async function shortageReport(req, res) {
   try {
     const settings = await getSettings();
     const threshold = Number(req.query.threshold) || settings.minAttendance;
-    const studentQuery = {};
+    const studentQuery = { collegeId: collegeQuery(req) };
     if (req.user.role === 'hod') studentQuery.courseId = req.user.departmentId;
     else if (req.query.courseId) studentQuery.courseId = req.query.courseId;
     if (req.query.semesterId) studentQuery.semesterId = req.query.semesterId;
@@ -67,7 +71,7 @@ export async function shortageReport(req, res) {
     const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
     const [subjects, records] = await Promise.all([
       Subject.find({ semesterId: { $in: semesterIds } }).lean(),
-      Attendance.find({ rollno: { $in: students.map((s) => s.rollno) } }).lean()
+      Attendance.find({ collegeId: collegeQuery(req), rollno: { $in: students.map((s) => s.rollno) } }).lean()
     ]);
 
     const rows = [];

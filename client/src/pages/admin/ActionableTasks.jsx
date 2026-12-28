@@ -9,6 +9,7 @@ const GROUPS = [
   { key: 'staffInvitations', label: 'Staff invitations' },
   { key: 'importRejections', label: 'Import rejected rows' },
   { key: 'profileCorrections', label: 'Profile corrections' },
+  { key: 'actingPending', label: 'Acting roles awaiting approval' },
   { key: 'actingExpiring', label: 'Acting roles expiring' }
 ];
 
@@ -25,6 +26,8 @@ function sectionOptions(sections, student) {
   return [...new Set(codes)];
 }
 
+const isActingKind = (kind) => kind === 'actingPending' || kind === 'actingExpiring';
+
 export default function ActionableTasks({ initialKind }) {
   const [params, setParams] = useSearchParams();
   const requested = params.get('kind') || initialKind;
@@ -35,8 +38,8 @@ export default function ActionableTasks({ initialKind }) {
   const [sectionByRollno, setSectionByRollno] = useState({});
   const [labByRollno, setLabByRollno] = useState({});
   const [create, setCreate] = useState({
-    identifier: '', name: '', role: kind === 'actingExpiring' ? 'hod' : 'faculty',
-    departmentId: '', expiresAt: '', until: '', reason: ''
+    identifier: '', name: '', role: isActingKind(kind) ? 'hod' : 'faculty',
+    departmentId: '', schoolId: '', expiresAt: '', until: '', reason: ''
   });
   const [selected, setSelected] = useState([]);
   const [message, setMessage] = useState('');
@@ -44,7 +47,7 @@ export default function ActionableTasks({ initialKind }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setCreate((prev) => ({ ...prev, role: kind === 'actingExpiring' ? 'hod' : 'faculty' }));
+    setCreate((prev) => ({ ...prev, role: isActingKind(kind) ? 'hod' : 'faculty' }));
   }, [kind]);
 
   if (loading) return <Loading />;
@@ -121,6 +124,18 @@ export default function ActionableTasks({ initialKind }) {
             </div>
           );
         }
+        if (kind === 'actingPending') {
+          return (
+            <div className="row-actions">
+              {row.status === 'Pending Approval' && (
+                <button className="btn small primary" disabled={busy}
+                  onClick={() => act('put', `/api/admin/acting-assignments/${row._id}/decision`, { decision: 'Approved', authority: 'College Admin' }, 'Acting assignment approved; the appointee must now accept it')}>Approve</button>
+              )}
+              <button className="btn small ghost" disabled={busy}
+                onClick={() => act('put', `/api/admin/acting-assignments/${row._id}/decision`, { decision: 'Revoked', note: 'Revoked from action list' }, 'Acting assignment revoked')}>Revoke</button>
+            </div>
+          );
+        }
         if (kind === 'actingExpiring') {
           return (
             <button className="btn small ghost" disabled={busy}
@@ -148,29 +163,31 @@ export default function ActionableTasks({ initialKind }) {
         ))}
       </div>
 
-      {(kind === 'staffInvitations' || kind === 'actingExpiring') && (
+      {(kind === 'staffInvitations' || isActingKind(kind)) && (
         <div className="action-tools create-tools">
           <Field label="Account ID"><input value={create.identifier} onChange={(e) => setCreate({ ...create, identifier: e.target.value })} placeholder="FT1 / HD1 / EC1" /></Field>
           <Field label="Name"><input value={create.name} onChange={(e) => setCreate({ ...create, name: e.target.value })} placeholder="Person name" /></Field>
           <Field label="Role">
             <select value={create.role} onChange={(e) => setCreate({ ...create, role: e.target.value })}>
-              {(kind === 'actingExpiring' ? ['hod', 'dean', 'examCell'] : ['faculty', 'hod', 'dean', 'examCell', 'admin'])
+              {(isActingKind(kind) ? ['hod', 'dean', 'examCell'] : ['faculty', 'hod', 'dean', 'examCell', 'admin'])
                 .map((role) => <option key={role}>{role}</option>)}
             </select>
           </Field>
-          <Field label="Department"><input value={create.departmentId} onChange={(e) => setCreate({ ...create, departmentId: e.target.value })} placeholder="CSE" /></Field>
-          <Field label={kind === 'actingExpiring' ? 'Valid until' : 'Expires on'}>
-            <input type="date" value={kind === 'actingExpiring' ? create.until : create.expiresAt}
-              onChange={(e) => setCreate({ ...create, [kind === 'actingExpiring' ? 'until' : 'expiresAt']: e.target.value })} />
+          {create.role === 'dean' && isActingKind(kind)
+            ? <Field label="School"><input value={create.schoolId} onChange={(e) => setCreate({ ...create, schoolId: e.target.value })} placeholder="ENG" /></Field>
+            : <Field label="Department"><input value={create.departmentId} onChange={(e) => setCreate({ ...create, departmentId: e.target.value })} placeholder="CSE" /></Field>}
+          <Field label={isActingKind(kind) ? 'Valid until' : 'Expires on'}>
+            <input type="date" value={isActingKind(kind) ? create.until : create.expiresAt}
+              onChange={(e) => setCreate({ ...create, [isActingKind(kind) ? 'until' : 'expiresAt']: e.target.value })} />
           </Field>
           <Field label="Reason / note"><input value={create.reason} onChange={(e) => setCreate({ ...create, reason: e.target.value })} placeholder="Why this authority is needed" /></Field>
-          <button className="btn primary" disabled={busy || !create.identifier || !(kind === 'actingExpiring' ? create.until : true)} onClick={() => {
-            const url = kind === 'actingExpiring' ? '/api/admin/acting-assignments' : '/api/admin/invitations';
-            const body = kind === 'actingExpiring'
+          <button className="btn primary" disabled={busy || !create.identifier || !(isActingKind(kind) ? create.until : true)} onClick={() => {
+            const url = isActingKind(kind) ? '/api/admin/acting-assignments' : '/api/admin/invitations';
+            const body = isActingKind(kind)
               ? { ...create, authority: 'College Admin' }
               : { ...create, authority: 'College Admin', note: create.reason, expiresAt: create.expiresAt ? new Date(create.expiresAt).toISOString() : null };
-            act('post', url, body, kind === 'actingExpiring' ? 'Acting assignment created' : 'Invitation created');
-          }}>Create {kind === 'actingExpiring' ? 'assignment' : 'invitation'}</button>
+            act('post', url, body, isActingKind(kind) ? 'Acting assignment created; approve it under "Acting roles awaiting approval"' : 'Invitation created');
+          }}>Create {isActingKind(kind) ? 'assignment' : 'invitation'}</button>
         </div>
       )}
 

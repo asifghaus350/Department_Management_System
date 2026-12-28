@@ -102,8 +102,12 @@ export function workloadPublicRow(facultyId, name, stats, settings = {}, period 
 
 export async function computeWorkload({
   collegeId = 'MAIN', departmentIds = [], facultyIds = [], from, to, settings = {},
-  attendanceSessions = null
+  attendanceSessions = null, subjectIds = []
 } = {}) {
+  // Optional subject filter: occurrences and delivered sessions of other
+  // subjects are left out of both the stats and the detail lines.
+  const subjectSet = new Set((subjectIds || []).filter(Boolean));
+  const subjectInScope = (id) => !subjectSet.size || subjectSet.has(id);
   const fromKey = from || academicDateKey(new Date());
   const toKey = to || fromKey;
   const period = { from: fromKey, to: toKey };
@@ -121,7 +125,7 @@ export async function computeWorkload({
       if (!existing) occurrenceMap.set(occ.occurrenceKey, occ);
     }
   }
-  const occurrences = [...occurrenceMap.values()].sort((a, b) =>
+  const occurrences = [...occurrenceMap.values()].filter((o) => subjectInScope(o.subjectId)).sort((a, b) =>
     a.date.localeCompare(b.date) || (a.startMin ?? 9999) - (b.startMin ?? 9999));
 
   const todayKey = academicDateKey(new Date(), settings.academicTimezone || '');
@@ -298,6 +302,7 @@ export async function computeWorkload({
   const occurrenceKeys = new Set(occurrences.map((o) => o.occurrenceKey));
   for (const s of sessions) {
     if (!DELIVERED_STATUSES.has(s.status)) continue;
+    if (!subjectInScope(s.subjectId)) continue;
     if (s.occurrenceKey && occurrenceKeys.has(s.occurrenceKey)) continue;
     const key = sessionKey(s);
     if (deliveredSeen.has(key)) continue;
