@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import api, { apiMessage } from '../../api/http';
+import api, { apiMessage, downloadFile } from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader, StatCard } from '../../components/UI';
 
@@ -92,8 +92,8 @@ export default function HodMarks() {
       <div className="panel-toolbar">
         <span>Export follows your department permissions and selected filters</span>
         <div className="row-actions">
-          <a className="btn small ghost" href="/api/hod/reports/export?type=marks">Export marks</a>
-          <a className="btn small ghost" href="/api/hod/reports/export?type=results">Export published results</a>
+          <button type="button" className="btn small ghost" onClick={() => downloadFile('/api/hod/reports/export?type=marks', 'hod-marks.csv').catch((e) => setErrorMessage(apiMessage(e, 'Export failed')))}>Export marks</button>
+          <button type="button" className="btn small ghost" onClick={() => downloadFile('/api/hod/reports/export?type=results', 'hod-results.csv').catch((e) => setErrorMessage(apiMessage(e, 'Export failed')))}>Export published results</button>
         </div>
       </div>
       <Card>

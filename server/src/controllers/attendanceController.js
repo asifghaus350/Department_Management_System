@@ -703,7 +703,7 @@ async function loadScopedSession(req, id) {
   if (!id || !/^[a-f0-9]{24}$/i.test(String(id))) return { error: { status: 404, message: 'Session not found' } };
   const session = await AttendanceSession.findById(id).lean();
   if (!session) return { error: { status: 404, message: 'Session not found' } };
-  if (!sameCollege(req.collegeId ?? req.user?.collegeId, session.collegeId)) {
+  if (!sameCollege(req, session.collegeId)) {
     return { error: { status: 403, message: 'Session belongs to another college' } };
   }
   const role = effectiveRole(req);
@@ -970,7 +970,7 @@ export async function updateAttendanceRecord(req, res) {
     }
     const existing = await Attendance.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: 'Attendance record not found' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, existing.collegeId)) {
+    if (!sameCollege(req, existing.collegeId)) {
       return res.status(403).json({ message: 'Attendance record belongs to another college' });
     }
     const role = effectiveRole(req);
@@ -1021,7 +1021,7 @@ export async function deleteAttendanceRecord(req, res) {
   try {
     const existing = await Attendance.findById(req.params.id).lean();
     if (!existing) return res.status(404).json({ message: 'Attendance record not found' });
-    if (!sameCollege(req.collegeId ?? req.user?.collegeId, existing.collegeId)) {
+    if (!sameCollege(req, existing.collegeId)) {
       return res.status(403).json({ message: 'Attendance record belongs to another college' });
     }
     const role = effectiveRole(req);

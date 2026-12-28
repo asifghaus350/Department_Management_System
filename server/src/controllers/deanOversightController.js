@@ -13,6 +13,25 @@ import { isPublished } from '../services/effectiveTimetable.js';
 import { collegeIdQuery, resolveCollegeId } from '../middleware/collegeScope.js';
 import { dedupeAllocations } from '../services/teachingScope.js';
 import { sendError } from '../utils/crud.js';
+import { annotateConflictCounts } from '../services/timetableConflictService.js';
+
+// Normalise a stored date (Date or YYYY-MM-DD string) to a YYYY-MM-DD key so
+// range checks never compare Date.toString() text against ISO dates.
+const dateKey = (value) => {
+  if (!value) return '';
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString().slice(0, 10);
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
+};
+
+// Conflict indicator over live (non-rejected) slots, computed on the fly.
+const withConflicts = (slots, college) => {
+  const live = slots.filter((s) => s.status !== 'Rejected');
+  const counts = new Map(annotateConflictCounts(live, college).map((s) => [String(s._id), s.conflictCount]));
+  return slots.map((s) => ({ ...s, conflictCount: counts.get(String(s._id)) || 0 }));
+};
 
 /**
  * Step 04.5 — Permanent Dean & Acting Dean TIMETABLE OVERSIGHT.
@@ -47,16 +66,35 @@ const matchQuery = (req, base = {}) => {
   return q;
 };
 
+// TimetableChange keeps the class's faculty and subject under `original`, and a
+// change also concerns its substitute and requester.
+const changeMatchQuery = (req, base = {}) => {
+  const { facultyId, subjectId, ...rest } = matchQuery(req, base);
+  const q = { ...rest };
+  if (subjectId) q['original.subjectId'] = subjectId;
+  if (facultyId) q.$or = [{ 'original.facultyId': facultyId }, { substituteFacultyId: facultyId }, { requestedBy: facultyId }];
+  return q;
+};
+
 export async function timetableOversight(req, res) {
   try {
     const { authority, college, schoolId, departments } = await oversightContext(req);
     const departmentIds = departments.map((d) => d.courseId);
     const dateFrom = String(req.query.dateFrom || '');
     const dateTo = String(req.query.dateTo || '');
-    const inRange = (date) => (!dateFrom || String(date || '') >= dateFrom)
-      && (!dateTo || String(date || '') <= dateTo);
+    const inRange = (date) => (!dateFrom || dateKey(date) >= dateFrom)
+      && (!dateTo || dateKey(date) <= dateTo);
+    // A recurring slot is in the window when its effective period overlaps it:
+    // it starts (effectiveFrom, else creation date) on/before dateTo and has
+    // not ended (effectiveUntil) before dateFrom.
+    const slotInRange = (s) => {
+      const start = dateKey(s.effectiveFrom) || dateKey(s.createdAt);
+      const end = dateKey(s.effectiveUntil);
+      return (!dateTo || !start || start <= dateTo) && (!dateFrom || !end || end >= dateFrom);
+    };
+    const facultyFilter = String(req.query.facultyId || '');
 
-    const [allSlots, allAllocations, allChanges, hods, acting, escalations, faculty, subjects, semesters] =
+    const [allSlots, allAllocations, allChanges, hods, acting, escalations, faculty, semesters] =
       await Promise.all([
         Timetable.find({
           collegeId: collegeIdQuery(college),
@@ -88,17 +126,31 @@ export async function timetableOversight(req, res) {
         }).lean(),
         Faculty.find({ collegeId: collegeIdQuery(college), departmentId: { $in: departmentIds } })
           .select('facultyId name departmentId accountStatus -_id').lean(),
-        Subject.find({ collegeId: collegeIdQuery(college) })
-          .select('subjectId name semesterId -_id').lean(),
-        Semester.find({ collegeId: collegeIdQuery(college) })
+        // Semester/Subject carry no collegeId: scope them through the
+        // school's departments (Semester.courseId) instead.
+        Semester.find({ courseId: { $in: departmentIds } })
           .select('semesterId courseId session -_id').lean()
       ]);
+    const subjects = await Subject.find({ semesterId: { $in: semesters.map((s) => s.semesterId) } })
+      .select('subjectId name semesterId -_id').lean();
 
     const activeActing = acting.filter((a) => a.status === 'Active' && a.acceptedAt
       && !a.suspended && new Date(a.until) > new Date());
-    const slots = allSlots.filter((s) => inRange(s.effectiveFrom || s.createdAt));
-    const allocations = dedupeAllocations(allAllocations);
-    const changes = allChanges.filter((c) => inRange(c.newDate || c.date));
+    const dedupedAllocations = dedupeAllocations(allAllocations);
+    const allocations = facultyFilter
+      ? dedupedAllocations.filter((a) => a.facultyId === facultyFilter)
+      : dedupedAllocations;
+    // Faculty filter: a slot belongs to the faculty when it names them or an
+    // approved allocation of theirs covers its subject and section.
+    const facultyTeaches = (s) => s.facultyId === facultyFilter || allocations.some((a) =>
+      a.status === 'Approved' && a.subjectId === s.subjectId
+      && (!a.section || !s.section || a.section === s.section));
+    const slots = withConflicts(allSlots.filter(slotInRange), college)
+      .filter((s) => !facultyFilter || facultyTeaches(s));
+    const changes = allChanges.filter((c) => inRange(c.newDate || c.date))
+      .filter((c) => !facultyFilter || [c.original?.facultyId, c.substituteFacultyId, c.requestedBy].includes(facultyFilter))
+      .filter((c) => !req.query.subjectId || c.original?.subjectId === String(req.query.subjectId))
+      .filter((c) => !req.query.semesterId || c.semesterId === String(req.query.semesterId));
     const effectiveChanges = changes.filter((c) => c.active !== false
       && ['Approved', 'Completed'].includes(c.status));
     const conflicts = slots.filter((s) => Number(s.conflictCount) > 0).length;
@@ -199,7 +251,7 @@ export async function departmentOversightDetail(req, res) {
     const [slots, allocations, changes, acting, escalations] = await Promise.all([
       Timetable.find(matchQuery(req, { collegeId: collegeIdQuery(college), courseId: departmentId })).lean(),
       TeachingAllocation.find(matchQuery(req, { collegeId: collegeIdQuery(college), courseId: departmentId })).lean(),
-      TimetableChange.find(matchQuery(req, { collegeId: collegeIdQuery(college), courseId: departmentId })).lean(),
+      TimetableChange.find(changeMatchQuery(req, { collegeId: collegeIdQuery(college), courseId: departmentId })).lean(),
       ActingAssignment.find({
         collegeId: collegeIdQuery(college), role: 'hod', departmentId, status: 'Active'
       }).sort({ createdAt: -1 }).lean(),
@@ -208,16 +260,17 @@ export async function departmentOversightDetail(req, res) {
         status: { $in: ['Pending', 'Under Review', 'Returned', 'Approved', 'Rejected', 'Resolved'] }
       }).sort({ createdAt: -1 }).lean()
     ]);
+    const annotated = withConflicts(slots, college);
     res.json({
       collegeId: college,
       schoolId,
       departmentId,
       actingHod: acting[0] || null,
-      slots,
+      slots: annotated,
       allocations: dedupeAllocations(allocations),
       changes,
       escalations,
-      conflicts: slots.filter((s) => Number(s.conflictCount) > 0),
+      conflicts: annotated.filter((s) => Number(s.conflictCount) > 0),
       monitoringOnly: true,
       delegatedPermissions: authority.permissions
     });

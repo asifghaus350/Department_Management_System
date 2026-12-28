@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import useFetch from '../../api/useFetch';
-import { Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
+import { apiMessage, downloadFile } from '../../api/http';
+import { Alert, Card, DataTable, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 
 const REPORTS = [
   ['workload', 'Faculty workload'],
@@ -12,6 +13,7 @@ const REPORTS = [
 
 export default function DeanReports() {
   const [departmentId, setDepartmentId] = useState('');
+  const [exportError, setExportError] = useState('');
   const departments = useFetch('/api/dean/departments');
   const permissions = useFetch('/api/dean/permissions');
   const audit = useFetch('/api/dean/audit');
@@ -21,10 +23,17 @@ export default function DeanReports() {
 
   const canExport = permissions.data?.export !== false;
   const query = new URLSearchParams(departmentId ? { departmentId } : {}).toString();
+  // Authenticated download: a plain link cannot send the Bearer token.
+  const exportReport = (type) => {
+    setExportError('');
+    downloadFile(`/api/dean/reports/export?type=${type}&${query}`, `dean-${type}.csv`)
+      .catch((err) => setExportError(apiMessage(err, 'Export failed')));
+  };
 
   return (
     <>
       <PageHeader title="School reports" subtitle="Same filters apply on screen and export" />
+      <Alert type="error" message={exportError} onClose={() => setExportError('')} />
       <div className="stat-grid four">
         <StatCard label="View" value={permissions.data?.view === false ? 'Denied' : 'Allowed'} tone="primary" />
         <StatCard label="Approve" value={permissions.data?.approve === false ? 'Denied' : 'Allowed'} tone="violet" />
@@ -46,7 +55,7 @@ export default function DeanReports() {
           <Card key={key} className="assignment-card">
             <div className="assignment-top">
               <div><h3>{label}</h3></div>
-              {canExport ? <a className="btn small primary" href={`/api/dean/reports/export?type=${key}&${query}`}>Export CSV</a> : <span className="badge warning">Export not permitted</span>}
+              {canExport ? <button type="button" className="btn small primary" onClick={() => exportReport(key)}>Export CSV</button> : <span className="badge warning">Export not permitted</span>}
             </div>
           </Card>
         ))}

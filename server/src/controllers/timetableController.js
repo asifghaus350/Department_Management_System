@@ -11,7 +11,7 @@ import { slotAppliesTo, buildSchedule, effectiveChangeFilter, ymd } from '../uti
 import TimetableChange from '../models/TimetableChange.js';
 import { recordAuthority } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
-import { validateSchedule, previewSchedule, conflictResponse, toInterval, overlaps, audienceOverlap } from '../services/timetableConflictService.js';
+import { validateSchedule, previewSchedule, conflictResponse, annotateConflictCounts } from '../services/timetableConflictService.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 
@@ -165,18 +165,7 @@ export async function listTimetable(req, res) {
     // same overlap/audience rules used by the write validator. Students and
     // Faculty never receive draft or conflict metadata.
     if (role === 'admin' || role === 'hod') {
-      rows = rows.map((row) => {
-        const mine = { ...row, collegeId: row.collegeId || college, interval: toInterval(row) };
-        let count = 0;
-        rows.forEach((other) => {
-          if (String(other._id) === String(row._id) || String(other.day).toUpperCase() !== String(row.day).toUpperCase()) return;
-          if (!overlaps(mine.interval, toInterval(other))) return;
-          const sameRoom = Boolean(row.roomno && String(row.roomno).toUpperCase() === String(other.roomno || '').toUpperCase());
-          const sameFaculty = Boolean(row.facultyId && row.facultyId === other.facultyId);
-          if (sameRoom || sameFaculty || audienceOverlap(mine, other)) count += 1;
-        });
-        return { ...row, conflictCount: count };
-      });
+      rows = annotateConflictCounts(rows, college);
     }
     rows.sort(
       (a, b) =>

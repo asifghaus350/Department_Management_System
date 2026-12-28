@@ -24,7 +24,7 @@ import {
   auditHistory, exportReport as exportDeanReport
 } from '../controllers/deanController.js';
 import {
-  courses, semesters, subjects, exams, listExams, listSubjects
+  courses, semesters, subjects, exams, listExams, listSubjects, scopeSemesters, scopeSubjects
 } from '../controllers/catalogController.js';
 import {
   listStudents, getStudent, createStudent, updateStudent, removeStudent,
@@ -149,7 +149,8 @@ import {
 } from '../controllers/academicController.js';
 import {
   actionable, assignSection, createInvitation, decideInvitation, acceptInvitation,
-  resolveImport, createActingAssignment, decideActingAssignment, acceptActingAssignment, auditTrail
+  resolveImport, createActingAssignment, decideActingAssignment, acceptActingAssignment, auditTrail,
+  myActingAssignments
 } from '../controllers/adminOperationsController.js';
 import {
   overview as setupOverview, getCollege, saveCollege, listSetup, createSetup,
@@ -348,6 +349,7 @@ router.post('/invitations/:id/accept', acceptInvitation);
 router.put('/admin/imports/:id/resolve', admin, resolveImport);
 router.post('/admin/acting-assignments', admin, createActingAssignment);
 router.put('/admin/acting-assignments/:id/decision', admin, decideActingAssignment);
+router.get('/acting-assignments/mine', requireRole('faculty', 'hod', 'dean', 'examCell'), myActingAssignments);
 router.post('/acting-assignments/:id/accept', acceptActingAssignment);
 router.post('/acting-assignments/:id/decline', declineActingAssignment);
 router.post('/acting-assignments/:id/cancel', cancelActingAssignment);
@@ -411,15 +413,15 @@ router.post('/courses', admin, courses.create);
 router.put('/courses/:id', admin, courses.update);
 router.delete('/courses/:id', admin, courses.remove);
 
-router.get('/semesters', semesters.list);
-router.post('/semesters', admin, semesters.create);
-router.put('/semesters/:id', admin, semesters.update);
-router.delete('/semesters/:id', admin, semesters.remove);
+router.get('/semesters', scopeSemesters, semesters.list);
+router.post('/semesters', admin, scopeSemesters, semesters.create);
+router.put('/semesters/:id', admin, scopeSemesters, semesters.update);
+router.delete('/semesters/:id', admin, scopeSemesters, semesters.remove);
 
 router.get('/subjects', listSubjects);
-router.post('/subjects', admin, subjects.create);
-router.put('/subjects/:id', admin, subjects.update);
-router.delete('/subjects/:id', admin, subjects.remove);
+router.post('/subjects', admin, scopeSubjects, subjects.create);
+router.put('/subjects/:id', admin, scopeSubjects, subjects.update);
+router.delete('/subjects/:id', admin, scopeSubjects, subjects.remove);
 
 router.get('/exams', listExams);
 router.post('/exams', admin, exams.create);

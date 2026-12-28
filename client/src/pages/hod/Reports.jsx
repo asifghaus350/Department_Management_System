@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import useFetch from '../../api/useFetch';
-import { Card, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
+import { apiMessage, downloadFile } from '../../api/http';
+import { Alert, Card, ErrorBox, Loading, PageHeader, StatCard } from '../../components/UI';
 import { useAuth } from '../../context/AuthContext';
 
 const REPORTS = [
@@ -15,6 +16,7 @@ export default function HodReports() {
   const { user } = useAuth();
   const [semesterId, setSemesterId] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [exportError, setExportError] = useState('');
   const permissions = useFetch('/api/hod/permissions');
   const semesters = useFetch('/api/semesters');
 
@@ -26,10 +28,18 @@ export default function HodReports() {
     ...(semesterId ? { semesterId } : {}),
     ...(date ? { date } : {})
   }).toString();
+  // Exports go through the authenticated client: a plain link cannot send the
+  // Bearer token and would always answer 401.
+  const exportReport = (type) => {
+    setExportError('');
+    downloadFile(`/api/hod/reports/export?type=${type}&${query}`, `hod-${type}.csv`)
+      .catch((err) => setExportError(apiMessage(err, 'Export failed')));
+  };
 
   return (
     <>
       <PageHeader title="Department reports" subtitle={`${user.departmentId} · exports respect your permissions`} />
+      <Alert type="error" message={exportError} onClose={() => setExportError('')} />
       <div className="stat-grid four">
         <StatCard label="View" value={permissions.data?.view === false ? 'Denied' : 'Allowed'} tone="primary" />
         <StatCard label="Assign" value={permissions.data?.assign === false ? 'Denied' : 'Allowed'} tone="violet" />
@@ -57,7 +67,7 @@ export default function HodReports() {
             <div className="assignment-top">
               <div><h3>{report.label}</h3><small>{report.desc}</small></div>
               {canExport ? (
-                <a className="btn small primary" href={`/api/hod/reports/export?type=${report.key}&${query}`}>Export CSV</a>
+                <button type="button" className="btn small primary" onClick={() => exportReport(report.key)}>Export CSV</button>
               ) : <span className="badge warning">Export not permitted</span>}
             </div>
           </Card>

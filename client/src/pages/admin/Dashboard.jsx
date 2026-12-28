@@ -7,6 +7,7 @@ const ACTION_LINKS = [
   { key: 'staffInvitations', label: 'Staff invitations', hint: 'Pending acceptance', tone: 'violet' },
   { key: 'importRejections', label: 'Import rejected rows', hint: 'Files needing review', tone: 'amber' },
   { key: 'profileCorrections', label: 'Profile corrections', hint: 'Awaiting your decision', tone: 'primary' },
+  { key: 'actingPending', label: 'Acting roles awaiting approval', hint: 'Approve, then appointee accepts', tone: 'violet' },
   { key: 'actingExpiring', label: 'Acting roles expiring', hint: 'Within 30 days', tone: 'teal' }
 ];
 
