@@ -178,37 +178,82 @@ export async function exportReport(req, res) {
   }
 }
 
+// Identities exist across several account collections. Refuse to grant an
+// export permission to an identifier that belongs only to another college.
+async function foreignIdentifier(identifier, college) {
+  const models = [Admin, Faculty, Hod, Dean, ExamCell, RoleAssignment];
+  const found = (await Promise.all(
+    models.map((Model) => Model.find({ identifier }).select('collegeId -_id').lean())
+  )).flat();
+  if (!found.length) return false;
+  const owned = scope(college).$in;
+  return !found.some((row) => owned.includes(String(row.collegeId || 'MAIN').trim() || 'MAIN'));
+}
+
 /** Export permission is itself a privileged, logged action. */
 export async function exportPermission(req, res) {
   try {
+    const college = collegeOf(req);
     if (req.method === 'GET') {
-      return res.json(await ExportPermission.find({ collegeId: scope(collegeOf(req)) }).lean());
+      return res.json(await ExportPermission.find({ collegeId: scope(college) }).lean());
     }
     const identifier = String(req.body.identifier || '').trim();
     if (!identifier) return res.status(400).json({ message: 'identifier is required' });
     if (identifier === req.user.identifier) return res.status(403).json({ message: 'You cannot grant export permission to yourself' });
-    if (!Array.isArray(req.body.allowedKinds) || !req.body.reference) {
+    const allowedKinds = Array.isArray(req.body.allowedKinds) ? req.body.allowedKinds : [];
+    if (!allowedKinds.length || !String(req.body.reference || '').trim()) {
       return res.status(400).json({ message: 'allowedKinds and reference are required' });
     }
+    if (await foreignIdentifier(identifier, college)) {
+      return res.status(404).json({ message: 'Identifier not found in your college' });
+    }
     const doc = await ExportPermission.findOneAndUpdate(
-      { collegeId: collegeOf(req), identifier },
+      { collegeId: scope(college), identifier },
       {
         $set: {
-          allowedKinds: req.body.allowedKinds, reference: req.body.reference,
+          allowedKinds, reference: String(req.body.reference).trim(),
           grantedBy: req.body.grantedBy || req.user.identifier,
-          reason: req.body.reason || '', status: 'Active', createdBy: req.user.identifier
-        }
+          reason: String(req.body.reason || '').trim(), status: 'Active',
+          createdBy: req.user.identifier, revokedBy: '', revokedAt: null
+        },
+        $setOnInsert: { collegeId: college }
       },
       { new: true, upsert: true, runValidators: true }
     ).lean();
     await recordAuthority(req, {
       action: 'grant-export-permission', entityType: 'ExportPermission', entityId: identifier,
       decisionBy: req.body.grantedBy || req.user.identifier, toStatus: 'Active',
-      comment: `${req.body.reference} · ${req.body.allowedKinds.join(', ')}`
+      comment: `${req.body.reference} · ${allowedKinds.join(', ')}`
     });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not manage export permission');
+  }
+}
+
+/** Revoke an active export permission; college-scoped and audited. */
+export async function revokeExportPermission(req, res) {
+  try {
+    const identifier = String(req.params.identifier || '').trim();
+    const college = collegeOf(req);
+    if (!identifier) return res.status(400).json({ message: 'identifier is required' });
+    if (identifier === req.user.identifier) {
+      return res.status(403).json({ message: 'You cannot revoke your own export permission' });
+    }
+    const doc = await ExportPermission.findOneAndUpdate(
+      { collegeId: scope(college), identifier, status: 'Active' },
+      { $set: { status: 'Revoked', revokedBy: req.user.identifier, revokedAt: new Date() } },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!doc) return res.status(404).json({ message: 'Export permission not found' });
+    await recordAuthority(req, {
+      action: 'revoke-export-permission', entityType: 'ExportPermission', entityId: identifier,
+      decisionBy: req.user.identifier, fromStatus: 'Active', toStatus: 'Revoked',
+      comment: req.body?.reason || `Export permission revoked for ${identifier}`
+    });
+    res.json(doc);
+  } catch (error) {
+    sendError(res, error, 'Could not revoke export permission');
   }
 }
 

@@ -9,12 +9,17 @@ import { feeStatusFor } from '../utils/fees.js';
 import { getSettings, updateSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
+import {
+  assertAcademicCollege, collegeIdQuery, collegeQuery, resolveCollegeId
+} from '../middleware/collegeScope.js';
 
 // Works out admit-card eligibility for a list of students (all from any semesters).
-export async function eligibilityFor(students, settings) {
+export async function eligibilityFor(students, settings, college) {
   const rollnos = students.map((s) => s.rollno);
+  const studentQuery = college ? { collegeId: collegeIdQuery(college) } : {};
   const full = settings.admitRequireAttendance
-    ? await Student.find({ rollno: { $in: rollnos } }).select('rollno semesterId section labGroup enrolledOn -_id').lean()
+    ? await Student.find({ rollno: { $in: rollnos }, ...studentQuery })
+      .select('rollno semesterId section labGroup enrolledOn -_id').lean()
     : [];
   const [subjectsOf, fees, overrides] = await Promise.all([
     enrolledSubjectsFor(students),
@@ -75,14 +80,17 @@ export async function saveAdmitSettings(req, res) {
 // GET /api/admit/eligibility?courseId=&semesterId=
 export async function eligibilityList(req, res) {
   try {
-    const query = {};
+    if (req.query.courseId) await assertAcademicCollege(req, 'course', req.query.courseId, 'Course');
+    if (req.query.semesterId) await assertAcademicCollege(req, 'semester', req.query.semesterId, 'Semester');
+    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+    const query = { collegeId: collegeIdQuery(college) };
     if (req.query.courseId) query.courseId = req.query.courseId;
     if (req.query.semesterId) query.semesterId = req.query.semesterId;
     const [students, settings] = await Promise.all([
       Student.find(query).select('rollno name courseId semesterId -_id').sort({ rollno: 1 }).lean(),
       getSettings()
     ]);
-    const rows = await eligibilityFor(students, settings);
+    const rows = await eligibilityFor(students, settings, college);
     res.json({
       settings,
       rows,
@@ -103,7 +111,8 @@ export async function addOverride(req, res) {
   try {
     const { rollno, reason } = req.body;
     if (!rollno || !reason?.trim()) return res.status(400).json({ message: 'Roll number and reason are required' });
-    const student = await Student.findOne({ rollno }).lean();
+    const college = await assertAcademicCollege(req, 'student', rollno, 'Student');
+    const student = await Student.findOne({ rollno, collegeId: collegeIdQuery(college) }).lean();
     if (!student?.semesterId) return res.status(404).json({ message: 'Student or semester not found' });
     const doc = await AdmitOverride.findOneAndUpdate(
       { rollno, semesterId: student.semesterId },
@@ -119,8 +128,10 @@ export async function addOverride(req, res) {
 // DELETE /api/admit/override/:rollno
 export async function removeOverride(req, res) {
   try {
-    const student = await Student.findOne({ rollno: req.params.rollno }).lean();
-    await AdmitOverride.deleteOne({ rollno: req.params.rollno, semesterId: student?.semesterId });
+    const college = await assertAcademicCollege(req, 'student', req.params.rollno, 'Student');
+    const student = await Student.findOne({ rollno: req.params.rollno, collegeId: collegeIdQuery(college) }).lean();
+    if (!student?.semesterId) return res.status(404).json({ message: 'Student or semester not found' });
+    await AdmitOverride.deleteOne({ rollno: req.params.rollno, semesterId: student.semesterId });
     res.json({ message: 'Override removed' });
   } catch (error) {
     sendError(res, error, 'Could not remove override');
@@ -133,7 +144,7 @@ export async function myAdmitCard(req, res) {
     const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
-    const [status] = await eligibilityFor([student], settings);
+    const [status] = await eligibilityFor([student], settings, resolveCollegeId(req.collegeId ?? req.user?.collegeId));
     const subjects = await Subject.find({ semesterId: student.semesterId }).lean();
     const exams = await Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).sort({ date: 1 }).lean();
     const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));

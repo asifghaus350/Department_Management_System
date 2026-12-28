@@ -15,7 +15,9 @@ const exportPermissionSchema = new mongoose.Schema(
     grantedBy: { type: String, trim: true, default: '' },
     reason: { type: String, trim: true, default: '' },
     status: { type: String, enum: ['Active', 'Revoked'], default: 'Active' },
-    createdBy: { type: String, trim: true, default: '' }
+    createdBy: { type: String, trim: true, default: '' },
+    revokedBy: { type: String, trim: true, default: '' },
+    revokedAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

@@ -31,10 +31,28 @@ api.interceptors.response.use(
 export const apiMessage = (error, fallback = 'Something went wrong') =>
   error.response?.data?.message || fallback;
 
+// Axios rejects blob downloads with error.response.data still a Blob, so
+// apiMessage() would lose the server's JSON message. Parse the body before
+// rethrowing so every download caller shows the real error text.
+async function rejectWithParsedBody(error) {
+  const body = error?.response?.data;
+  if (body instanceof Blob) {
+    try {
+      const text = await body.text();
+      try {
+        error.response.data = JSON.parse(text);
+      } catch {
+        if (text.trim() && text.trim().length < 300) error.response.data = { message: text.trim() };
+      }
+    } catch { /* unreadable body — keep the original error */ }
+  }
+  return Promise.reject(error);
+}
+
 // Server-generated documents need the Bearer header, so plain <a href> links
 // cannot be used. Fetch the bytes with the axios client, then save / open them.
 export async function downloadFile(path, filename) {
-  const response = await api.get(path, { responseType: 'blob' });
+  const response = await api.get(path, { responseType: 'blob' }).catch(rejectWithParsedBody);
   const url = URL.createObjectURL(response.data);
   const link = document.createElement('a');
   link.href = url;
@@ -46,7 +64,7 @@ export async function downloadFile(path, filename) {
 }
 
 export async function openBlob(path) {
-  const response = await api.get(path, { responseType: 'blob' });
+  const response = await api.get(path, { responseType: 'blob' }).catch(rejectWithParsedBody);
   const url = URL.createObjectURL(response.data);
   window.open(url, '_blank', 'noopener,noreferrer');
   setTimeout(() => URL.revokeObjectURL(url), 60000);
