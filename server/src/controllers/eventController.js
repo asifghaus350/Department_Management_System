@@ -1,12 +1,22 @@
 import Event from '../models/Event.js';
+import mongoose from 'mongoose';
 import { sendError } from '../utils/crud.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeOf } from '../utils/authority.js';
+
+// Events belong to one college: read, edit and delete stay inside it.
 
 export async function listEvents(req, res) {
   try {
+    // Same rule as notifications: the department narrows an event, it never
+    // widens it to roles outside the event's audience.
     const query = {
-      $or: [{ audience: 'all' }, { audience: req.user.role }]
+      collegeId: collegeQuery(req),
+      $and: [
+        { $or: [{ audience: 'all' }, { audience: req.user.role }] },
+        { $or: [{ departmentId: { $in: ['', null] } }, { departmentId: { $exists: false } }, ...(req.user.departmentId ? [{ departmentId: req.user.departmentId }] : [])] }
+      ]
     };
-    if (req.user.departmentId) query.$or.push({ departmentId: req.user.departmentId });
     res.json(await Event.find(query).sort({ date: 1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch events');
@@ -18,6 +28,7 @@ export async function createEvent(req, res) {
     const { title, date, description, time, location, audience = 'all', departmentId = '' } = req.body;
     if (!title || !date) return res.status(400).json({ message: 'title and date are required' });
     const doc = await Event.create({
+      collegeId: collegeOf(req),
       title, date: new Date(date), description, time, location,
       audience, departmentId, createdBy: req.user.identifier
     });
@@ -29,9 +40,11 @@ export async function createEvent(req, res) {
 
 export async function updateEvent(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Event not found' });
     const data = { ...req.body };
+    delete data.collegeId;
     if (data.date) data.date = new Date(data.date);
-    const doc = await Event.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true }).lean();
+    const doc = await Event.findOneAndUpdate({ _id: req.params.id, collegeId: collegeQuery(req) }, data, { new: true, runValidators: true }).lean();
     if (!doc) return res.status(404).json({ message: 'Event not found' });
     res.json(doc);
   } catch (error) {
@@ -41,7 +54,8 @@ export async function updateEvent(req, res) {
 
 export async function removeEvent(req, res) {
   try {
-    const doc = await Event.findByIdAndDelete(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Event not found' });
+    const doc = await Event.findOneAndDelete({ _id: req.params.id, collegeId: collegeQuery(req) });
     if (!doc) return res.status(404).json({ message: 'Event not found' });
     res.json({ message: 'Event deleted' });
   } catch (error) {

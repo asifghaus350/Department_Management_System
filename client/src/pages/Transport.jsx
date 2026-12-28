@@ -6,7 +6,7 @@ import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, PageHeader } f
 export default function Transport() {
   const buses = useFetch('/api/transport/buses');
   const passes = useFetch('/api/transport/passes');
-  const [form, setForm] = useState({ busNo: '', endDate: '', fee: 0 });
+  const [form, setForm] = useState({ busNo: '', endDate: '' });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,13 +19,18 @@ export default function Transport() {
     setBusy(true);
     setError('');
     try {
-      await api.post('/api/transport/passes', { ...form, fee: Number(form.fee) || 0 });
-      setForm({ busNo: '', endDate: '', fee: 0 });
-      setMessage('Pass request submitted');
+      await api.post('/api/transport/passes', form);
+      setForm({ busNo: '', endDate: '' });
+      setMessage('Pass request submitted. The transport office will approve it.');
       passes.reload();
     } catch (err) { setError(apiMessage(err, 'Could not apply for pass')); }
     finally { setBusy(false); }
   };
+
+  const activeBuses = (buses.data || []).filter((b) => b.status === 'Active');
+  const selectedBus = activeBuses.find((b) => b.busNo === form.busNo);
+  const fee = (value) => (Number(value) > 0 ? `₹${Number(value)}` : 'No fee');
+  const TONE = { Active: 'success', Pending: 'warning', Rejected: 'danger', Expired: 'neutral' };
 
   return (
     <>
@@ -39,11 +44,11 @@ export default function Transport() {
           <Field label="Bus">
             <select required value={form.busNo} onChange={(e) => setForm({ ...form, busNo: e.target.value })}>
               <option value="">Select bus</option>
-              {(buses.data || []).filter((b) => b.status === 'Active').map((b) => <option key={b._id} value={b.busNo}>{b.busNo} — {b.routeName}</option>)}
+              {activeBuses.map((b) => <option key={b._id} value={b.busNo}>{b.busNo} — {b.routeName} ({fee(b.fee)})</option>)}
             </select>
           </Field>
           <Field label="Valid until"><input type="date" required value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} /></Field>
-          <Field label="Fee"><input type="number" min="0" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} /></Field>
+          <Field label="Pass fee" hint="Set by the transport office"><input readOnly value={selectedBus ? fee(selectedBus.fee) : '—'} /></Field>
           <div className="form-actions"><button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Apply'}</button></div>
         </form>
       </Card>
@@ -56,7 +61,8 @@ export default function Transport() {
             { key: 'routeName', label: 'Route' },
             { key: 'timing', label: 'Timing', render: (r) => r.timing || '—' },
             { key: 'driverName', label: 'Driver', render: (r) => r.driverName || '—' },
-            { key: 'stoppages', label: 'Stoppages', render: (r) => r.stoppages?.join(', ') || '—' }
+            { key: 'stoppages', label: 'Stoppages', render: (r) => r.stoppages?.join(', ') || '—' },
+            { key: 'fee', label: 'Pass fee', render: (r) => fee(r.fee) }
           ]}
           rows={buses.data}
           empty="No buses available"
@@ -70,7 +76,9 @@ export default function Transport() {
             { key: 'busNo', label: 'Bus' },
             { key: 'routeName', label: 'Route' },
             { key: 'endDate', label: 'Valid till', render: (r) => new Date(r.endDate).toLocaleDateString() },
-            { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Active' ? 'success' : 'warning'}>{r.status}</Badge> }
+            { key: 'fee', label: 'Fee', render: (r) => fee(r.fee) },
+            { key: 'status', label: 'Status', render: (r) => <Badge tone={TONE[r.status] || 'neutral'}>{r.status === 'Pending' ? 'Awaiting approval' : r.status}</Badge> },
+            { key: 'remark', label: 'Office remark', render: (r) => r.remark || '—' }
           ]}
           rows={passes.data}
           empty="No passes yet"

@@ -12,15 +12,15 @@ const visible = (rows, user) =>
 
 export async function listNotifications(req, res) {
   try {
+    // A department-targeted notification still has an audience: an HOD
+    // notice for the department's faculty must not reach its students.
+    // Untargeted rows (no department) reach the audience everywhere.
     const query = {
-      $or: [
-        { audience: 'all' },
-        { audience: req.user.role }
+      $and: [
+        { $or: [{ audience: 'all' }, { audience: req.user.role }] },
+        { $or: [{ departmentId: { $in: ['', null] } }, { departmentId: { $exists: false } }, ...(req.user.departmentId ? [{ departmentId: req.user.departmentId }] : [])] }
       ]
     };
-    if (req.user.departmentId) {
-      query.$or.push({ departmentId: req.user.departmentId });
-    }
     const personal = {
       $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }]
     };
@@ -60,6 +60,7 @@ export async function markRead(req, res) {
     const visibleToUser = {
       $and: [
         { $or: [{ audience: 'all' }, { audience: req.user.role }] },
+        { $or: [{ departmentId: { $in: ['', null] } }, { departmentId: { $exists: false } }, ...(req.user.departmentId ? [{ departmentId: req.user.departmentId }] : [])] },
         { $or: [{ recipient: '' }, { recipient: { $exists: false } }, { recipient: req.user.identifier }] },
         { collegeId: collegeIdQuery(callerCollege(req)) }
       ]

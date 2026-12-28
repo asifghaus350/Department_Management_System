@@ -1,16 +1,71 @@
+import mongoose from 'mongoose';
 import CertificateRequest from '../models/CertificateRequest.js';
 import Student from '../models/Student.js';
 import Course from '../models/Course.js';
+import BookIssue from '../models/BookIssue.js';
 import { sendError } from '../utils/crud.js';
+import { feeStatusFor } from '../utils/fees.js';
+import { getSettings } from '../utils/settings.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeOf } from '../utils/authority.js';
+
+const ENROLLED = ['Active', 'Provisional'];
+// One-time certificates: once approved or issued they are not requested again.
+const ONE_TIME = ['Transfer Certificate', 'Migration Certificate'];
+
+// What the server checks for each type. "HOD approval" is the review step
+// itself, and "No disciplinary action" has no record in this system to check
+// against, so neither blocks a request here. Fee dues block only the
+// certificates for leaving (TC, Migration): a Bonafide is often needed to get
+// the loan that pays the fee.
+const CHECKS = {
+  Bonafide: ['enrolled'],
+  'Transfer Certificate': ['noDues', 'noBooks'],
+  'Migration Certificate': ['graduated', 'noDues'],
+  'Character Certificate': ['enrolled']
+};
+
+/** Reasons this student cannot request `type` now; [] means eligible. */
+export async function certificateBlockers(student, type) {
+  const checks = CHECKS[type];
+  if (!checks) return ['Unknown certificate type'];
+  const reasons = [];
+  if (checks.includes('enrolled') && !ENROLLED.includes(student.enrolmentStatus || 'Active')) {
+    reasons.push('Needs active enrolment');
+  }
+  if (checks.includes('graduated') && student.enrolmentStatus !== 'Graduated') {
+    reasons.push('Available after you pass the final semester');
+  }
+  if (checks.includes('noDues')) {
+    const fee = (await feeStatusFor([student]))[student.rollno];
+    if (fee?.balance > 0) reasons.push(`Clear pending fee dues first (balance ${fee.balance})`);
+  }
+  if (checks.includes('noBooks') && await BookIssue.exists({ memberId: student.rollno, memberRole: 'student', status: 'Issued' })) {
+    reasons.push('Return all library books first');
+  }
+  return reasons;
+}
 
 export async function createCertificateRequest(req, res) {
   try {
     const { type, purpose } = req.body;
     if (!type) return res.status(400).json({ message: 'Certificate type is required' });
+    const settings = await getSettings();
+    if (settings.services?.certificates === false) return res.status(403).json({ message: 'Certificate service is not enabled' });
     const student = await Student.findOne({ rollno: req.user.identifier })
-      .select('name courseId semesterId -_id')
+      .select('rollno name courseId semesterId enrolmentStatus collegeId -_id')
       .lean();
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+    if (!CHECKS[type]) return res.status(400).json({ message: 'Unknown certificate type' });
+    const open = await CertificateRequest.exists({ rollno: student.rollno, type, status: 'Pending' });
+    if (open) return res.status(409).json({ message: `You already have a pending ${type} request`, code: 'DUPLICATE_REQUEST' });
+    if (ONE_TIME.includes(type) && await CertificateRequest.exists({ rollno: student.rollno, type, status: { $in: ['Approved', 'Issued'] } })) {
+      return res.status(409).json({ message: `${type} has already been issued to you`, code: 'ALREADY_ISSUED' });
+    }
+    const reasons = await certificateBlockers(student, type);
+    if (reasons.length) return res.status(400).json({ message: reasons.join('. '), code: 'NOT_ELIGIBLE', reasons });
     const doc = await CertificateRequest.create({
+      collegeId: student.collegeId || collegeOf(req),
       rollno: req.user.identifier,
       studentName: student?.name || req.user.name,
       courseId: student?.courseId || '',
@@ -28,7 +83,9 @@ export async function listCertificateRequests(req, res) {
   try {
     const query = {};
     if (req.user.role === 'student') query.rollno = req.user.identifier;
-    else if (req.user.role === 'hod') query.courseId = req.user.departmentId;
+    // Staff only ever see their own college's requests (N2).
+    else query.collegeId = collegeQuery(req);
+    if (req.user.role === 'hod') query.courseId = req.user.departmentId;
     else if (req.user.role === 'dean') {
       const departments = await Course.find({ schoolId: req.user.schoolId }).select('courseId -_id').lean();
       query.courseId = { $in: departments.map((d) => d.courseId) };
@@ -46,11 +103,13 @@ export async function reviewCertificateRequest(req, res) {
     if (!['Approved', 'Rejected', 'Issued'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
     }
-    const doc = await CertificateRequest.findById(req.params.id).lean();
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const doc = await CertificateRequest.findOne({ _id: req.params.id, collegeId: collegeQuery(req) }).lean();
     if (!doc) return res.status(404).json({ message: 'Request not found' });
     if (req.user.role === 'hod' && doc.courseId !== req.user.departmentId) {
       return res.status(404).json({ message: 'Request not found' });
     }
+    if (doc.status === 'Withdrawn') return res.status(409).json({ message: 'The student withdrew this request', code: 'WITHDRAWN' });
     if (req.user.role === 'dean') {
       const course = await Course.findOne({ courseId: doc.courseId, schoolId: req.user.schoolId })
         .select('courseId -_id').lean();
@@ -58,7 +117,7 @@ export async function reviewCertificateRequest(req, res) {
     }
     const data = { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() };
     if (status === 'Issued') data.issuedAt = new Date();
-    const updated = await CertificateRequest.findByIdAndUpdate(req.params.id, data, {
+    const updated = await CertificateRequest.findOneAndUpdate({ _id: doc._id, collegeId: collegeQuery(req) }, data, {
       new: true,
       runValidators: true
     }).lean();
@@ -74,7 +133,8 @@ const esc = (value) => String(value || '').replace(/[&<>"]/g, (c) => ({
 
 export async function printCertificate(req, res) {
   try {
-    const doc = await CertificateRequest.findById(req.params.id).lean();
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).send('Request not found');
+    const doc = await CertificateRequest.findOne({ _id: req.params.id, collegeId: collegeQuery(req) }).lean();
     if (!doc) return res.status(404).send('Request not found');
     if (req.user.role === 'student' && doc.rollno !== req.user.identifier) {
       return res.status(403).send('Not your certificate');
@@ -101,5 +161,23 @@ export async function printCertificate(req, res) {
 </head><body><div class="wrap"><h2>DEPARTMENT OF MANAGEMENT</h2><h1>${esc(doc.type.toUpperCase())}</h1><p>This is to certify that</p><h3>${esc(doc.studentName)}</h3><p>Roll number ${esc(doc.rollno)}</p><p>${esc(body)}</p><p>Issued on ${doc.issuedAt ? new Date(doc.issuedAt).toLocaleDateString() : new Date().toLocaleDateString()}</p><div class="sig"><span>Student signature</span><span>Head of Department</span></div></div></body></html>`);
   } catch (error) {
     sendError(res, error, 'Could not generate certificate');
+  }
+}
+
+// POST /api/certificates/:id/withdraw: the student takes back a pending request.
+export async function withdrawCertificateRequest(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const mine = { _id: req.params.id, rollno: req.user.identifier };
+    const doc = await CertificateRequest.findOneAndUpdate(
+      { ...mine, status: 'Pending' },
+      { $set: { status: 'Withdrawn', withdrawnAt: new Date() } },
+      { new: true }
+    ).lean();
+    if (doc) return res.json(doc);
+    if (await CertificateRequest.exists(mine)) return res.status(409).json({ message: 'Only a pending request can be withdrawn', code: 'NOT_PENDING' });
+    res.status(404).json({ message: 'Request not found' });
+  } catch (error) {
+    sendError(res, error, 'Could not withdraw request');
   }
 }

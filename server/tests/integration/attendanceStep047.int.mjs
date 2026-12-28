@@ -395,8 +395,11 @@ describe('ATT047 correction return, resubmit and guards', () => {
     assert.equal(doc.status, 'Returned');
     assert.ok(await Notification.exists({ recipient: 'S1', category: 'attendance', message: /sign-in sheet|returned/i }));
 
+    // A stranger is still refused; since L7 (Student_Portal_Issue_List.md) the
+    // refusal is 404 so it does not reveal that the request exists.
     const stranger = await call('POST', `/api/student/corrections/${correctionId}/resubmit`, { token: tokens.s2, json: { reason: 'Not mine' } });
-    assert.equal(stranger.status, 403);
+    assert.equal(stranger.status, 404);
+    assert.equal((await AttendanceCorrection.findById(correctionId).lean()).status, 'Returned', 'the stranger changed nothing');
     const resubmitted = await call('POST', `/api/student/corrections/${correctionId}/resubmit`, { token: tokens.s1, json: { reason: 'Sign-in sheet row 12 attached', evidence: 'Sheet row 12' } });
     assert.equal(resubmitted.status, 200, JSON.stringify(resubmitted.data));
     assert.equal(resubmitted.data.status, 'Pending');

@@ -73,6 +73,8 @@ import StudentRequests from './pages/student/Requests';
 import StudentNotices from './pages/student/Notices';
 import StudentPlacements from './pages/student/Placements';
 import StudentProjects from './pages/student/Projects';
+import StudentSupportRequests from './pages/student/SupportRequests';
+import StudentDocumentHelp from './pages/student/DocumentHelp';
 import AdminPlacements from './pages/admin/Placements';
 import AdminProjects from './pages/admin/Projects';
 import AdminServices from './pages/admin/Services';
@@ -177,8 +179,8 @@ export default function App() {
         <Route path="transport" element={<Transport />} />
         <Route path="profile" element={<StudentProfile />} />
         <Route path="requests" element={<StudentRequests />} />
-        <Route path="service-authority" element={<FeesExamsAuthority />} />
-        <Route path="notices-support" element={<NoticesSupport />} />
+        <Route path="service-authority" element={<StudentDocumentHelp />} />
+        <Route path="notices-support" element={<StudentSupportRequests />} />
         <Route path="notices" element={<StudentNotices />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="placements" element={<StudentPlacements />} />

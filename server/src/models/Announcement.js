@@ -13,6 +13,9 @@ const attachmentSchema = new mongoose.Schema(
 // section / subject. Students only ever see published, unexpired notices.
 const announcementSchema = new mongoose.Schema(
   {
+    // Owning college. Records written before this field existed have none
+    // and count as MAIN (collegeIdQuery matches '', null and missing).
+    collegeId: { type: String, trim: true, default: 'MAIN', index: true },
     title: { type: String, trim: true },
     content: { type: String, required: true, trim: true },
     courseId: { type: String, trim: true }, // programme

@@ -95,10 +95,12 @@ export default function AdminLibrary() {
     { key: 'memberRole', label: 'Role' },
     { key: 'issueDate', label: 'Issued', render: (r) => new Date(r.issueDate).toLocaleDateString() },
     { key: 'dueDate', label: 'Due', render: (r) => new Date(r.dueDate).toLocaleDateString() },
-    { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'Returned' ? 'success' : 'primary'}>{r.status}</Badge> },
+    { key: 'status', label: 'Status', render: (r) => (r.status === 'Issued' && r.returnRequestedAt
+      ? <Badge tone="warning">Return requested {new Date(r.returnRequestedAt).toLocaleDateString()}</Badge>
+      : <Badge tone={r.status === 'Returned' ? 'success' : 'primary'}>{r.status}</Badge>) },
     { key: 'fine', label: 'Fine', render: (r) => r.fine ? `₹${r.fine}` : '—' },
     { key: 'actions', label: 'Actions', render: (r) => r.status === 'Issued' ? (
-      <button className="btn small primary" onClick={() => returnBook(r)}>Return</button>
+      <button className="btn small primary" onClick={() => returnBook(r)}>{r.returnRequestedAt ? 'Confirm received' : 'Return'}</button>
     ) : '—' }
   ];
 

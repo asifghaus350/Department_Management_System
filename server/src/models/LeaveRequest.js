@@ -10,7 +10,8 @@ const leaveRequestSchema = new mongoose.Schema(
     fromDate: { type: Date, required: true },
     toDate: { type: Date, required: true },
     reason: { type: String, required: true, trim: true },
-    status: { type: String, enum: ['Pending', 'Approved', 'Rejected'], default: 'Pending' },
+    status: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'Withdrawn'], default: 'Pending' },
+    withdrawnAt: { type: Date, default: null },
     reviewedBy: { type: String, default: '' },
     reviewedAt: { type: Date },
     remark: { type: String, default: '' }

@@ -11,7 +11,9 @@ import ProjectSubmission from '../models/ProjectSubmission.js';
 import Notification from '../models/Notification.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
-import { collegeIdQuery } from '../middleware/collegeScope.js';
+import { collegeIdQuery, collegeQuery } from '../middleware/collegeScope.js';
+import { collegeOf } from '../utils/authority.js';
+import { certificateBlockers } from './certificateController.js';
 import { sendError } from '../utils/crud.js';
 
 const isId = (id) => mongoose.isValidObjectId(id);
@@ -44,7 +46,9 @@ export async function myLibrary(req, res) {
         ...r,
         overdue,
         daysLeft,
-        statusLabel: r.status === 'Returned' ? 'Returned' : overdue ? 'Overdue' : 'Issued'
+        returnRequested: r.status === 'Issued' && Boolean(r.returnRequestedAt),
+        statusLabel: r.status === 'Returned' ? 'Returned'
+          : r.returnRequestedAt ? 'Return requested' : overdue ? 'Overdue' : 'Issued'
       };
     });
     res.json({
@@ -60,7 +64,9 @@ export async function myLibrary(req, res) {
   }
 }
 
-// POST /api/student/library/return/:id — student returns their own book
+// POST /api/student/library/return/:id: the student announces they are
+// returning their own book. The issue stays Issued (and any fine keeps
+// accruing) until the library confirms receipt via /api/library/return/:id.
 export async function returnMyBook(req, res) {
   try {
     if (!isId(req.params.id)) return res.status(404).json({ message: 'Issue record not found' });
@@ -69,15 +75,18 @@ export async function returnMyBook(req, res) {
     const issue = await BookIssue.findOne({ _id: req.params.id, memberId: req.user.identifier, memberRole: 'student' });
     if (!issue) return res.status(404).json({ message: 'Issue record not found' });
     if (issue.status === 'Returned') return res.status(400).json({ message: 'Book already returned' });
-
-    const returnDate = new Date();
-    const lateDays = Math.max(0, Math.ceil((returnDate - new Date(issue.dueDate)) / 86400000));
-    issue.status = 'Returned';
-    issue.returnDate = returnDate;
-    issue.fine = lateDays * 10;
+    if (issue.returnRequestedAt) {
+      return res.status(409).json({ message: 'Return already requested. Hand the book over at the library desk.', code: 'RETURN_ALREADY_REQUESTED' });
+    }
+    issue.returnRequestedAt = new Date();
+    issue.returnRequestNote = String(req.body?.note || '').trim().slice(0, 300);
     await issue.save();
-    await Book.findByIdAndUpdate(issue.bookId, { $inc: { available: 1 } });
-    res.json({ ...issue.toObject(), lateDays });
+    const lateDays = Math.max(0, Math.ceil((issue.returnRequestedAt - new Date(issue.dueDate)) / 86400000));
+    res.json({
+      ...issue.toObject(),
+      lateDays,
+      message: 'Return requested. Hand the book over at the library desk; the librarian will confirm it.'
+    });
   } catch (error) {
     sendError(res, error, 'Could not return book');
   }
@@ -90,7 +99,7 @@ const CERTIFICATE_TYPES = [
   {
     type: 'Bonafide',
     description: 'Proof of enrolment in the department',
-    requirements: ['Active enrolment', 'No pending fee dues']
+    requirements: ['Active enrolment']
   },
   {
     type: 'Transfer Certificate',
@@ -114,7 +123,14 @@ export async function certificateOptions(req, res) {
   try {
     const settings = await getSettings();
     if (settings.services?.certificates === false) return res.status(403).json({ message: 'Certificate service is not enabled' });
-    res.json(CERTIFICATE_TYPES);
+    const student = await Student.findOne({ rollno: req.user.identifier }).select('rollno semesterId enrolmentStatus -_id').lean();
+    if (!student) return res.json(CERTIFICATE_TYPES.map((t) => ({ ...t, eligible: false, reasons: ['Student not found'] })));
+    const rows = [];
+    for (const t of CERTIFICATE_TYPES) {
+      const reasons = await certificateBlockers(student, t.type);
+      rows.push({ ...t, eligible: !reasons.length, reasons });
+    }
+    res.json(rows);
   } catch (error) {
     sendError(res, error, 'Could not load certificate options');
   }
@@ -141,7 +157,7 @@ export async function myPlacements(req, res) {
     if (settings.services?.placements === false) return res.status(403).json({ message: 'Placement service is not enabled' });
     const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
-    const drives = await PlacementDrive.find({ status: 'Published' }).sort({ applicationDeadline: 1 }).lean();
+    const drives = await PlacementDrive.find({ status: 'Published', collegeId: collegeIdQuery(student.collegeId) }).sort({ applicationDeadline: 1 }).lean();
     const eligible = [];
     for (const d of drives) {
       if (await eligibleForDrive(student, d)) eligible.push(d);
@@ -168,7 +184,7 @@ export async function applyToDrive(req, res) {
     if (settings.services?.placements === false) return res.status(403).json({ message: 'Placement service is not enabled' });
     const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
-    const drive = await PlacementDrive.findOne({ driveId: req.params.driveId, status: 'Published' }).lean();
+    const drive = await PlacementDrive.findOne({ driveId: req.params.driveId, status: 'Published', collegeId: collegeIdQuery(student.collegeId) }).lean();
     if (!drive) return res.status(404).json({ message: 'Drive not found' });
     if (!(await eligibleForDrive(student, drive))) return res.status(403).json({ message: 'You are not eligible for this drive' });
     if (new Date(drive.applicationDeadline) < new Date()) return res.status(400).json({ message: 'The application deadline has passed' });
@@ -177,6 +193,7 @@ export async function applyToDrive(req, res) {
     if (existing) return res.status(409).json({ message: 'You have already applied to this drive' });
 
     const doc = await PlacementApplication.create({
+      collegeId: drive.collegeId || 'MAIN',
       driveId: drive.driveId,
       rollno: student.rollno,
       studentName: student.name,
@@ -202,7 +219,7 @@ export async function applyToDrive(req, res) {
 // GET /api/admin/placements — all drives (admin/placement cell)
 export async function listDrives(req, res) {
   try {
-    res.json(await PlacementDrive.find().sort({ createdAt: -1 }).lean());
+    res.json(await PlacementDrive.find({ collegeId: collegeQuery(req) }).sort({ createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not list drives');
   }
@@ -216,6 +233,17 @@ export async function saveDrive(req, res) {
       return res.status(400).json({ message: 'driveId, company, role and applicationDeadline are required' });
     }
     const id = req.params.id || body._id;
+    if (id && !isId(id)) return res.status(404).json({ message: 'Drive not found' });
+    // An edit must target this college's drive; a new drive may not reuse a
+    // drive id another college already owns (drive ids are unique overall).
+    const college = collegeQuery(req);
+    if (id && !(await PlacementDrive.exists({ _id: id, collegeId: college }))) {
+      return res.status(404).json({ message: 'Drive not found' });
+    }
+    const otherCollege = typeof college === 'string' ? { $ne: college } : { $nin: college.$in };
+    if (!id && await PlacementDrive.exists({ driveId: body.driveId, collegeId: otherCollege })) {
+      return res.status(409).json({ message: 'This drive ID is already used', code: 'DRIVE_ID_TAKEN' });
+    }
     const fields = {
       driveId: body.driveId,
       company: body.company,
@@ -233,7 +261,9 @@ export async function saveDrive(req, res) {
       status: ['Draft', 'Published', 'Closed'].includes(body.status) ? body.status : 'Draft',
       createdBy: req.user.identifier
     };
-    const doc = await PlacementDrive.findOneAndUpdate(id ? { _id: id } : { driveId: fields.driveId }, { $set: fields }, {
+    const doc = await PlacementDrive.findOneAndUpdate(
+      id ? { _id: id, collegeId: college } : { driveId: fields.driveId, collegeId: college },
+      { $set: fields, $setOnInsert: { collegeId: collegeOf(req) } }, {
       new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
     }).lean();
 
@@ -269,7 +299,7 @@ export async function saveDrive(req, res) {
 // GET /api/admin/placements/applications?driveId=
 export async function listApplications(req, res) {
   try {
-    const query = {};
+    const query = { collegeId: collegeQuery(req) };
     if (req.query.driveId) query.driveId = req.query.driveId;
     res.json(await PlacementApplication.find(query).sort({ appliedAt: -1 }).lean());
   } catch (error) {
@@ -284,7 +314,8 @@ export async function updateApplicationStatus(req, res) {
     if (!['Applied', 'Shortlisted', 'Interview', 'Selected', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status' });
     }
-    const doc = await PlacementApplication.findByIdAndUpdate(req.params.id, {
+    if (!isId(req.params.id)) return res.status(404).json({ message: 'Application not found' });
+    const doc = await PlacementApplication.findOneAndUpdate({ _id: req.params.id, collegeId: collegeQuery(req) }, {
       $set: { status, remark: remark || '', updatedAt: new Date() }
     }, { new: true, runValidators: true }).lean();
     if (!doc) return res.status(404).json({ message: 'Application not found' });

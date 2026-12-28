@@ -71,13 +71,29 @@ export function permissionCatalog(req, res) {
   });
 }
 
+// Base query for governance history. Admin: whole college. HOD/Dean: only
+// their resolved department/school (permanent or acting). Fails closed when
+// the scope cannot be resolved, instead of returning the whole college.
+async function governanceScope(req) {
+  const college = resolveCollegeId(req.collegeId);
+  const query = { collegeId: collegeIdQuery(college) };
+  const role = req.actingRole || req.user?.role;
+  if (role === 'admin') return { query };
+  if (role !== 'hod' && role !== 'dean') return { error: { status: 403, message: 'You do not have permission for this action' } };
+  const resolved = await resolveEffectiveAuthority(req, { role });
+  if (!resolved.ok) return { error: { status: resolved.status || 403, message: resolved.message } };
+  req.authority = resolved.authority;
+  const scopeId = role === 'hod' ? resolved.authority.departmentId : resolved.authority.schoolId;
+  if (!scopeId) return { error: { status: 403, message: `${role === 'hod' ? 'Department' : 'School'} scope is required` } };
+  query[role === 'hod' ? 'departmentId' : 'schoolId'] = scopeId;
+  return { query };
+}
+
 export async function handoverHistory(req, res) {
   try {
-    const college = resolveCollegeId(req.collegeId);
-    const query = { collegeId: collegeIdQuery(college) };
-    const role = req.actingRole || req.user?.role;
-    if (role === 'hod' && req.authority?.departmentId) query.departmentId = req.authority.departmentId;
-    if (role === 'dean' && req.authority?.schoolId) query.schoolId = req.authority.schoolId;
+    const scope = await governanceScope(req);
+    if (scope.error) return res.status(scope.error.status).json({ message: scope.error.message });
+    const { query } = scope;
     if (req.query.status) query.status = String(req.query.status);
     if (req.query.reference) query.actingReference = String(req.query.reference);
     const rows = await AuthorityHandover.find(query).sort({ createdAt: -1 })
@@ -90,11 +106,9 @@ export async function handoverHistory(req, res) {
 
 export async function authorityAuditHistory(req, res) {
   try {
-    const college = resolveCollegeId(req.collegeId);
-    const query = { collegeId: collegeIdQuery(college) };
-    const role = req.actingRole || req.user?.role;
-    if (role === 'hod' && req.authority?.departmentId) query.departmentId = req.authority.departmentId;
-    if (role === 'dean' && req.authority?.schoolId) query.schoolId = req.authority.schoolId;
+    const scope = await governanceScope(req);
+    if (scope.error) return res.status(scope.error.status).json({ message: scope.error.message });
+    const { query } = scope;
     if (req.query.action) query.action = String(req.query.action);
     if (req.query.reference) query.actingAssignmentId = String(req.query.reference);
     const rows = await AuditLog.find(query).sort({ at: -1 })

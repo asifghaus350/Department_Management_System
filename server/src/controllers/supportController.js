@@ -8,6 +8,8 @@ import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import RevaluationRequest from '../models/RevaluationRequest.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
+import Student from '../models/Student.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 const text = (value) => String(value ?? '').trim();
 const OWNER = {
@@ -30,35 +32,60 @@ const openStatuses = {
   revaluation: ['Pending', 'Applied', 'In Progress']
 };
 
-/** Build/track support rows from the existing request collections. */
-export async function syncSupport(req, res) {
-  try {
-    const [profile, fee, admit, revaluation] = await Promise.all([
-      ProfileChangeRequest.find({ status: 'pending' }).lean(),
-      FeeComplaint.find({ status: { $in: openStatuses.fee } }).lean(),
-      AdmitCardCorrection.find({ status: { $in: openStatuses.admitCard } }).lean(),
-      RevaluationRequest.find({ status: { $in: openStatuses.revaluation } }).lean()
-    ]);
-    const sources = [
-      ...profile.map((r) => ({ kind: 'profile', r, ref: r.reference || String(r._id), rollno: r.identifier, title: `${r.field} correction`, requestType: r.field })),
-      ...fee.map((r) => ({ kind: 'fee', r, ref: r.reference || String(r._id), rollno: r.rollno, title: `Fee complaint Â· ${r.type}`, requestType: r.type })),
-      ...admit.map((r) => ({ kind: 'admitCard', r, ref: r.reference || String(r._id), rollno: r.rollno, title: `Admit card Â· ${r.field}`, requestType: r.field })),
-      ...revaluation.map((r) => ({ kind: 'revaluation', r, ref: String(r._id), rollno: r.rollno, title: `Marks review Â· ${r.subjectId}`, requestType: 'marks review' }))
-    ];
-    let created = 0;
-    for (const source of sources) {
-      const exists = await SupportRequest.exists({ kind: source.kind, sourceRef: source.ref });
-      if (exists) continue;
+/**
+ * Create tracking rows for open requests in the existing request collections.
+ * `rollnos` limits the work to those students (a student's own page);
+ * `college` limits it to students of that college (the admin queue). Each row
+ * is stamped with the student's own college, never the caller's.
+ */
+async function trackSources({ rollnos = null, college = null } = {}) {
+  const byStudent = rollnos ? { $in: rollnos } : undefined;
+  const [profile, fee, admit, revaluation] = await Promise.all([
+    ProfileChangeRequest.find({ status: 'pending', role: 'student', ...(byStudent ? { identifier: byStudent } : {}) }).lean(),
+    FeeComplaint.find({ status: { $in: openStatuses.fee }, ...(byStudent ? { rollno: byStudent } : {}) }).lean(),
+    AdmitCardCorrection.find({ status: { $in: openStatuses.admitCard }, ...(byStudent ? { rollno: byStudent } : {}) }).lean(),
+    RevaluationRequest.find({ status: { $in: openStatuses.revaluation }, ...(byStudent ? { rollno: byStudent } : {}) }).lean()
+  ]);
+  const sources = [
+    ...profile.map((r) => ({ kind: 'profile', r, ref: r.reference || String(r._id), rollno: r.identifier, title: `${r.field} correction`, requestType: r.field })),
+    ...fee.map((r) => ({ kind: 'fee', r, ref: r.reference || String(r._id), rollno: r.rollno, title: `Fee complaint · ${r.type}`, requestType: r.type })),
+    ...admit.map((r) => ({ kind: 'admitCard', r, ref: r.reference || String(r._id), rollno: r.rollno, title: `Admit card · ${r.field}`, requestType: r.field })),
+    ...revaluation.map((r) => ({ kind: 'revaluation', r, ref: String(r._id), rollno: r.rollno, title: `Marks review · ${r.subjectId}`, requestType: 'marks review' }))
+  ].filter((source) => source.rollno);
+  const students = await Student.find({
+    rollno: { $in: [...new Set(sources.map((s) => s.rollno))] },
+    ...(college ? { collegeId: collegeIdQuery(college) } : {})
+  }).select('rollno collegeId -_id').lean();
+  const collegeByRoll = Object.fromEntries(students.map((s) => [s.rollno, s.collegeId || 'MAIN']));
+  let created = 0;
+  let tracked = 0;
+  for (const source of sources) {
+    if (!collegeByRoll[source.rollno]) continue;
+    tracked += 1;
+    const exists = await SupportRequest.exists({ kind: source.kind, sourceRef: source.ref });
+    if (exists) continue;
+    try {
       await SupportRequest.create({
         reference: source.ref.startsWith('SUP-') ? source.ref : `SUP-${source.ref}`,
-        collegeId: collegeOf(req), kind: source.kind, sourceRef: source.ref,
+        collegeId: collegeByRoll[source.rollno], kind: source.kind, sourceRef: source.ref,
         rollno: source.rollno, title: source.title, requestType: source.requestType,
         currentOwner: OWNER[source.kind], status: 'Open',
         history: [{ action: 'Received', actor: source.rollno, role: 'student', fromOwner: '', toOwner: OWNER[source.kind], note: 'Routed by system rule', at: source.r.createdAt || new Date() }]
       });
       created += 1;
+    } catch (error) {
+      // A concurrent tracker created the same row (unique kind+sourceRef).
+      if (error?.code !== 11000) throw error;
     }
-    res.json({ message: `${created} new support request(s) tracked`, tracked: sources.length });
+  }
+  return { created, tracked };
+}
+
+/** Admin: track open requests of this college's students. */
+export async function syncSupport(req, res) {
+  try {
+    const { created, tracked } = await trackSources({ college: collegeOf(req) });
+    res.json({ message: `${created} new support request(s) tracked`, tracked });
   } catch (error) {
     sendError(res, error, 'Could not sync support queue');
   }
@@ -80,7 +107,7 @@ const view = (row) => ({
 /** Admin/support queue with reference, type, owner, pending duration and status. */
 export async function queue(req, res) {
   try {
-    const query = {};
+    const query = { collegeId: collegeIdQuery(collegeOf(req)) };
     if (req.query.status) query.status = req.query.status;
     if (req.query.owner) query.currentOwner = req.query.owner;
     if (req.query.kind) query.kind = req.query.kind;
@@ -93,6 +120,9 @@ export async function queue(req, res) {
 
 export async function mine(req, res) {
   try {
+    // The student's own open requests are tracked on demand, so the page never
+    // waits for an admin sync before showing where a request is.
+    await trackSources({ rollnos: [req.user.identifier] });
     const rows = await SupportRequest.find({ rollno: req.user.identifier }).sort({ createdAt: -1 }).lean();
     res.json(rows.map((row) => ({
       ...view(row),
@@ -108,7 +138,8 @@ export async function assign(req, res) {
   try {
     const owner = text(req.body.owner);
     if (!owner) return res.status(400).json({ message: 'Owner is required' });
-    const doc = await SupportRequest.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Support request not found' });
+    const doc = await SupportRequest.findOne({ _id: req.params.id, collegeId: collegeIdQuery(collegeOf(req)) });
     if (!doc) return res.status(404).json({ message: 'Support request not found' });
     const from = doc.currentOwner;
     doc.currentOwner = owner;
@@ -131,7 +162,8 @@ export async function forward(req, res) {
   try {
     const toOwner = text(req.body.toOwner);
     if (!toOwner) return res.status(400).json({ message: 'Target owner is required' });
-    const doc = await SupportRequest.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Support request not found' });
+    const doc = await SupportRequest.findOne({ _id: req.params.id, collegeId: collegeIdQuery(collegeOf(req)) });
     if (!doc) return res.status(404).json({ message: 'Support request not found' });
     if (['Resolved', 'Rejected'].includes(doc.status)) return res.status(409).json({ message: 'This request is already closed' });
     const from = doc.currentOwner;
@@ -145,7 +177,7 @@ export async function forward(req, res) {
     await recordAuthority(req, {
       action: 'support-forward', entityType: 'SupportRequest', entityId: doc.reference,
       decisionBy: req.user.identifier, fromStatus: from, toStatus: toOwner,
-      comment: `${doc.forwardNote || 'Forwarded'} â€” remains open until decision`
+      comment: `${doc.forwardNote || 'Forwarded'} — remains open until decision`
     });
     res.json({ ...view(doc), open: true });
   } catch (error) {
@@ -159,8 +191,10 @@ async function applyDecisionToSource(row, decision, req) {
     ? { $or: [{ reference: row.sourceRef }, { _id: row.sourceRef }] }
     : { reference: row.sourceRef };
   if (row.kind === 'profile') {
+    // Only a still-pending request: never overwrite one the student withdrew
+    // or one already reviewed elsewhere.
     await ProfileChangeRequest.updateOne(
-      byRef,
+      { ...byRef, status: 'pending' },
       {
         $set: {
           status: decision === 'Approved' ? 'approved' : 'rejected',
@@ -205,7 +239,8 @@ export async function decide(req, res) {
   try {
     const decision = text(req.body.decision);
     if (!['Approved', 'Rejected'].includes(decision)) return res.status(400).json({ message: 'Decision must be Approved or Rejected' });
-    const doc = await SupportRequest.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Support request not found' });
+    const doc = await SupportRequest.findOne({ _id: req.params.id, collegeId: collegeIdQuery(collegeOf(req)) });
     if (!doc) return res.status(404).json({ message: 'Support request not found' });
     const mine = (req.user.roles?.length ? req.user.roles : [{ role: req.user.role }]).map((r) => r.role);
     const allowed = OWNER_ROLES[doc.currentOwner] || [];
@@ -238,6 +273,7 @@ export async function createNotice(req, res) {
     if (expiresAt && new Date(expiresAt) <= new Date()) return res.status(400).json({ message: 'Expiry must be in the future' });
     const attachment = req.file ? `/uploads/${req.file.filename}` : text(req.body.attachmentUrl);
     const doc = await Announcement.create({
+      collegeId: collegeOf(req),
       title: text(title),
       content: text(content),
       audienceScope,
@@ -257,7 +293,7 @@ export async function createNotice(req, res) {
     await recordAuthority(req, {
       action: 'publish-notice', entityType: 'Announcement', entityId: String(doc._id),
       decisionBy: req.user.identifier, toStatus: 'Published',
-      comment: `${audienceScope} Â· ${text(sender) || req.user.identifier}`
+      comment: `${audienceScope} · ${text(sender) || req.user.identifier}`
     });
     res.status(201).json(doc);
   } catch (error) {

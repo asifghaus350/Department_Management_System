@@ -474,7 +474,9 @@ export async function withdrawCorrection(req, res) {
       : role === 'faculty'
         ? (doc.facultyId === req.user.identifier || doc.requestedBy === req.user.identifier)
         : false;
-    if (!owner) return res.status(403).json({ message: 'Only the requester can withdraw this correction' });
+    // Someone else's request looks the same as a missing one: a 403 would
+    // confirm that the record exists (L7, Student_Portal_Issue_List.md).
+    if (!owner) return res.status(404).json({ message: 'Request not found' });
     if (!OPEN.includes(doc.status)) {
       return res.status(409).json({ message: 'Only a pending or returned correction request can be withdrawn', code: 'INVALID_CORRECTION_STATUS' });
     }
@@ -761,7 +763,7 @@ export async function resubmitCorrection(req, res) {
     const owner = role === 'student'
       ? (doc.raisedBy === 'student' && doc.rollno === req.user.identifier)
       : (doc.raisedBy === 'faculty' && (doc.requestedBy === req.user.identifier || doc.facultyId === req.user.identifier));
-    if (!owner) return res.status(403).json({ message: 'Only the requester can resubmit this correction' });
+    if (!owner) return res.status(404).json({ message: 'Request not found' });
     if (doc.status !== 'Returned') {
       return res.status(409).json({ message: 'Only a returned request can be resubmitted', code: 'INVALID_CORRECTION_STATUS' });
     }

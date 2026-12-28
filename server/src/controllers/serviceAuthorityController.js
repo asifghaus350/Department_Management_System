@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Setting from '../models/Setting.js';
 import RoleAssignment from '../models/RoleAssignment.js';
 import FeeAuthority from '../models/FeeAuthority.js';
@@ -7,6 +8,25 @@ import ExamSession from '../models/ExamSession.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { getSettings, updateSettings, EDITABLE } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
+import Student from '../models/Student.js';
+import Semester from '../models/Semester.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
+
+// Semesters of the student's own programme and the published exam sessions of
+// those semesters: the only values a document complaint may refer to.
+async function studentDocumentScope(rollno) {
+  const student = await Student.findOne({ rollno }).select('rollno courseId semesterId collegeId -_id').lean();
+  if (!student) return null;
+  const semesters = await Semester.find({ courseId: student.courseId || '__none__' }).select('semesterId name -_id').lean();
+  const semesterIds = semesters.map((s) => s.semesterId);
+  if (student.semesterId && !semesterIds.includes(student.semesterId)) {
+    semesters.push({ semesterId: student.semesterId, name: student.semesterId });
+    semesterIds.push(student.semesterId);
+  }
+  const sessions = await ExamSession.find({ semesterId: { $in: semesterIds }, status: 'Published' })
+    .select('sessionId name semesterId -_id').sort({ createdAt: -1 }).lean();
+  return { student, semesters, sessions };
+}
 
 const text = (value) => String(value ?? '').trim();
 
@@ -203,12 +223,31 @@ export async function examCellAccess(req, res) {
 /** Student raises a technical complaint with an immediate reference number. */
 export async function createDocumentComplaint(req, res) {
   try {
-    const { kind, sessionId, semesterId, description } = req.body;
+    const { kind, description } = req.body;
     if (!['admitCard', 'result'].includes(kind)) return res.status(400).json({ message: 'Complaint must be about admitCard or result' });
     if (text(description).length < 10) return res.status(400).json({ message: 'Describe the problem in a sentence or two' });
+    const scope = await studentDocumentScope(req.user.identifier);
+    if (!scope) return res.status(404).json({ message: 'Student record not found' });
+    const semesterId = text(req.body.semesterId) || scope.student.semesterId || '';
+    const sessionId = text(req.body.sessionId);
+    if (semesterId && !scope.semesters.some((s) => s.semesterId === semesterId)) {
+      return res.status(400).json({ message: 'Choose one of your own semesters' });
+    }
+    if (kind === 'admitCard' && !sessionId) return res.status(400).json({ message: 'Choose the exam session of the admit card' });
+    if (sessionId) {
+      const session = scope.sessions.find((s) => s.sessionId === sessionId);
+      if (!session) return res.status(400).json({ message: 'Choose one of your published exam sessions' });
+      if (semesterId && session.semesterId !== semesterId) return res.status(400).json({ message: 'That exam session belongs to another semester' });
+    }
+    const duplicate = await DocumentComplaint.findOne({
+      rollno: req.user.identifier, kind, sessionId, semesterId, status: { $in: ['Open', 'In review'] }
+    }).select('reference -_id').lean();
+    if (duplicate) {
+      return res.status(409).json({ message: `You already have an open complaint for this (${duplicate.reference})`, code: 'DUPLICATE_COMPLAINT', reference: duplicate.reference });
+    }
     const doc = await DocumentComplaint.create({
-      reference: reference('DOC'), rollno: req.user.identifier, kind,
-      sessionId: text(sessionId), semesterId: text(semesterId), description: text(description)
+      reference: reference('DOC'), rollno: req.user.identifier, collegeId: scope.student.collegeId || 'MAIN', kind,
+      sessionId, semesterId, description: text(description)
     });
     res.status(201).json({ ...doc.toObject(), referenceNo: doc.reference, verification: doc.verificationStatus });
   } catch (error) {
@@ -221,7 +260,10 @@ export async function documentComplaints(req, res) {
     const query = {};
     if (req.query.status) query.status = req.query.status;
     if (req.query.kind) query.kind = req.query.kind;
-    if (req.user.role === 'student' || (req.user.roles || []).some((r) => r.role === 'student')) query.rollno = req.user.identifier;
+    const roles = (req.user.roles?.length ? req.user.roles : [{ role: req.user.role }]).map((r) => r.role);
+    if (roles.includes('student')) query.rollno = req.user.identifier;
+    else if (roles.includes('examCell') || roles.includes('admin')) query.collegeId = collegeIdQuery(collegeOf(req));
+    else return res.status(403).json({ message: 'You do not have permission for this action' });
     const rows = await DocumentComplaint.find(query).sort({ createdAt: -1 }).lean();
     res.json(rows.map((row) => ({ ...row, referenceNo: row.reference, verification: row.verificationStatus })));
   } catch (error) {
@@ -229,12 +271,24 @@ export async function documentComplaints(req, res) {
   }
 }
 
+// GET /api/student/document-complaints/options: dropdown values for the form.
+export async function documentComplaintOptions(req, res) {
+  try {
+    const scope = await studentDocumentScope(req.user.identifier);
+    if (!scope) return res.status(404).json({ message: 'Student record not found' });
+    res.json({ currentSemesterId: scope.student.semesterId || '', semesters: scope.semesters, sessions: scope.sessions });
+  } catch (error) {
+    sendError(res, error, 'Could not load complaint options');
+  }
+}
+
 export async function decideDocumentComplaint(req, res) {
   try {
     const status = text(req.body.status);
     if (!['In review', 'Resolved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found' });
     const doc = await DocumentComplaint.findOneAndUpdate(
-      { _id: req.params.id },
+      { _id: req.params.id, collegeId: collegeIdQuery(collegeOf(req)) },
       {
         $set: {
           status, response: text(req.body.response),

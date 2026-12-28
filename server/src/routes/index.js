@@ -64,7 +64,7 @@ import {
   listNotifications, createNotification, markRead, removeNotification
 } from '../controllers/notificationController.js';
 import { listEvents, createEvent, updateEvent, removeEvent } from '../controllers/eventController.js';
-import { createLeave, listLeaves, reviewLeave } from '../controllers/leaveController.js';
+import { createLeave, listLeaves, reviewLeave, withdrawLeave } from '../controllers/leaveController.js';
 import { attendanceReport, shortageReport } from '../controllers/reportController.js';
 import {
   mySubjects, myAttendance, myTimetable, myRequests, myElectives, chooseElective, withdrawElective
@@ -111,7 +111,8 @@ import {
 import { listMaterials, createMaterial, removeMaterial, publishMaterial, materialPreview, updateMaterial } from '../controllers/materialController.js';
 import { saveFeedback, listFeedback, feedbackSummary, facultyForFeedback } from '../controllers/feedbackController.js';
 import {
-  createCertificateRequest, listCertificateRequests, reviewCertificateRequest, printCertificate
+  createCertificateRequest, listCertificateRequests, reviewCertificateRequest, printCertificate,
+  withdrawCertificateRequest
 } from '../controllers/certificateController.js';
 import { departmentResults } from '../controllers/hodResultsController.js';
 import {
@@ -141,7 +142,7 @@ import {
   requestReset, listResetRequests, resetPassword, rejectResetRequest
 } from '../controllers/passwordResetController.js';
 import {
-  createRequest, listMyRequests, listAllRequests, reviewRequest
+  createRequest, listMyRequests, listAllRequests, reviewRequest, withdrawRequest
 } from '../controllers/profileRequestController.js';
 import {
   sessions, listSessionsWithMeta, createSessionRecord, updateSessionRecord,
@@ -173,7 +174,7 @@ import {
 } from '../controllers/collegeReportsController.js';
 import {
   feeAuthority, updateFeeSettings, feeComplaintQueue, routeFeeComplaint,
-  examSessionApproval, examCellAccess, createDocumentComplaint, documentComplaints,
+  examSessionApproval, examCellAccess, createDocumentComplaint, documentComplaints, documentComplaintOptions,
   decideDocumentComplaint, examAuthorityOverview
 } from '../controllers/serviceAuthorityController.js';
 import {
@@ -293,6 +294,7 @@ router.post('/exam-authority/results/finalize/:semesterId', requireDesignated('e
 router.post('/exam-authority/results/publish/:semesterId', requireDesignated('examCell'), publishResults);
 router.post('/exam-authority/admit/issue', requireDesignated('examCell'), issueAdmit);
 router.post('/exam-authority/admit/reissue', requireDesignated('examCell'), reissueAdmit);
+router.get('/student/document-complaints/options', student, documentComplaintOptions);
 router.post('/student/document-complaints', student, createDocumentComplaint);
 router.get('/document-complaints', protect, documentComplaints);
 router.put('/document-complaints/:id/decide', requireDesignated('examCell'), decideDocumentComplaint);
@@ -360,8 +362,10 @@ router.get('/admin/audit', admin, auditTrail);
 // pending handover and authorized audit history.
 router.get('/authority/effective', effectiveAuthority);
 router.get('/authority/permissions', permissionCatalog);
-router.get('/authority/handover', handoverHistory);
-router.get('/authority/audit', authorityAuditHistory);
+// Audit and handover history are governance records: College Admin sees the
+// college, HOD/Dean only their own department/school (narrowed in the handler).
+router.get('/authority/handover', requireRole('admin', 'hod', 'dean'), handoverHistory);
+router.get('/authority/audit', requireRole('admin', 'hod', 'dean'), authorityAuditHistory);
 
 // Step 04.5 — academic escalation lifecycle.
 router.get('/academic/escalations', listEscalations);
@@ -375,6 +379,8 @@ router.post('/profile-requests', createRequest);
 router.get('/profile-requests', listMyRequests);
 router.get('/profile-requests/all', leadership, listAllRequests);
 router.put('/profile-requests/:id/review', leadership, reviewRequest);
+// The requester withdraws their own pending correction (owner checked in the handler).
+router.post('/profile-requests/:id/withdraw', withdrawRequest);
 
 // Faculty self-service (must precede /faculty/:id)
 router.get('/faculty/allocations', faculty, facultyAllocations);
@@ -550,6 +556,7 @@ router.delete('/events/:id', leadership, removeEvent);
 router.post('/leave-requests', requireRole('student', 'faculty', 'hod'), createLeave);
 router.get('/leave-requests', listLeaves);
 router.put('/leave-requests/:id/review', leadership, reviewLeave);
+router.post('/leave-requests/:id/withdraw', requireRole('student', 'faculty', 'hod'), withdrawLeave);
 
 // Reports
 router.get('/reports/attendance', requireRole('admin', 'hod', 'dean'), attendanceReport);
@@ -635,6 +642,7 @@ router.post('/certificates', student, createCertificateRequest);
 router.get('/certificates', requireRole('student', 'hod', 'admin', 'dean'), listCertificateRequests);
 router.get('/certificates/:id/print', requireRole('student', 'hod', 'admin', 'dean'), printCertificate);
 router.put('/certificates/:id/review', leadership, reviewCertificateRequest);
+router.post('/certificates/:id/withdraw', student, withdrawCertificateRequest);
 
 // HOD department result dashboard
 router.get('/results/department', requireRole('hod', 'admin', 'dean'), departmentResults);

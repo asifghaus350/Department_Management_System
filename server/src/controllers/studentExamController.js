@@ -66,6 +66,19 @@ export async function accessibleSessions(student) {
     .lean();
 }
 
+// Exam papers a student may see. Papers in a session appear only once that
+// session is Published, belongs to the student's own semesters and its date
+// sheet is published. Papers outside any session are the admin's plain date
+// sheet and stay visible.
+export async function studentExamVisibility(student) {
+  const sessions = (await accessibleSessions(student)).filter((s) => s.schedulePublished);
+  const sessionIds = sessions.map((s) => s.sessionId);
+  return {
+    sessionIds,
+    filter: { $or: [{ sessionId: { $in: ['', null] } }, { sessionId: { $exists: false } }, { sessionId: { $in: sessionIds } }] }
+  };
+}
+
 export async function eligiblePapers(session, student) {
   if (!session) return [];
   const [regular, subjects] = await Promise.all([
@@ -371,7 +384,8 @@ export async function raiseAdmitCorrection(req, res) {
     }
     const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
-    const session = await ExamSession.findOne({ sessionId, active: true }).lean();
+    // Only a session the student can see: Published, active, in their own semesters.
+    const session = (await accessibleSessions(student)).find((s) => s.sessionId === String(sessionId));
     if (!session) return res.status(404).json({ message: 'Exam session not found' });
     const card = await AdmitCard.findOne({ rollno: student.rollno, sessionId }).sort({ version: -1 }).lean();
 

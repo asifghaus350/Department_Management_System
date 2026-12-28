@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 // A CastError on an _id field caused by a client-supplied string (usually a
 // URL :id param or an id in the request body) means the record does not exist.
@@ -44,8 +45,10 @@ function validIdParam(req, res) {
 export function crudHandlers(Model, naturalKey) {
   const scoped = (req) => {
     const query = { ...(req.scopeFilter || {}) };
+    // MAIN also owns records with no college (written before the field
+    // existed), so null/missing must match too, not only ''.
     if (Model.schema.path('collegeId') && req.collegeId) {
-      query.collegeId = req.collegeId === 'MAIN' ? { $in: ['MAIN', ''] } : req.collegeId;
+      query.collegeId = collegeIdQuery(req.collegeId);
     }
     return query;
   };

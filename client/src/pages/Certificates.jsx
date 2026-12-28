@@ -7,7 +7,7 @@ import {
 } from '../components/UI';
 
 const FALLBACK_TYPES = [
-  { type: 'Bonafide', description: 'Proof of enrolment', requirements: ['Active enrolment', 'No pending fees'] },
+  { type: 'Bonafide', description: 'Proof of enrolment', requirements: ['Active enrolment'] },
   { type: 'Transfer Certificate', description: 'Issued when leaving', requirements: ['No dues', 'No library books'] },
   { type: 'Migration Certificate', description: 'For university transfer', requirements: ['Passed final semester'] },
   { type: 'Character Certificate', description: 'Certificate of conduct', requirements: ['Active enrolment'] }
@@ -28,6 +28,9 @@ export default function Certificates() {
   if (requests.error) return <ErrorBox message={requests.error} onRetry={requests.reload} />;
 
   const types = options.data?.length ? options.data : FALLBACK_TYPES;
+  // The server reports eligibility per type; the fallback list has none.
+  const selected = types.find((t) => t.type === form.type);
+  const blocked = selected?.eligible === false;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -93,6 +96,7 @@ export default function Certificates() {
                   <strong>{t.type}</strong>
                   <small>{t.description}</small>
                   <ul>{t.requirements.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                  {t.eligible === false && <small className="muted">Not available now: {t.reasons.join('; ')}</small>}
                 </button>
               ))}
             </div>
@@ -106,7 +110,8 @@ export default function Certificates() {
                 </select>
               </Field>
               <Field label="Purpose"><input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} placeholder="e.g. Passport application" /></Field>
-              <div className="form-actions"><button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Request certificate'}</button></div>
+              {blocked && <p className="muted">You can't request this yet: {selected.reasons.join('; ')}</p>}
+              <div className="form-actions"><button className="btn primary" disabled={busy || blocked}>{busy ? 'Submitting…' : 'Request certificate'}</button></div>
             </form>
           </Card>
         </>

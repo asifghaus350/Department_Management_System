@@ -21,7 +21,7 @@ import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import {
   assertAcademicCollege, collegeQuery, collegeIdQuery, collegeSemesterIds, sameCollege, resolveCollegeId
 } from '../middleware/collegeScope.js';
-import { recordAuthority } from '../utils/authority.js';
+import { recordAuthority, collegeOf } from '../utils/authority.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
 import { storePublication } from '../services/resultPublication.js';
@@ -1380,6 +1380,7 @@ export async function publishInternalResults(req, res) {
 export async function listHodNotices(req, res) {
   try {
     const rows = await Announcement.find({
+      collegeId: collegeIdQuery(collegeOf(req)),
       published: { $ne: false },
       $and: [
         { $or: [{ audienceScope: 'all' }, { schoolId: req.user.schoolId, departmentId: req.user.departmentId }] },
@@ -1412,6 +1413,7 @@ export async function createHodNotice(req, res) {
     }
     if (expiry && expiry <= publishDate) return res.status(400).json({ message: 'Expiry must be after publication' });
     const doc = await Announcement.create({
+      collegeId: collegeOf(req),
       title: title || 'Department notice',
       content,
       schoolId: req.user.schoolId || (await Course.findOne({ courseId: req.user.departmentId }).select('schoolId -_id').lean())?.schoolId || '',

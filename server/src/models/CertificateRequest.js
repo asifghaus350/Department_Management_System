@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 
 const certificateRequestSchema = new mongoose.Schema(
   {
+    // Owning college (the student's). Requests saved before this field existed
+    // have none and count as MAIN (collegeIdQuery matches '', null, missing).
+    collegeId: { type: String, trim: true, default: 'MAIN', index: true },
     rollno: { type: String, required: true, trim: true },
     studentName: { type: String, trim: true },
     courseId: { type: String, trim: true },
@@ -15,9 +18,10 @@ const certificateRequestSchema = new mongoose.Schema(
     purpose: { type: String, trim: true },
     status: {
       type: String,
-      enum: ['Pending', 'Approved', 'Rejected', 'Issued'],
+      enum: ['Pending', 'Approved', 'Rejected', 'Issued', 'Withdrawn'],
       default: 'Pending'
     },
+    withdrawnAt: { type: Date, default: null },
     remark: { type: String, trim: true },
     reviewedBy: { type: String, trim: true },
     reviewedAt: { type: Date },

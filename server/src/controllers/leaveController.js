@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Admin from '../models/Admin.js';
 import Student from '../models/Student.js';
@@ -68,8 +69,9 @@ export async function reviewLeave(req, res) {
     })) {
       return res.status(404).json({ message: 'Request not found' });
     }
+    if (current.status === 'Withdrawn') return res.status(409).json({ message: 'The applicant withdrew this request', code: 'WITHDRAWN' });
     const doc = await LeaveRequest.findOneAndUpdate(
-      { _id: req.params.id, ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
+      { _id: req.params.id, status: { $ne: 'Withdrawn' }, ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
       { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() },
       { new: true, runValidators: true }
     ).lean();
@@ -80,5 +82,24 @@ export async function reviewLeave(req, res) {
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review request');
+  }
+}
+
+// POST /api/leave-requests/:id/withdraw: the applicant takes back a request
+// that nobody has decided yet. Atomic on status, so it cannot race a review.
+export async function withdrawLeave(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const mine = { _id: req.params.id, applicantId: req.user.identifier, role: req.user.role };
+    const doc = await LeaveRequest.findOneAndUpdate(
+      { ...mine, status: 'Pending' },
+      { $set: { status: 'Withdrawn', withdrawnAt: new Date() } },
+      { new: true }
+    ).lean();
+    if (doc) return res.json(doc);
+    if (await LeaveRequest.exists(mine)) return res.status(409).json({ message: 'Only a pending request can be withdrawn', code: 'NOT_PENDING' });
+    res.status(404).json({ message: 'Request not found' });
+  } catch (error) {
+    sendError(res, error, 'Could not withdraw request');
   }
 }

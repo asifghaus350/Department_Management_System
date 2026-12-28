@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import api from '../../api/http';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
 import { fmtDate } from '../../utils/format';
@@ -19,9 +21,10 @@ function mondayOf(date) {
 
 const STATUS_TONE = { Cancelled: 'danger', Changed: 'warning', Rescheduled: 'warning', Moved: 'primary', Makeup: 'primary' };
 
-function Session({ s, compact }) {
+function Session({ s, compact, focusChange }) {
+  const focused = focusChange && (s.changeIds || []).includes(focusChange);
   return (
-    <div className={`sa-session ${s.status === 'Cancelled' ? 'is-cancelled' : ''} ${s.classType === 'Lab' ? 'is-lab' : ''}`}>
+    <div className={`sa-session ${s.status === 'Cancelled' ? 'is-cancelled' : ''} ${s.classType === 'Lab' ? 'is-lab' : ''} ${focused ? 'request-focused' : ''}`}>
       <div className="sa-session-head">
         <span className="sa-time">{s.time || '—'}</span>
         {s.status !== 'Scheduled' && <Badge tone={STATUS_TONE[s.status] || 'neutral'}>{s.status}</Badge>}
@@ -47,6 +50,26 @@ export default function StudentTimetable() {
   const [weekStart, setWeekStart] = useState(() => ymd(mondayOf(new Date())));
   const [view, setView] = useState('day');
   const [selected, setSelected] = useState(() => ymd(new Date()));
+  // A notification link (?change=<id>) opens the week and day of that change.
+  const [params] = useSearchParams();
+  const focusChange = params.get('change') || '';
+  const [changeNote, setChangeNote] = useState('');
+  useEffect(() => {
+    if (!focusChange) return;
+    let live = true;
+    api.get('/api/student/timetable-changes').then(({ data: rows }) => {
+      if (!live) return;
+      const change = (rows || []).find((c) => String(c._id) === focusChange);
+      if (!change) { setChangeNote('That timetable change is no longer available.'); return; }
+      const day = change.newDate || change.date;
+      if (!day) return;
+      setWeekStart(ymd(mondayOf(fromYmd(day))));
+      setSelected(day);
+      setView('day');
+      setChangeNote('');
+    }).catch(() => live && setChangeNote('Could not open that timetable change.'));
+    return () => { live = false; };
+  }, [focusChange]);
   const { data, loading, error, reload } = useFetch(`/api/student/timetable?from=${weekStart}&days=7`, {
     events: ['timetable.published', 'timetable.updated', 'timetable.cancelled', 'notice.published'],
     refetchOnFocus: true
@@ -102,6 +125,7 @@ export default function StudentTimetable() {
               <button type="button" className="btn small ghost" onClick={() => moveWeek(1)}>Next →</button>
             </div>
           </div>
+          {changeNote && <p className="muted-sm">{changeNote}</p>}
           <p className="muted-sm sa-range">
             {fmtDate(fromYmd(days[0]), { day: 'numeric', month: 'short' })} – {fmtDate(fromYmd(days[6]), { day: 'numeric', month: 'short', year: 'numeric' })}
             {changes.length ? ` · ${changes.length} change${changes.length === 1 ? '' : 's'} this week` : ''}
@@ -123,7 +147,7 @@ export default function StudentTimetable() {
               </div>
               {byDay[activeDay].length ? (
                 <div className="sa-day-list">
-                  {byDay[activeDay].map((s) => <Session key={`${s.occurrenceId || s.slotId}-${s.status}`} s={s} />)}
+                  {byDay[activeDay].map((s) => <Session key={`${s.occurrenceId || s.slotId}-${s.status}`} s={s} focusChange={focusChange} />)}
                 </div>
               ) : (
                 <Empty message={activeDay === todayDate ? 'No classes today' : 'No classes on this day'} />

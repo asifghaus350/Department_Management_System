@@ -1,4 +1,5 @@
 import fs from 'fs';
+import mongoose from 'mongoose';
 import path from 'path';
 import Admin from '../models/Admin.js';
 import Student from '../models/Student.js';
@@ -231,5 +232,24 @@ export async function reviewRequest(req, res) {
     res.json(request);
   } catch (error) {
     sendError(res, error, 'Could not review change request');
+  }
+}
+
+// POST /api/profile-requests/:id/withdraw: the requester takes back a pending
+// correction. Atomic on status, so it cannot race a review.
+export async function withdrawRequest(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const mine = { _id: req.params.id, userId: req.user.id, role: req.user.role };
+    const doc = await ProfileChangeRequest.findOneAndUpdate(
+      { ...mine, status: 'pending' },
+      { $set: { status: 'withdrawn', withdrawnAt: new Date() } },
+      { new: true }
+    ).lean();
+    if (doc) return res.json(doc);
+    if (await ProfileChangeRequest.exists(mine)) return res.status(409).json({ message: 'Only a pending request can be withdrawn', code: 'NOT_PENDING' });
+    res.status(404).json({ message: 'Request not found' });
+  } catch (error) {
+    sendError(res, error, 'Could not withdraw request');
   }
 }

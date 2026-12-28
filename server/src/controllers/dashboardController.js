@@ -44,7 +44,7 @@ export async function adminDashboard(req, res) {
         Semester.countDocuments(),
         Subject.countDocuments(),
         Timetable.countDocuments({ collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }),
-        Announcement.countDocuments(),
+        Announcement.countDocuments({ collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }),
         Assignment.countDocuments()
       ]);
     const admin = await Admin.findOne({ username: req.user.identifier })
@@ -52,7 +52,7 @@ export async function adminDashboard(req, res) {
     const [recentStudents, recentFaculty, recentAnnouncements] = await Promise.all([
       Student.find().select('rollno name courseId semesterId -_id').sort({ createdAt: -1 }).limit(5).lean(),
       Faculty.find().select('facultyId name qualification -_id').sort({ createdAt: -1 }).limit(5).lean(),
-      Announcement.find().sort({ date: -1 }).limit(5).lean()
+      Announcement.find({ collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }).sort({ date: -1 }).limit(5).lean()
     ]);
     res.json({
       stats: { students, faculty, courses, semesters, subjects, slots, announcements, assignments },
@@ -195,7 +195,7 @@ export async function hodDashboard(req, res) {
         Student.find({ courseId: departmentId, collegeId }).select('rollno name semesterId -_id').sort({ createdAt: -1 }).limit(5).lean(),
         Faculty.find({ departmentId, collegeId }).select('facultyId name qualification -_id').sort({ createdAt: -1 }).limit(5).lean(),
         Subject.find({ semesterId: { $in: semesterIds } }).lean(),
-        Event.find({ $or: [{ audience: 'all' }, { departmentId }], date: { $gte: todayDate } }).sort({ date: 1 }).limit(5).lean(),
+        Event.find({ collegeId, $or: [{ audience: 'all' }, { departmentId }], date: { $gte: todayDate } }).sort({ date: 1 }).limit(5).lean(),
         Notification.find(notificationQuery(req.user)).sort({ createdAt: -1 }).limit(6).lean(),
         LeaveRequest.find({ departmentId, status: 'Pending' }).sort({ createdAt: -1 }).limit(5).lean(),
         Student.find({ courseId: departmentId, collegeId }).select('rollno semesterId -_id').lean()
@@ -277,7 +277,7 @@ export async function deanDashboard(req, res) {
         Faculty.find().select('departmentId facultyId -_id').lean(),
         Subject.find().select('subjectId semesterId -_id').lean(),
         LeaveRequest.find({ status: 'Pending' }).sort({ createdAt: -1 }).limit(8).lean(),
-        Event.find().sort({ date: 1 }).limit(6).lean(),
+        Event.find({ collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) }).sort({ date: 1 }).limit(6).lean(),
         Notification.find(notificationQuery(req.user)).sort({ createdAt: -1 }).limit(6).lean()
       ]);
 
