@@ -1761,9 +1761,13 @@ export async function studentVisibleChanges(req, query = {}) {
     collegeId: collegeIdQuery(college),
     $and: [effectiveChangeFilter()]
   };
+  // ?id= opens one change from a notification, whatever its date: a link to a
+  // change that has already happened must still show it.
+  const byId = query.id && mongoose.isValidObjectId(String(query.id)) ? String(query.id) : '';
+  if (byId) filter._id = byId;
   const range = {};
-  if (from) range.$gte = from;
-  if (to) range.$lte = to;
+  if (from && !byId) range.$gte = from;
+  if (to && !byId) range.$lte = to;
   if (Object.keys(range).length) {
     // A rescheduled/makeup occurrence belongs to the window by its new date.
     filter.$or = [{ date: range }, { newDate: range }];

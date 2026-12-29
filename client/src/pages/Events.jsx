@@ -21,6 +21,42 @@ export default function Events() {
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
 
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const all = data || [];
+  const upcoming = all.filter((e) => new Date(e.date) >= startOfToday)
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+  const past = all.filter((e) => new Date(e.date) < startOfToday)
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  const renderEvent = (item) => {
+    const date = new Date(item.date);
+    return (
+      <Card key={item._id} className="event-card">
+        <div className="event-date">
+          <strong>{date.getDate()}</strong>
+          <small>{date.toLocaleDateString('en-US', { month: 'short' })}</small>
+        </div>
+        <div className="event-body">
+          <div className="event-head">
+            <h3>{item.title}</h3>
+            <Badge tone={item.audience === 'all' ? 'primary' : 'neutral'}>{item.audience}</Badge>
+          </div>
+          {item.description && <p>{item.description}</p>}
+          <div className="event-meta">
+            <span>◷ {item.time || 'All day'}</span>
+            <span>⌖ {item.location || '—'}</span>
+          </div>
+          {canManage && (
+            <div className="row-actions">
+              <button className="btn small ghost" onClick={() => setEditing({ ...item, date: String(item.date).slice(0, 10) })}>Edit</button>
+              <button className="btn small danger-ghost" onClick={() => setDeleting(item)}>Delete</button>
+            </div>
+          )}
+        </div>
+            </Card>
+          );
+  };
+
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -58,37 +94,17 @@ export default function Events() {
       />
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+      {/* Upcoming events first (soonest at the top); past ones below. */}
       <div className="event-grid">
-        {(data || []).map((item) => {
-          const date = new Date(item.date);
-          return (
-            <Card key={item._id} className="event-card">
-              <div className="event-date">
-                <strong>{date.getDate()}</strong>
-                <small>{date.toLocaleDateString('en-US', { month: 'short' })}</small>
-              </div>
-              <div className="event-body">
-                <div className="event-head">
-                  <h3>{item.title}</h3>
-                  <Badge tone={item.audience === 'all' ? 'primary' : 'neutral'}>{item.audience}</Badge>
-                </div>
-                {item.description && <p>{item.description}</p>}
-                <div className="event-meta">
-                  <span>◷ {item.time || 'All day'}</span>
-                  <span>⌖ {item.location || '—'}</span>
-                </div>
-                {canManage && (
-                  <div className="row-actions">
-                    <button className="btn small ghost" onClick={() => setEditing({ ...item, date: String(item.date).slice(0, 10) })}>Edit</button>
-                    <button className="btn small danger-ghost" onClick={() => setDeleting(item)}>Delete</button>
-                  </div>
-                )}
-              </div>
-            </Card>
-          );
-        })}
-        {!data?.length && <Card><p className="muted">No upcoming events.</p></Card>}
+        {upcoming.map(renderEvent)}
+        {!upcoming.length && <Card><p className="muted">No upcoming events.</p></Card>}
       </div>
+      {past.length > 0 && (
+        <>
+          <div className="pt-section-title" style={{ marginTop: 24 }}><h2>Past events</h2></div>
+          <div className="event-grid">{past.map(renderEvent)}</div>
+        </>
+      )}
 
       {editing && (
         <Modal title={editing._id ? 'Edit event' : 'Add event'} onClose={() => setEditing(null)}>

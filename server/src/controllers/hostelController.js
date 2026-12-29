@@ -86,18 +86,23 @@ export async function listAllocations(req, res) {
 
 export async function createComplaint(req, res) {
   try {
-    const { roomNo, type, description } = req.body;
+    const { type, description } = req.body;
     // Checked here so the student gets a plain message, not a database error.
     const TYPES = HostelComplaint.schema.path('type').enumValues;
     if (!String(description || '').trim()) return res.status(400).json({ message: 'Describe the problem' });
     if (String(description).length > 1000) return res.status(400).json({ message: 'Keep the description under 1000 characters' });
     if (type && !TYPES.includes(type)) return res.status(400).json({ message: `Choose a complaint type: ${TYPES.join(', ')}` });
+    // Only a resident can complain, and the room is the one allotted to them,
+    // not whatever room number was typed.
+    const allocation = await HostelAllocation.findOne({ rollno: req.user.identifier, status: 'Active', collegeId: collegeQuery(req) })
+      .select('roomNo -_id').lean();
+    if (!allocation) return res.status(403).json({ message: 'Only students with a hostel room can raise a hostel complaint', code: 'NO_HOSTEL_ROOM' });
     const student = await Student.findOne({ rollno: req.user.identifier }).select('name -_id').lean();
     const doc = await HostelComplaint.create({
       collegeId: collegeOf(req),
       rollno: req.user.identifier,
       studentName: student?.name || req.user.name,
-      roomNo: roomNo || '',
+      roomNo: allocation.roomNo,
       type: type || 'Other',
       description
     });

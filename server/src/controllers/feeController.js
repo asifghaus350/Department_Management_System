@@ -16,6 +16,7 @@ import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
+import { parseStrictDate } from '../utils/validate.js';
 
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
 const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
@@ -374,7 +375,8 @@ export async function verifyPayment(req, res) {
       decision === 'Approve'
         ? `Your payment of Rs ${doc.amount} (${doc.attemptRef || doc.reference}) is verified. Receipt ${doc.receiptNo}.`
         : `Your payment ${doc.attemptRef || doc.reference} could not be verified: ${note}`,
-      req.user.identifier, 'general', '', '', req.collegeId || req.user.collegeId);
+      req.user.identifier, 'general',
+      decision === 'Approve' ? `/student/fees?receipt=${doc._id}` : '/student/fees', String(doc._id), req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not verify payment');
@@ -404,7 +406,7 @@ export async function createAdjustment(req, res) {
     const doc = await FeeAdjustment.create({
       rollno, semesterId, type, amount, reason, reference, approvedBy: req.user.identifier
     });
-    await notify(rollno, `Fee ${type.toLowerCase()} approved`, `Rs ${amount} ${type.toLowerCase()} for ${semesterId}: ${reason}`, req.user.identifier, 'general', '', '', req.collegeId || req.user.collegeId);
+    await notify(rollno, `Fee ${type.toLowerCase()} approved`, `Rs ${amount} ${type.toLowerCase()} for ${semesterId}: ${reason}`, req.user.identifier, 'general', `/student/fees?semester=${encodeURIComponent(semesterId)}`, String(doc._id), req.collegeId || req.user.collegeId);
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not save adjustment');
@@ -451,6 +453,7 @@ export async function sendReminders(req, res) {
             + (fee.fine ? ` Includes late fine Rs ${fee.fine}.` : ''),
           audience: 'student',
           recipient: s.rollno,
+          link: '/student/fees',
           collegeId: s.collegeId || req.collegeId || req.user?.collegeId || 'MAIN',
           createdBy: req.user.identifier
         };
@@ -534,7 +537,7 @@ async function applyGatewayPayment(attemptId, payment) {
       ).lean();
       if (done) {
         const feeStudent = await Student.findOne({ rollno: done.rollno }).select('collegeId -_id').lean();
-        await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online', 'general', '', '', feeStudent?.collegeId || 'MAIN');
+        await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online', 'general', `/student/fees?receipt=${done._id}`, String(done._id), feeStudent?.collegeId || 'MAIN');
         emitSync('payment.confirmed', { users: [done.rollno], roles: ['admin', 'accounts'] },
           { resourceId: done._id, version: Date.now() });
         return done;
@@ -745,14 +748,21 @@ export async function reportOfflinePayment(req, res) {
       return res.status(400).json({ message: 'Choose how you paid (cash payments are recorded at the counter)' });
     }
     if (reference.length < 4) return res.status(400).json({ message: 'Enter the transaction / UTR / DD number' });
-    const student = await Student.findOne({ rollno: req.user.identifier }).lean();
+    const account = await buildAccount(req.user.identifier, req.collegeId);
+    const student = account?.student;
     if (!student?.semesterId) return res.status(404).json({ message: 'Student not found' });
+    // A claim is for fee that is actually due, and never more than the balance.
+    const { summary } = account;
+    if (!summary?.configured || !(summary.balance > 0)) return res.status(400).json({ message: 'No fee is due for your semester' });
+    if (amount > summary.balance) {
+      return res.status(400).json({ message: `The amount cannot be more than the balance due (Rs ${summary.balance})` });
+    }
     // A bank/UTR reference identifies one real payment. It cannot be claimed
     // again, either by the same student or by somebody else.
     const duplicate = await FeePayment.exists({ reference, status: { $in: ['Pending', 'Success'] } });
     if (duplicate) return res.status(409).json({ message: 'A payment with this reference is already recorded' });
-    const paidAt = req.body.paidOn ? new Date(req.body.paidOn) : new Date();
-    if (Number.isNaN(paidAt.getTime()) || paidAt > new Date()) return res.status(400).json({ message: 'Invalid payment date' });
+    const paidAt = req.body.paidOn ? parseStrictDate(req.body.paidOn) : new Date();
+    if (!paidAt || paidAt > new Date()) return res.status(400).json({ message: 'Invalid payment date' });
 
     const doc = await FeePayment.create({
       rollno: student.rollno,

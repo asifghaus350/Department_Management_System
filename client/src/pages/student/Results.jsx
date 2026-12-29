@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import api, { apiMessage, downloadFile } from '../../api/http';
@@ -16,6 +16,8 @@ export default function Results() {
   const [params] = useSearchParams();
   const requested = params.get('semester') || params.get('semesterId') || '';
   const [selected, setSelected] = useState(requested);
+  // Follow a new ?semesterId= when a notification is opened on this page.
+  useEffect(() => { if (requested) setSelected(requested); }, [requested]);
   const [printing, setPrinting] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [downloading, setDownloading] = useState(false);

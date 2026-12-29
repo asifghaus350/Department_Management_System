@@ -6,13 +6,6 @@ import {
   Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, Modal, PageHeader
 } from '../components/UI';
 
-const FALLBACK_TYPES = [
-  { type: 'Bonafide', description: 'Proof of enrolment', requirements: ['Active enrolment'] },
-  { type: 'Transfer Certificate', description: 'Issued when leaving', requirements: ['No dues', 'No library books'] },
-  { type: 'Migration Certificate', description: 'For university transfer', requirements: ['Passed final semester'] },
-  { type: 'Character Certificate', description: 'Certificate of conduct', requirements: ['Active enrolment'] }
-];
-
 export default function Certificates() {
   const { user } = useAuth();
   const isStudent = user.role === 'student';
@@ -27,8 +20,10 @@ export default function Certificates() {
   if (requests.loading || (isStudent && options.loading)) return <Loading />;
   if (requests.error) return <ErrorBox message={requests.error} onRetry={requests.reload} />;
 
-  const types = options.data?.length ? options.data : FALLBACK_TYPES;
-  // The server reports eligibility per type; the fallback list has none.
+  // Only the types the server offers are shown. A made-up fallback list
+  // looked usable even when the service was off and every request failed.
+  const types = options.data || [];
+  // The server reports eligibility per type.
   const selected = types.find((t) => t.type === form.type);
   const blocked = selected?.eligible === false;
 
@@ -68,7 +63,11 @@ export default function Certificates() {
       key: 'actions', label: 'Actions', render: (r) => (
         <div className="row-actions">
           {['Approved', 'Issued'].includes(r.status) && (
-            <button className="btn small primary" onClick={() => openBlob(`/api/certificates/${r._id}/print`)}>Open certificate</button>
+            <button
+              className="btn small primary"
+              onClick={() => openBlob(`/api/certificates/${r._id}/print`)
+                .catch((err) => setError(apiMessage(err, 'Could not open the certificate')))}
+            >Open certificate</button>
           )}
           {!isStudent && r.status !== 'Issued' && <button className="btn small ghost" onClick={() => setReviewing(r)}>Review</button>}
         </div>
@@ -82,7 +81,8 @@ export default function Certificates() {
       <Alert message={message} onClose={() => setMessage('')} />
       <Alert type="error" message={error} onClose={() => setError('')} />
 
-      {isStudent && (
+      {isStudent && options.error && <ErrorBox message={options.error} onRetry={options.reload} />}
+      {isStudent && !options.error && (
         <>
           <Card className="form-card" style={{ marginBottom: 16 }}>
             <div className="card-title"><h2>Available certificates</h2><span>Choose a type to apply</span></div>

@@ -84,6 +84,11 @@ export async function updateProfile(req, res) {
     const data = {};
     for (const field of allowed) {
       if (req.body[field] === undefined) continue;
+      // Profile fields are plain text. An object or array would fail the
+      // database cast and answer 500, so it is refused here.
+      if (req.body[field] !== null && typeof req.body[field] === 'object') {
+        return res.status(400).json({ message: `${field} must be text` });
+      }
       const value = typeof req.body[field] === 'string' ? req.body[field].trim() : req.body[field];
       if (field === 'alternateEmail' && value && !EMAIL_RE.test(value)) {
         return res.status(400).json({ message: 'Invalid alternate email address' });

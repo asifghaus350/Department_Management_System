@@ -111,7 +111,7 @@ export default function StudentRequests() {
       {!rows.length ? <Empty message="No requests yet" /> : (
         <div className="sp-requests">
           {rows.map((r) => (
-            <Card key={`${r.kind}-${r.id}`} className={`sp-request ${focusRef && focusRef === r.reference ? 'request-focused' : ''}`}>
+            <Card key={`${r.kind}-${r.id}`} className={`sp-request ${focusRef && (focusRef === r.reference || focusRef === r.threadRef) ? 'request-focused' : ''}`}>
               <div className="sp-request-top">
                 <strong>{r.title}</strong>
                 <Badge tone={TONE[r.status] || 'neutral'}>{r.status}</Badge>

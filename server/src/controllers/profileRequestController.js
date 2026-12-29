@@ -10,6 +10,7 @@ import Course from '../models/Course.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import { sendError } from '../utils/crud.js';
 import { recordAuthority } from '../utils/authority.js';
+import { parseStrictDate } from '../utils/validate.js';
 import { uploadDir, uploadDocuments } from '../config/upload.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
@@ -98,8 +99,9 @@ export const createRequest = [
         requestedValue = fileUrl(photo);
       }
       if (field === 'dob') {
-        const date = new Date(requestedValue);
-        if (!requestedValue || Number.isNaN(date.getTime()) || date > new Date()) {
+        // Strict: 2005-02-30 is refused, not rolled over to 2 March.
+        const date = parseStrictDate(requestedValue);
+        if (!date || date > new Date()) {
           removeUploads(req);
           return res.status(400).json({ message: 'Enter a valid date of birth' });
         }

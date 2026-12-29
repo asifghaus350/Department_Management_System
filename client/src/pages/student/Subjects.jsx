@@ -78,6 +78,15 @@ function Electives({ onChange }) {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [err, setErr] = useState('');
+  // This card loads after the page, so the page's own #hash scroll runs too
+  // early for it. Scroll here once the card is actually on screen.
+  const location = useLocation();
+  const hasGroups = Boolean(data?.groups?.length);
+  useEffect(() => {
+    if (hasGroups && location.hash === '#electives') {
+      document.getElementById('electives')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [hasGroups, location.hash]);
 
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;

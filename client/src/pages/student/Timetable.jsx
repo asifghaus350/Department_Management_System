@@ -57,7 +57,7 @@ export default function StudentTimetable() {
   useEffect(() => {
     if (!focusChange) return;
     let live = true;
-    api.get('/api/student/timetable-changes').then(({ data: rows }) => {
+    api.get('/api/student/timetable-changes', { params: { id: focusChange } }).then(({ data: rows }) => {
       if (!live) return;
       const change = (rows || []).find((c) => String(c._id) === focusChange);
       if (!change) { setChangeNote('That timetable change is no longer available.'); return; }

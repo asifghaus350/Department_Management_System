@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useFetch from '../../api/useFetch';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../../components/UI';
@@ -20,6 +20,10 @@ export default function StudentMaterials() {
   const [params] = useSearchParams();
   const [subjectId, setSubjectId] = useState(() => params.get('subjectId') || '');
   const [kind, setKind] = useState('All');
+  // A second notification opened while this page is already showing changes
+  // only the query string, so the filter follows it.
+  const linkedSubject = params.get('subjectId') || '';
+  useEffect(() => { if (linkedSubject) setSubjectId(linkedSubject); }, [linkedSubject]);
 
   if (materials.loading && !materials.data) return <Loading />;
   if (materials.error) return <ErrorBox message={materials.error} onRetry={materials.reload} />;

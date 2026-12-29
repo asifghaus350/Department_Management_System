@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { homeFor } from '../utils/roleHome';
 import api from '../api/http';
 import useFetch from '../api/useFetch';
 import { useAuth } from '../context/AuthContext';
@@ -57,12 +58,15 @@ export default function NotificationBell() {
   const markRead = async (item) => {
     buttonRef.current?.focus();
     setOpen(false);
-    if (item.read) return;
-    try {
-      await api.put(`/api/notifications/${item._id}/read`);
-      setData((current) => current.map((n) => (n._id === item._id ? { ...n, read: true } : n)));
-    } catch {
-      // ignore
+    // An already-read notification still opens its record; only the
+    // mark-as-read call is skipped.
+    if (!item.read) {
+      try {
+        await api.put(`/api/notifications/${item._id}/read`);
+        setData((current) => current.map((n) => (n._id === item._id ? { ...n, read: true } : n)));
+      } catch {
+        // ignore
+      }
     }
     // Open the exact record linked from the notification.
     if (item.link) navigate(item.link);
@@ -98,7 +102,7 @@ export default function NotificationBell() {
               <small>{new Date(item.createdAt).toLocaleDateString()}</small>
             </button>
           )) : <p className="muted popover-empty">No notifications</p>}
-          <Link to={`/${user.role}/notifications`} className="popover-link" onClick={() => setOpen(false)}>
+          <Link to={`${homeFor(user.role)}/notifications`} className="popover-link" onClick={() => setOpen(false)}>
             View all notifications
           </Link>
         </div>

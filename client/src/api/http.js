@@ -22,7 +22,11 @@ api.interceptors.response.use(
       localStorage.removeItem('dms_token');
       localStorage.removeItem('dms_user');
       window.dispatchEvent(new Event('dms:auth-changed'));
-      if (!window.location.pathname.includes('/login')) window.location.replace('/login');
+      if (!window.location.pathname.includes('/login')) {
+        // Keep the page the user was on so signing in again returns to it.
+        const { pathname, search, hash } = window.location;
+        window.location.replace(`/login?next=${encodeURIComponent(`${pathname}${search}${hash}`)}`);
+      }
     }
     return Promise.reject(error);
   }

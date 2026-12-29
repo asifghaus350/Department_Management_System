@@ -282,3 +282,58 @@ These models had **no `collegeId` field**. Each now has `collegeId` (default MAI
 ### Final verification
 - Full integration suite 704/704, unit 16/16, client build OK, `git diff --check` clean.
 - Not done: browser testing of the client changes.
+
+---
+
+## Second audit (29 Dec 2026)
+
+A second check of the whole student portal: three code-reading agents (pages ↔ APIs, links/redirects, backend scenarios) and a live smoke test (239 API calls against an isolated, dropped database). All 25 `/student/*` routes, every sidebar/dashboard/notification link and every page ↔ API call were found to exist and match. The defects below were found. **Only the Low items are fixed so far**; High and Medium are open.
+
+### Open — High
+- **HA1** `GET /api/marks` returns unpublished, withheld and pre-publication marks to the student (confirmed live).
+- **HA2** Support desk `decide` has no status check: a closed request can be decided again (duplicate `FeeAdjustment`), module decisions are overwritten, profile approval is not applied to the record, and an approved revaluation gets stuck.
+- **HA3** Leave, profile correction, fee complaint, feedback and project submission have no `collegeId`; staff of another college can see and decide them (code reading, not tested live).
+
+### Open — Medium
+- **MA1** Hostel and transport ignore "service disabled" (confirmed live: 201 on complaint and pass).
+- **MA2** Leave/OD accepts "to" before "from" and impossible dates (confirmed live).
+- **MA3** Detained / suspended / graduated students can submit exam forms.
+- **MA4** A subject notice for an elective reaches every student of the semester.
+- **MA5** Dashboard events card shows other departments' events.
+- **MA6** Placement deadline closes at 05:30 IST on the deadline day (UTC midnight).
+- **MA7** `/api/admit/me` date sheet lists papers of unpublished sessions.
+- **MA8** Dashboard result card ignores unpublished / withheld results.
+- **MA9** Another college's Exam Cell can change an admit-card correction (update runs before the college check).
+- **MA10** An approved admit-card photo correction uses the typed text, not the uploaded photo.
+- **MA11** Library shows "₹0 fine" for overdue books.
+- **MA12** Decided certificate, leave, document complaint and exam form can be decided again.
+
+### Low (fixed)
+- **LB1** Library search with `(`, `*` etc. answered 500 → the search text is escaped (`utils/validate.js` `escapeRegex`).
+- **LB2** A non-text profile field (object/array) answered 500 → 400 "must be text".
+- **LB3** A DOB correction of `2005-02-30` was stored as 2 March → strict date check (`parseStrictDate`).
+- **LB4** Offline payment claim: refused when no fee is due or the amount is more than the balance; `paidOn` is checked strictly.
+- **LB5** Hostel complaint: only a student with an active allocation can raise one, and the room comes from the allocation (typed room ignored). Hostel page shows the form only to residents. **Existing test changed:** `studentPortalSmall.int.mjs` L6 now gives its student a room before the valid complaint; its assertions are unchanged.
+- **LB6** A Pending bus pass past its end date is marked Expired when the member applies again, so it no longer blocks; a current Pending pass still blocks (409).
+- **LB7** A second identical Pending admit-card correction (same session and field) → 409 `DUPLICATE_CORRECTION`.
+- **LB8** A rejected revaluation now notifies the student (with the remark), linking to Results.
+- **LB9** Refused uploads are deleted (`middleware/discardUpload.js` on profile photo, admit correction and project submission; kept on success).
+- **LB10** Links added to fee notifications (payment verified/failed, online payment, adjustment, reminder) and to the elective decision notification.
+- **LB11** Timetable change link (`?change=`) opened after the change date said "no longer available" → `GET /api/student/timetable-changes?id=` returns that change regardless of the date window, still limited to the student's own classes.
+- **LB12 (client)** Bell: an already-read notification now still opens its record.
+- **LB13 (client)** Exams, Results and Materials follow a new `?sessionId/tab`, `?semesterId`, `?subjectId` when a notification is opened on the same page; `#electives` scrolls once the electives card loads.
+- **LB14 (client)** Login returns to the page that was asked for (protected route `state.from`, or `?next=` after an expired session); only a path inside the user's own portal is accepted (`utils/roleHome.js`).
+- **LB15 (client)** My Requests highlights a request opened by its thread reference too.
+- **LB16 (client)** Change Password has a "Back to portal" link.
+- **LB17 (client)** Events lists upcoming events first (soonest on top) and past events in a separate section.
+- **LB18 (client)** Transport shows an error when the pass list fails; Certificates shows an error when "Open certificate" fails and no longer shows a made-up list of types when the options request fails.
+- **LB19 (client)** The Exam Cell portal is `/exam-cell`, but several places built `/${role}` (`/examCell`, a blank page). Home, Login, ProtectedRoute, role switch and the bell use `homeFor(role)`; the Exam Cell portal now has the profile and notifications routes.
+- **Not changed (needs decision):** forced password change on first login. `passwordChanged` exists on the models but nothing sets it, so turning it on would force every existing account to change its password.
+- **Dropped:** the agent's "HOD attendance-correction decision has no link" pointed at `hodController.reviewCorrection`, which no route uses; the routed `hodReviewCorrection` already links.
+
+### Verification after the Low fixes
+- New `server/tests/integration/studentPortalLow.int.mjs` (11 tests, DB `dms_stulow_*`), plus an LB11 check added to `timetableChangesStep044.int.mjs`. On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) 10 of the 11 fail and the LB11 check fails; the one that passes is the "valid claim is accepted" guard.
+- Full integration: 714/716 on the last run. The 2 failures are TC53/TC59 in `academicStep047.int.mjs`: they ask for "today's" class without a date and fail on this date. Not caused by this change (they fail the same way with no changes to `server/src`).
+- One earlier run also had `realtimeSync` TEST03/TEST59 time out waiting for a socket event; the file passed 3 of 3 runs alone. Timeouts were not changed.
+- Unit 16/16, client tests 10/10, client build OK, `git diff --check` clean.
+- Not done: browser testing of the client changes.

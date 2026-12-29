@@ -4,6 +4,7 @@ import BookIssue from '../models/BookIssue.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
+import { escapeRegex } from '../utils/validate.js';
 
 // Books and issue records belong to one college. Book create/update/delete go
 // through crudHandlers, which scopes by collegeId automatically.
@@ -14,7 +15,9 @@ export async function listBooks(req, res) {
   try {
     const query = { collegeId: collegeQuery(req) };
     if (req.query.search) {
-      const text = String(req.query.search).trim();
+      // Escaped so characters such as ( or * search literally instead of
+      // making an invalid regular expression (which answered 500).
+      const text = escapeRegex(String(req.query.search).trim());
       query.$or = [
         { title: { $regex: text, $options: 'i' } },
         { author: { $regex: text, $options: 'i' } },
