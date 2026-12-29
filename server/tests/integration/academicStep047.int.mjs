@@ -1054,9 +1054,16 @@ describe('TC46-TC65 occurrence resolution, eligibility, roster and session lifec
   test('TC53 students API faculty only requires subjectId', async () => {
     let res = await call('GET', '/api/attendance/students', { token: tokens.f1 });
     assert.equal(res.status, 400, 'missing subjectId should return 400');
-    res = await call('GET', '/api/attendance/students?subjectId=DBMS', { token: tokens.f1 });
+    // A fixed day of the fixture week. Without a date the server uses today,
+    // and on the fixture Tuesday F1's DBMS class is covered by substitute F2,
+    // so the result depended on the day the suite ran.
+    res = await call('GET', `/api/attendance/students?subjectId=DBMS&date=${week.MONDAY}`, { token: tokens.f1 });
     assert.equal(res.status, 200);
     assert.ok(res.data.subject, 'subject should be present');
+    // That substitution is honoured: on its day the original faculty is refused.
+    res = await call('GET', `/api/attendance/students?subjectId=DBMS&date=${week.TUESDAY}`, { token: tokens.f1 });
+    assert.equal(res.status, 403);
+    assert.match(res.data.message, /substitute/i);
   });
 
   test('TC54 students API returns students with occurrence info and eligibility', async () => {
@@ -1089,7 +1096,8 @@ describe('TC46-TC65 occurrence resolution, eligibility, roster and session lifec
   });
 
   test('TC59 students API student statuses from draft or Attendance', async () => {
-    const res = await call('GET', '/api/attendance/students?subjectId=DBMS&section=A', { token: tokens.f1 });
+    // Fixed fixture day, not today (see TC53).
+    const res = await call('GET', `/api/attendance/students?subjectId=DBMS&section=A&date=${week.MONDAY}`, { token: tokens.f1 });
     assert.equal(res.status, 200);
     const statuses = new Set(res.data.students.map(s => s.status));
     assert.ok(statuses.size > 0);

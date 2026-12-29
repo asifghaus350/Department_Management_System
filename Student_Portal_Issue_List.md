@@ -333,7 +333,8 @@ A second check of the whole student portal: three code-reading agents (pages ↔
 
 ### Verification after the Low fixes
 - New `server/tests/integration/studentPortalLow.int.mjs` (11 tests, DB `dms_stulow_*`), plus an LB11 check added to `timetableChangesStep044.int.mjs`. On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) 10 of the 11 fail and the LB11 check fails; the one that passes is the "valid claim is accepted" guard.
-- Full integration: 714/716 on the last run. The 2 failures are TC53/TC59 in `academicStep047.int.mjs`: they ask for "today's" class without a date and fail on this date. Not caused by this change (they fail the same way with no changes to `server/src`).
+- TC53/TC59 in `academicStep047.int.mjs` failed on Tuesdays (403). They sent no date, so the server used today, and on the fixture week's Tuesday F1's DBMS class is covered by substitute F2. The 403 is correct behaviour; the tests were date-dependent. Fixed the same way as TC106/TC107 (PR #59): they now ask for `week.MONDAY` (the day TC54 already uses). TC53 also asserts that F1 gets 403 "substitute" on `week.TUESDAY`. No server code changed and no expected value was changed.
+- Full integration after that: 716/716.
 - One earlier run also had `realtimeSync` TEST03/TEST59 time out waiting for a socket event; the file passed 3 of 3 runs alone. Timeouts were not changed.
 - Unit 16/16, client tests 10/10, client build OK, `git diff --check` clean.
 - Not done: browser testing of the client changes.
