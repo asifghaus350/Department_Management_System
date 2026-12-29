@@ -103,7 +103,7 @@ export default function StudentTimetable() {
 
   return (
     <>
-      <PageHeader title="Timetable" subtitle={subtitle || 'Your classes'} action={<TimetablePdfButton />} />
+      <PageHeader title="Timetable" subtitle={subtitle || 'Your classes'} action={<TimetablePdfButton from={days[0]} to={days[6]} />} />
 
       {!published ? (
         <Card>
