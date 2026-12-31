@@ -287,12 +287,25 @@ These models had **no `collegeId` field**. Each now has `collegeId` (default MAI
 
 ## Second audit (29 Dec 2026)
 
-A second check of the whole student portal: three code-reading agents (pages ↔ APIs, links/redirects, backend scenarios) and a live smoke test (239 API calls against an isolated, dropped database). All 25 `/student/*` routes, every sidebar/dashboard/notification link and every page ↔ API call were found to exist and match. The defects below were found. **Only the Low items are fixed so far**; High and Medium are open.
+A second check of the whole student portal: three code-reading agents (pages ↔ APIs, links/redirects, backend scenarios) and a live smoke test (239 API calls against an isolated, dropped database). All 25 `/student/*` routes, every sidebar/dashboard/notification link and every page ↔ API call were found to exist and match. The defects below were found. Low and High items are fixed; Medium items are open.
 
-### Open — High
-- **HA1** `GET /api/marks` returns unpublished, withheld and pre-publication marks to the student (confirmed live).
-- **HA2** Support desk `decide` has no status check: a closed request can be decided again (duplicate `FeeAdjustment`), module decisions are overwritten, profile approval is not applied to the record, and an approved revaluation gets stuck.
-- **HA3** Leave, profile correction, fee complaint, feedback and project submission have no `collegeId`; staff of another college can see and decide them (code reading, not tested live).
+### High (fixed)
+- **HA1** `GET /api/marks` for a student now returns only the published result (the same source as the Results page): rows of published `ResultPublication`s, without withheld rows and without final-scope rows that still have no external marks. Raw `Marks` rows (unpublished externals, grades, withheld) are never sent to a student. Staff are unchanged.
+- **HA2** Support desk `decide`:
+  - A closed request (Resolved/Rejected) returns 409 `ALREADY_DECIDED`. The row is closed atomically, so of two simultaneous decisions only one wins.
+  - Every source is changed only while it is still open (fee: Open/In review; profile: pending; admit card: Pending; revaluation: Pending/Under Review). A decision already taken in its own module is not overwritten.
+  - A refund/concession is created only when this decision actually closed the fee complaint.
+  - An approved profile correction is written to the account, through the same helper as the Department Office review (`applyCorrection`).
+  - An approved admit-card correction follows the Exam Cell path (`completeAdmitCorrection`): the card is corrected and reissued, and the student is told.
+  - **Decision taken:** a revaluation cannot be **approved** from the support desk (409 `USE_EXAM_CELL_REVIEW`), because approval needs the revised marks entered in the Exam Cell revaluation review. It can be rejected here, and the student is notified.
+- **HA3** Leave, profile correction, fee complaint, feedback, project and project submission now store `collegeId`, stamped on create from the person's college.
+  - Staff lists, reviews, responses, routing and the enrolment "profile corrections" list/verify (found during the fix) are limited to the caller's college. Another college's record answers 404.
+  - Older records saved without a college are matched through the person they belong to (`requestCollegeFilter` in `middleware/collegeScope.js`), not assumed to be MAIN. So a non-MAIN college keeps seeing its own older requests, and MAIN does not see another college's.
+  - Projects: the guide and every team member must be of the caller's college. A project ID used by another college returns 409 `PROJECT_ID_TAKEN`. A faculty member reviews only submissions of projects they guide; an HOD only their department's.
+  - Faculty lists for feedback (admin/HOD) are limited to the college.
+- **Existing test changed:** `enrolmentRecords.int.mjs`: its two students are in a COL-ENR batch but had no `collegeId`, so they defaulted to MAIN, and the COL-ENR admin could decide their correction only because reviews had no college check. The fixture now gives them `collegeId: 'COL-ENR'`. No assertion changed.
+- **Tests:** new `server/tests/integration/studentPortalHigh.int.mjs` (12 tests, DB `dms_stuhigh_*`). On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) all 12 fail.
+- **Verification:** full integration 728/728 on two runs, unit 16/16, client build OK, `git diff --check` clean. Not done: browser testing.
 
 ### Open — Medium
 - **MA1** Hostel and transport ignore "service disabled" (confirmed live: 201 on complaint and pass).

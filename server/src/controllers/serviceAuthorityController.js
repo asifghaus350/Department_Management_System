@@ -10,7 +10,7 @@ import { getSettings, updateSettings, EDITABLE } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
 import Student from '../models/Student.js';
 import Semester from '../models/Semester.js';
-import { collegeIdQuery } from '../middleware/collegeScope.js';
+import { collegeIdQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
 
 // Semesters of the student's own programme and the published exam sessions of
 // those semesters: the only values a document complaint may refer to.
@@ -114,7 +114,8 @@ export async function updateFeeSettings(req, res) {
 
 export async function feeComplaintQueue(req, res) {
   try {
-    const query = {};
+    // Accounts sees only its own college's complaints (HA3).
+    const query = await requestCollegeFilter(req, 'rollno');
     if (req.query.queue) query.queue = req.query.queue;
     if (req.query.status) query.status = req.query.status;
     const rows = await FeeComplaint.find(query).sort({ createdAt: -1 }).lean();
@@ -141,13 +142,15 @@ export async function routeFeeComplaint(req, res) {
     patch.status = req.body.status || 'In review';
     // A routed complaint can only be moved while it is still open; a closed
     // complaint must not be silently reopened by re-routing it.
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found' });
+    const inCollege = { _id: req.params.id, ...await requestCollegeFilter(req, 'rollno') };
     const doc = await FeeComplaint.findOneAndUpdate(
-      { _id: req.params.id, status: { $in: ['Open', 'In review'] } },
+      { ...inCollege, status: { $in: ['Open', 'In review'] } },
       { $set: patch },
       { new: true, runValidators: true }
     ).lean();
     if (!doc) {
-      const exists = await FeeComplaint.exists({ _id: req.params.id });
+      const exists = await FeeComplaint.exists(inCollege);
       return res.status(exists ? 409 : 404).json({
         message: exists ? 'This complaint is already closed' : 'Complaint not found'
       });

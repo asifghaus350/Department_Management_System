@@ -639,33 +639,39 @@ export async function reviewCorrection(req, res) {
     const correctionSession = await ExamSession.findOne({ sessionId: doc.sessionId }).lean();
     await assertAcademicCollege(req, 'semester', correctionSession?.semesterId || '', 'Exam session');
     await assertAcademicCollege(req, 'student', doc.rollno, 'Student');
-
-    if (status === 'Approved') {
-      const card = await AdmitCard.findOne({ rollno: doc.rollno, sessionId: doc.sessionId }).sort({ version: -1 }).lean();
-      if (card?.snapshot && Object.keys(card.snapshot).length) {
-        const key = {
-          Name: 'name', Photo: 'photo', 'Enrolment number': 'enrollmentNo',
-          Programme: 'programme', Semester: 'semester', Centre: 'centre'
-        }[doc.field];
-        if (key) {
-          card.snapshot[key] = doc.requestedValue || card.snapshot[key];
-          await AdmitCard.updateOne({ _id: card._id }, { $set: { snapshot: card.snapshot } });
-          await reissueInternal(card, req.user.identifier);
-        }
-      }
-    }
-    await notify(
-      doc.rollno,
-      `Admit card correction ${status.toLowerCase()}`,
-      `Your ${doc.field.toLowerCase()} correction (${doc.reference}) was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
-      `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=requests`,
-      'general',
-      req.collegeId || req.user?.collegeId || 'MAIN'
-    );
+    await completeAdmitCorrection(doc, status, req);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review correction request');
   }
+}
+
+// What follows a decided admit-card correction: an approved one is written to
+// the card, which is reissued; the student is told either way. Used by the
+// Exam Cell review and by the support desk.
+export async function completeAdmitCorrection(doc, status, req) {
+  if (status === 'Approved') {
+    const card = await AdmitCard.findOne({ rollno: doc.rollno, sessionId: doc.sessionId }).sort({ version: -1 }).lean();
+    if (card?.snapshot && Object.keys(card.snapshot).length) {
+      const key = {
+        Name: 'name', Photo: 'photo', 'Enrolment number': 'enrollmentNo',
+        Programme: 'programme', Semester: 'semester', Centre: 'centre'
+      }[doc.field];
+      if (key) {
+        card.snapshot[key] = doc.requestedValue || card.snapshot[key];
+        await AdmitCard.updateOne({ _id: card._id }, { $set: { snapshot: card.snapshot } });
+        await reissueInternal(card, req.user.identifier);
+      }
+    }
+  }
+  await notify(
+    doc.rollno,
+    `Admit card correction ${status.toLowerCase()}`,
+    `Your ${doc.field.toLowerCase()} correction (${doc.reference}) was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
+    `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}&tab=requests`,
+    'general',
+    req.collegeId || req.user?.collegeId || 'MAIN'
+  );
 }
 
 async function reissueInternal(card, actor) {

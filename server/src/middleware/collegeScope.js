@@ -2,6 +2,10 @@ import Course from '../models/Course.js';
 import Semester from '../models/Semester.js';
 import Subject from '../models/Subject.js';
 import Student from '../models/Student.js';
+import Faculty from '../models/Faculty.js';
+import Hod from '../models/Hod.js';
+import Dean from '../models/Dean.js';
+import Admin from '../models/Admin.js';
 
 // Legacy records created before collegeId existed belong to the founding MAIN
 // college. MAIN is a normal isolated college: it never grants access to another
@@ -115,4 +119,31 @@ export async function assertAcademicCollege(req, kind, identifier, label = kind)
     throw Object.assign(new Error(`${label} not found`), { status: 404 });
   }
   return college;
+}
+
+const PEOPLE = {
+  student: [Student, 'rollno'],
+  faculty: [Faculty, 'facultyId'],
+  hod: [Hod, 'hodId'],
+  dean: [Dean, 'deanId'],
+  admin: [Admin, 'username']
+};
+
+// Identifiers of the people (students, staff) who belong to a college.
+export async function collegePeople(collegeId, kinds = ['student']) {
+  const college = collegeIdQuery(collegeId);
+  const lists = await Promise.all(kinds.filter((k) => PEOPLE[k])
+    .map((k) => PEOPLE[k][0].distinct(PEOPLE[k][1], { collegeId: college })));
+  return [...new Set(lists.flat().filter(Boolean))];
+}
+
+// Filter for a request collection that stores its college (collegeId) but has
+// older records saved before it did. A stored college must be the caller's;
+// a record without one is matched through the person it belongs to (`field`
+// holds that person's identifier). So a college keeps seeing its own older
+// requests and never sees another college's.
+export async function requestCollegeFilter(req, field, kinds = ['student']) {
+  const id = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
+  const people = await collegePeople(id, kinds);
+  return { $or: [{ collegeId: id }, { collegeId: { $in: ['', null] }, [field]: { $in: people } }] };
 }

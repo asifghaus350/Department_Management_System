@@ -6,6 +6,7 @@ import Semester from '../models/Semester.js';
 import Subject from '../models/Subject.js';
 import Marks from '../models/Marks.js';
 import MarkSheet from '../models/MarkSheet.js';
+import ResultPublication from '../models/ResultPublication.js';
 import AcademicSession from '../models/AcademicSession.js';
 import Course from '../models/Course.js';
 import mongoose from 'mongoose';
@@ -274,12 +275,46 @@ export async function bulkMarks(req, res) {
   }
 }
 
+// A student's marks come only from the published result (the same source as
+// the Results page). Raw Marks rows can hold external marks, grades and
+// withheld results that are not published yet, so they are never sent to a
+// student. Withheld and still-pending rows of a publication are left out.
+async function publishedMarksFor(rollno, subjectId) {
+  const publications = await ResultPublication.find({ 'rows.rollno': rollno, published: { $ne: false } })
+    .sort({ semesterId: 1 }).lean();
+  return publications.flatMap((p) => (p.rows || [])
+    .filter((r) => r?.rollno === rollno && (!subjectId || r.subjectId === subjectId))
+    .filter((r) => !/withheld|^pending/i.test(String(r.status || '')))
+    // Same rule as the Results page: a final-scope row without external marks
+    // is still pending (a legacy marks-only row is complete).
+    .filter((r) => {
+      const legacy = r.totalMarks === undefined && r.marks !== undefined && r.marks !== null;
+      const external = r.externalMarks ?? r.external;
+      return legacy || p.scope !== 'final' || r.absent || (external !== undefined && external !== null);
+    })
+    .map((r) => ({
+      rollno,
+      semesterId: p.semesterId,
+      subjectId: r.subjectId,
+      scope: p.scope,
+      totalMarks: r.totalMarks ?? r.marks ?? null,
+      maxMarks: r.maxMarks ?? r.max ?? null,
+      percentage: r.percentage ?? null,
+      grade: r.grade || '',
+      absent: Boolean(r.absent),
+      status: 'Published',
+      publishedAt: p.publishedAt
+    })));
+}
+
 export async function listMarks(req, res) {
   try {
+    if (req.user.role === 'student') {
+      const subjectId = req.query.subjectId ? String(req.query.subjectId) : '';
+      return res.json(await publishedMarksFor(req.user.identifier, subjectId));
+    }
     const query = {};
     if (req.query.rollno) query.rollno = String(req.query.rollno);
-    // A student only ever sees their own marks, whatever rollno is asked for.
-    if (req.user.role === 'student') query.rollno = req.user.identifier;
     if (req.query.subjectId) query.subjectId = req.query.subjectId;
     if (req.query.session) query.session = req.query.session;
     const rows = await Marks.find(query).sort({ createdAt: -1 }).limit(2000).lean();

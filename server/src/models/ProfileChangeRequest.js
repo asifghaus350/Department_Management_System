@@ -12,6 +12,10 @@ const documentSchema = new mongoose.Schema(
 
 const profileChangeRequestSchema = new mongoose.Schema(
   {
+    // The college the record belongs to (second audit, HA3), stamped when it
+    // is created. Older records have none; they are matched through the
+    // person they belong to (requestCollegeFilter), not assumed to be MAIN.
+    collegeId: { type: String, trim: true, index: true },
     reference: { type: String, trim: true, index: true },
     userId: { type: mongoose.Schema.Types.ObjectId, required: true },
     role: { type: String, required: true },

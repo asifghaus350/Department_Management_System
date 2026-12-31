@@ -3,6 +3,10 @@ import mongoose from 'mongoose';
 // A team's submission against a project milestone, with guide feedback.
 const projectSubmissionSchema = new mongoose.Schema(
   {
+    // The college the record belongs to (second audit, HA3), stamped when it
+    // is created. Older records have none; they are matched through the
+    // person they belong to (requestCollegeFilter), not assumed to be MAIN.
+    collegeId: { type: String, trim: true, index: true },
     projectId: { type: String, required: true, trim: true },
     milestoneTitle: { type: String, required: true, trim: true },
     team: { type: [String], default: [] },

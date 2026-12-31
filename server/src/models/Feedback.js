@@ -2,6 +2,10 @@ import mongoose from 'mongoose';
 
 const feedbackSchema = new mongoose.Schema(
   {
+    // The college the record belongs to (second audit, HA3), stamped when it
+    // is created. Older records have none; they are matched through the
+    // person they belong to (requestCollegeFilter), not assumed to be MAIN.
+    collegeId: { type: String, trim: true, index: true },
     studentRollno: { type: String, required: true, trim: true },
     studentName: { type: String, trim: true },
     facultyId: { type: String, required: true, trim: true },

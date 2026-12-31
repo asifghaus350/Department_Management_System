@@ -12,6 +12,10 @@ const milestoneSchema = new mongoose.Schema(
 // A project assigned to a student team with a faculty guide and milestones.
 const projectSchema = new mongoose.Schema(
   {
+    // The college the record belongs to (second audit, HA3), stamped when it
+    // is created. Older records have none; they are matched through the
+    // person they belong to (requestCollegeFilter), not assumed to be MAIN.
+    collegeId: { type: String, trim: true, index: true },
     projectId: { type: String, required: true, trim: true, unique: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, trim: true, default: '' },

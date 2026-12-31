@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import Student from '../models/Student.js';
 import Course from '../models/Course.js';
@@ -12,6 +13,7 @@ import FeePayment from '../models/FeePayment.js';
 import AdmitCard from '../models/AdmitCard.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
+import { requestCollegeFilter } from '../middleware/collegeScope.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 
@@ -363,9 +365,12 @@ export async function applyPromotion(req, res) {
 }
 
 /** Official profile correction: current/proposed value, reason, evidence. */
+// Profile corrections of this college's students and staff only (HA3).
+const correctionScope = (req) => requestCollegeFilter(req, 'identifier', ['student', 'faculty', 'hod', 'dean', 'admin']);
+
 export async function profileCorrections(req, res) {
   try {
-    const query = {};
+    const query = await correctionScope(req);
     if (req.query.status) query.status = req.query.status;
     const rows = await ProfileChangeRequest.find(query).sort({ createdAt: -1 }).lean();
     res.json(rows.map((row) => ({
@@ -383,7 +388,8 @@ export async function profileCorrections(req, res) {
 /** Verification step before the authorised decision (existing review endpoint). */
 export async function verifyProfileCorrection(req, res) {
   try {
-    const doc = await ProfileChangeRequest.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Correction request not found' });
+    const doc = await ProfileChangeRequest.findOne({ _id: req.params.id, ...await correctionScope(req) });
     if (!doc) return res.status(404).json({ message: 'Correction request not found' });
     if (doc.status !== 'pending') return res.status(409).json({ message: 'This request is already decided' });
     doc.verifiedBy = req.user.identifier;

@@ -6,7 +6,7 @@ import FacultySubject from '../models/FacultySubject.js';
 import { activeOn } from '../services/assignmentScope.js';
 import { sendError } from '../utils/crud.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
-import { collegeIdQuery, collegeOwns } from '../middleware/collegeScope.js';
+import { collegeIdQuery, collegeOwns, collegeQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
 
 // Faculty who teach this student now: an Approved, currently effective
 // allocation for one of the student's enrolled subjects, in the student's
@@ -73,6 +73,7 @@ export async function saveFeedback(req, res) {
         $set: {
           studentRollno: req.user.identifier,
           studentName: student?.name || req.user.name,
+          collegeId: student?.collegeId || req.collegeId || 'MAIN',
           facultyId,
           facultyName: faculty.name,
           subjectId: subjectId || '',
@@ -92,7 +93,8 @@ export async function saveFeedback(req, res) {
 export async function facultyForFeedback(req, res) {
   try {
     if (req.user.role === 'student') return res.json((await teachersOf(req.user.identifier)).teachers);
-    const query = req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {};
+    // Staff only see faculty of their own college (HA3).
+    const query = { collegeId: collegeQuery(req), ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) };
     res.json(await Faculty.find(query).select('facultyId name departmentId -_id').sort({ name: 1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch faculty list');
@@ -101,11 +103,13 @@ export async function facultyForFeedback(req, res) {
 
 export async function listFeedback(req, res) {
   try {
-    const query = {};
+    // Everyone but the student who wrote it sees only their own college's
+    // feedback (HA3); faculty and HOD keep their narrower rules on top.
+    const query = req.user.role === 'student' ? {} : await requestCollegeFilter(req, 'studentRollno');
     if (req.user.role === 'student') query.studentRollno = req.user.identifier;
     else if (req.user.role === 'faculty') query.facultyId = req.user.identifier;
     else if (req.user.role === 'hod') {
-      const faculty = await Faculty.find({ departmentId: req.user.departmentId }).select('facultyId -_id').lean();
+      const faculty = await Faculty.find({ departmentId: req.user.departmentId, collegeId: collegeQuery(req) }).select('facultyId -_id').lean();
       query.facultyId = { $in: faculty.map((f) => f.facultyId) };
     }
     res.json(await Feedback.find(query).sort({ createdAt: -1 }).lean());
@@ -116,10 +120,10 @@ export async function listFeedback(req, res) {
 
 export async function feedbackSummary(req, res) {
   try {
-    const query = {};
+    const query = await requestCollegeFilter(req, 'studentRollno');
     if (req.user.role === 'faculty') query.facultyId = req.user.identifier;
     else if (req.user.role === 'hod') {
-      const faculty = await Faculty.find({ departmentId: req.user.departmentId }).select('facultyId -_id').lean();
+      const faculty = await Faculty.find({ departmentId: req.user.departmentId, collegeId: collegeQuery(req) }).select('facultyId -_id').lean();
       query.facultyId = { $in: faculty.map((f) => f.facultyId) };
     }
     const rows = await Feedback.find(query).lean();

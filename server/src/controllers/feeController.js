@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
 import FeeStructure, { FEE_CATEGORIES } from '../models/FeeStructure.js';
 import FeePayment, { PAYMENT_MODES } from '../models/FeePayment.js';
 import FeeAdjustment, { ADJUSTMENT_TYPES } from '../models/FeeAdjustment.js';
@@ -812,9 +812,10 @@ export async function createComplaint(req, res) {
       }).lean();
       if (open) return res.status(409).json({ message: `Complaint ${open.reference} is already open for this reference`, complaint: open });
     }
-    const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId -_id').lean();
+    const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId collegeId -_id').lean();
     const doc = await FeeComplaint.create({
       reference: `FC-${Date.now().toString(36).toUpperCase()}`,
+      collegeId: student?.collegeId || req.collegeId || 'MAIN',
       rollno: req.user.identifier,
       semesterId: payment?.semesterId || student?.semesterId || '',
       paymentId: payment?._id || null,
@@ -831,7 +832,8 @@ export async function createComplaint(req, res) {
 // GET /api/fees/complaints — student: own; admin: all (?status=)
 export async function listComplaints(req, res) {
   try {
-    const query = req.user.role === 'student' ? { rollno: req.user.identifier } : {};
+    // Staff see only their own college's complaints (HA3).
+    const query = req.user.role === 'student' ? { rollno: req.user.identifier } : await requestCollegeFilter(req, 'rollno');
     if (req.user.role !== 'student' && req.query.status) query.status = req.query.status;
     const rows = await FeeComplaint.find(query).sort({ createdAt: -1 }).limit(500).lean();
     if (req.user.role === 'student') return res.json(rows);
@@ -862,12 +864,17 @@ export async function respondComplaint(req, res) {
     const response = String(req.body.response || '').trim();
     if (!['In review', 'Resolved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
     if (status !== 'In review' && response.length < 3) return res.status(400).json({ message: 'Write a reply for the student' });
+    const inCollege = { _id: req.params.id, ...await requestCollegeFilter(req, 'rollno') };
     const doc = await FeeComplaint.findOneAndUpdate(
-      { _id: req.params.id, status: { $in: ['Open', 'In review'] } },
+      { ...inCollege, status: { $in: ['Open', 'In review'] } },
       { $set: { status, response, handledBy: req.user.identifier, handledAt: new Date() } },
       { new: true }
     ).lean();
-    if (!doc) return res.status(409).json({ message: 'This complaint is already closed' });
+    if (!doc) {
+      // Another college's complaint is "not found"; one of ours is closed.
+      if (!await FeeComplaint.exists(inCollege)) return res.status(404).json({ message: 'Complaint not found' });
+      return res.status(409).json({ message: 'This complaint is already closed' });
+    }
     await notify(doc.rollno, `Fee complaint ${status.toLowerCase()}`, `${doc.reference}: ${response || 'Accounts Office is looking into it.'}`, req.user.identifier, 'request', `/student/requests?ref=${encodeURIComponent(doc.reference)}`, doc.reference, req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {
