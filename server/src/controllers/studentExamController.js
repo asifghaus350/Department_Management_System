@@ -9,7 +9,7 @@ import Notification from '../models/Notification.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { getSettings } from '../utils/settings.js';
 import { sendError } from '../utils/crud.js';
-import { loadStudent, studentSemesters } from './studentPortalController.js';
+import { loadStudent, studentSemesters, BLOCKED_STATUSES } from './studentPortalController.js';
 import { eligibilityFor } from './admitController.js';
 
 const CORRECTION_FIELDS = ['Name', 'Photo', 'Roll number', 'Enrolment number', 'Programme', 'Semester', 'Papers', 'Centre'];
@@ -306,6 +306,11 @@ export async function submitRegistration(req, res) {
     }
     const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
+    // A suspended, detained, withdrawn or graduated student cannot register
+    // for an examination (MA3), the same rule the elective selection uses.
+    if (BLOCKED_STATUSES.includes(student.enrolmentStatus)) {
+      return res.status(403).json({ message: `Exam registration is not open to a ${student.enrolmentStatus.toLowerCase()} student`, code: 'ENROLMENT_BLOCKED' });
+    }
     const settings = await getSettings();
     const session = await ExamSession.findOne({ sessionId, active: true }).lean();
     if (!session) return res.status(404).json({ message: 'Exam session not found' });
@@ -394,6 +399,13 @@ export async function raiseAdmitCorrection(req, res) {
     if (pending) {
       return res.status(409).json({ message: `Your ${field.toLowerCase()} correction ${pending.reference} is already with the Exam Cell`, code: 'DUPLICATE_CORRECTION' });
     }
+    // A new photo is sent as the uploaded image, not typed (MA10).
+    if (field === 'Photo' && !(req.file && /^image\/(jpeg|png)$/.test(req.file.mimetype))) {
+      return res.status(400).json({ message: 'Upload the new photo as a JPG or PNG file', code: 'PHOTO_REQUIRED' });
+    }
+    if (field !== 'Photo' && !String(requestedValue || '').trim()) {
+      return res.status(400).json({ message: 'Enter the correct value' });
+    }
     const card = await AdmitCard.findOne({ rollno: student.rollno, sessionId }).sort({ version: -1 }).lean();
 
     const doc = await AdmitCardCorrection.create({
@@ -404,7 +416,7 @@ export async function raiseAdmitCorrection(req, res) {
       reference: `ADC-${Date.now().toString().slice(-8)}-${Math.floor(Math.random() * 90 + 10)}`,
       field,
       currentValue: String(currentValue || ''),
-      requestedValue: String(requestedValue || ''),
+      requestedValue: field === 'Photo' ? 'New photo (uploaded)' : String(requestedValue || ''),
       reason: String(reason).trim(),
       document: req.file ? `/uploads/${req.file.filename}` : '',
       status: 'Pending'

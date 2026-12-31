@@ -15,6 +15,19 @@ import { collegeIdQuery, collegeQuery, requestCollegeFilter } from '../middlewar
 import { collegeOf } from '../utils/authority.js';
 import { certificateBlockers } from './certificateController.js';
 import { sendError } from '../utils/crud.js';
+import { academicDateKey } from '../services/academicOccurrence.js';
+import { lateFine } from './libraryController.js';
+
+// A deadline given as a date ("2027-01-10", saved as UTC midnight) means the
+// whole of that day in the college's time zone, not 05:30 IST on it (MA6). A
+// deadline saved with a real time of day is kept to that exact moment.
+export function deadlinePassed(deadline, settings, now = new Date()) {
+  const due = new Date(deadline);
+  if (Number.isNaN(due.getTime())) return true;
+  const wholeDay = due.getUTCHours() === 0 && due.getUTCMinutes() === 0 && due.getUTCSeconds() === 0 && due.getUTCMilliseconds() === 0;
+  if (!wholeDay) return due < now;
+  return academicDateKey(now, settings?.academicTimezone || '') > due.toISOString().slice(0, 10);
+}
 
 const isId = (id) => mongoose.isValidObjectId(id);
 
@@ -42,8 +55,13 @@ export async function myLibrary(req, res) {
     const enriched = rows.map((r) => {
       const overdue = r.status === 'Issued' && new Date(r.dueDate) < now;
       const daysLeft = r.status === 'Issued' ? Math.ceil((new Date(r.dueDate) - now) / 86400000) : null;
+      // While the book is out, the fine is what returning it now would cost
+      // (MA11); a returned book keeps the fine charged on return.
+      const accrued = overdue ? lateFine(r.dueDate, now) : null;
       return {
         ...r,
+        fine: accrued ? accrued.fine : (r.fine || 0),
+        lateDays: accrued ? accrued.lateDays : 0,
         overdue,
         daysLeft,
         returnRequested: r.status === 'Issued' && Boolean(r.returnRequestedAt),
@@ -56,7 +74,8 @@ export async function myLibrary(req, res) {
       summary: {
         issued: enriched.filter((r) => r.status === 'Issued').length,
         overdue: enriched.filter((r) => r.overdue).length,
-        returned: enriched.filter((r) => r.status === 'Returned').length
+        returned: enriched.filter((r) => r.status === 'Returned').length,
+        fine: enriched.reduce((n, r) => n + (r.fine || 0), 0)
       }
     });
   } catch (error) {
@@ -165,12 +184,10 @@ export async function myPlacements(req, res) {
     const applications = await PlacementApplication.find({ rollno: student.rollno }).lean();
     const appMap = Object.fromEntries(applications.map((a) => [a.driveId, a]));
     const now = new Date();
-    const rows = eligible.map((d) => ({
-      ...d,
-      application: appMap[d.driveId] || null,
-      deadlinePassed: new Date(d.applicationDeadline) < now,
-      canApply: new Date(d.applicationDeadline) >= now && !appMap[d.driveId]
-    }));
+    const rows = eligible.map((d) => {
+      const passed = deadlinePassed(d.applicationDeadline, settings, now);
+      return { ...d, application: appMap[d.driveId] || null, deadlinePassed: passed, canApply: !passed && !appMap[d.driveId] };
+    });
     res.json({ rows, student: { rollno: student.rollno, name: student.name, percentage: student.percentage || 0 } });
   } catch (error) {
     sendError(res, error, 'Could not load placement drives');
@@ -187,7 +204,7 @@ export async function applyToDrive(req, res) {
     const drive = await PlacementDrive.findOne({ driveId: req.params.driveId, status: 'Published', collegeId: collegeIdQuery(student.collegeId) }).lean();
     if (!drive) return res.status(404).json({ message: 'Drive not found' });
     if (!(await eligibleForDrive(student, drive))) return res.status(403).json({ message: 'You are not eligible for this drive' });
-    if (new Date(drive.applicationDeadline) < new Date()) return res.status(400).json({ message: 'The application deadline has passed' });
+    if (deadlinePassed(drive.applicationDeadline, settings)) return res.status(400).json({ message: 'The application deadline has passed' });
 
     const existing = await PlacementApplication.findOne({ driveId: drive.driveId, rollno: student.rollno });
     if (existing) return res.status(409).json({ message: 'You have already applied to this drive' });

@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
+import { getSettings } from '../utils/settings.js';
 
 // Buses and passes belong to one college: a member can only book a bus of
 // their own college, and the office only sees and decides its own passes.
@@ -23,6 +24,9 @@ export async function listBuses(req, res) {
 
 export async function applyPass(req, res) {
   try {
+    // A disabled service is hidden in the portal; the API refuses it too.
+    const settings = await getSettings();
+    if (settings.services?.transport !== true) return res.status(403).json({ message: 'Transport service is not enabled', code: 'SERVICE_DISABLED' });
     const { busNo, startDate, endDate } = req.body;
     if (!busNo || !endDate) return res.status(400).json({ message: 'busNo and endDate are required' });
     const bus = await Bus.findOne({ busNo, collegeId: collegeQuery(req) }).lean();

@@ -1,10 +1,10 @@
 import Student from '../models/Student.js';
-import Subject from '../models/Subject.js';
 import Attendance from '../models/Attendance.js';
 import Exam from '../models/Exam.js';
 import AdmitOverride from '../models/AdmitOverride.js';
 import { attendanceFor } from '../utils/attendancePolicy.js';
-import { enrolledSubjectsFor } from '../utils/enrolment.js';
+import { enrolledSubjectsFor, enrolledSubjects } from '../utils/enrolment.js';
+import { studentExamVisibility } from './studentExamController.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings, updateSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
@@ -145,8 +145,12 @@ export async function myAdmitCard(req, res) {
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
     const [status] = await eligibilityFor([student], settings, resolveCollegeId(req.collegeId ?? req.user?.collegeId));
-    const subjects = await Subject.find({ semesterId: student.semesterId }).lean();
-    const exams = await Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) } }).sort({ date: 1 }).lean();
+    // Only papers of the student's own subjects (approved electives, not the
+    // whole elective list) and only of exam sessions whose date sheet is
+    // published, the same rule as the Exams page (MA7).
+    const subjects = await enrolledSubjects(student);
+    const { filter: visiblePapers } = await studentExamVisibility(student);
+    const exams = await Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) }, ...visiblePapers }).sort({ date: 1 }).lean();
     const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
     const released = !settings.admitReleaseDate || new Date(settings.admitReleaseDate) <= new Date();
 

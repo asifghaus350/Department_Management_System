@@ -115,12 +115,20 @@ export async function reviewCertificateRequest(req, res) {
         .select('courseId -_id').lean();
       if (!course) return res.status(404).json({ message: 'Request not found' });
     }
+    // A decision is final (MA12): Pending can be approved, rejected or issued;
+    // Approved can only move on to Issued; Rejected and Issued are closed.
+    // The current status is part of the update, so two reviewers cannot both win.
+    const FROM = { Approved: ['Pending'], Rejected: ['Pending'], Issued: ['Pending', 'Approved'] };
+    if (!FROM[status].includes(doc.status)) {
+      return res.status(409).json({ message: `This request is already ${doc.status.toLowerCase()}`, code: 'ALREADY_DECIDED' });
+    }
     const data = { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() };
     if (status === 'Issued') data.issuedAt = new Date();
-    const updated = await CertificateRequest.findOneAndUpdate({ _id: doc._id, collegeId: collegeQuery(req) }, data, {
+    const updated = await CertificateRequest.findOneAndUpdate({ _id: doc._id, collegeId: collegeQuery(req), status: doc.status }, data, {
       new: true,
       runValidators: true
     }).lean();
+    if (!updated) return res.status(409).json({ message: 'This request was decided meanwhile', code: 'ALREADY_DECIDED' });
     res.json(updated);
   } catch (error) {
     sendError(res, error, 'Could not review certificate request');

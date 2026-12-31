@@ -287,7 +287,7 @@ These models had **no `collegeId` field**. Each now has `collegeId` (default MAI
 
 ## Second audit (29 Dec 2026)
 
-A second check of the whole student portal: three code-reading agents (pages ↔ APIs, links/redirects, backend scenarios) and a live smoke test (239 API calls against an isolated, dropped database). All 25 `/student/*` routes, every sidebar/dashboard/notification link and every page ↔ API call were found to exist and match. The defects below were found. Low and High items are fixed; Medium items are open.
+A second check of the whole student portal: three code-reading agents (pages ↔ APIs, links/redirects, backend scenarios) and a live smoke test (239 API calls against an isolated, dropped database). All 25 `/student/*` routes, every sidebar/dashboard/notification link and every page ↔ API call were found to exist and match. The defects below were found. Low, High and Medium items are all fixed.
 
 ### High (fixed)
 - **HA1** `GET /api/marks` for a student now returns only the published result (the same source as the Results page): rows of published `ResultPublication`s, without withheld rows and without final-scope rows that still have no external marks. Raw `Marks` rows (unpublished externals, grades, withheld) are never sent to a student. Staff are unchanged.
@@ -307,19 +307,26 @@ A second check of the whole student portal: three code-reading agents (pages ↔
 - **Tests:** new `server/tests/integration/studentPortalHigh.int.mjs` (12 tests, DB `dms_stuhigh_*`). On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) all 12 fail.
 - **Verification:** full integration 728/728 on two runs, unit 16/16, client build OK, `git diff --check` clean. Not done: browser testing.
 
-### Open — Medium
-- **MA1** Hostel and transport ignore "service disabled" (confirmed live: 201 on complaint and pass).
-- **MA2** Leave/OD accepts "to" before "from" and impossible dates (confirmed live).
-- **MA3** Detained / suspended / graduated students can submit exam forms.
-- **MA4** A subject notice for an elective reaches every student of the semester.
-- **MA5** Dashboard events card shows other departments' events.
-- **MA6** Placement deadline closes at 05:30 IST on the deadline day (UTC midnight).
-- **MA7** `/api/admit/me` date sheet lists papers of unpublished sessions.
-- **MA8** Dashboard result card ignores unpublished / withheld results.
-- **MA9** Another college's Exam Cell can change an admit-card correction (update runs before the college check).
-- **MA10** An approved admit-card photo correction uses the typed text, not the uploaded photo.
-- **MA11** Library shows "₹0 fine" for overdue books.
-- **MA12** Decided certificate, leave, document complaint and exam form can be decided again.
+### Medium (fixed)
+- **MA1** Hostel complaint and transport pass are refused with 403 `SERVICE_DISABLED` while the service is switched off in Settings (the portal already hid them).
+- **MA2** Leave/OD: both dates must be real calendar days (`parseStrictDate`), "to" cannot be before "from", the type must be Leave/OD/Permission and a reason is required.
+- **MA3** A Suspended, Detained, Withdrawn or Graduated student cannot submit an exam form: 403 `ENROLMENT_BLOCKED` (same list as elective selection, `BLOCKED_STATUSES`).
+- **MA4** A subject notice reaches the semester's non-elective subjects plus the student's approved electives only; an elective's notice no longer reaches the whole semester.
+- **MA5** The dashboard events card uses the Events page rule (`eventAudienceQuery`): the student's role or "all", and no department or their own.
+- **MA6** A placement deadline saved as a date lasts the whole of that day in the college time zone (`academicTimezone`), instead of closing at 05:30 IST. A deadline saved with a time of day is kept to that moment.
+- **MA7** `/api/admit/me` lists only papers of the student's own subjects (approved electives, not every elective) and of sessions whose date sheet is published, the same rule as the Exams page.
+- **MA8** The dashboard result card is built from the Results page payload (`resultsPayload`): unpublished publications are not shown, withheld and pending subjects do not count, and the card shows "Withheld"/"Awaited" (amber) instead of a red fail.
+- **MA9** Exam Cell review of an admit-card correction checks the college before changing anything. Another college's Exam Cell is refused and the request stays untouched. An invalid id answers 404.
+- **MA10** A photo correction must come with an uploaded JPG/PNG (400 `PHOTO_REQUIRED`), and on approval that file is put on the card. An older photo correction without a photo cannot be approved (409 `PHOTO_REQUIRED`, Exam Cell and support desk); it can be rejected. The student form asks for the photo instead of a text value.
+- **MA11** An overdue book shows the fine accrued so far (₹10 per started late day, the same rule as on return via `lateFine`), and the summary shows the total.
+- **MA12** Decisions are final, and the current status is part of the update, so two reviewers cannot both decide (409 `ALREADY_DECIDED`):
+  - Leave: only a Pending request.
+  - Certificate: Pending → Approved/Rejected/Issued; Approved → Issued only; Rejected and Issued are closed.
+  - Document complaint: only Open or In review.
+  - Exam form: only Submitted. A rejected student submits again, which makes it Submitted.
+- **Existing test changed:** `studentPortalSecurity.int.mjs`: its transport-pass tests ran with the transport service at its default (off). The fixture now switches transport on, as the other student-portal fixtures do. No assertion changed.
+- **Tests:** new `server/tests/integration/studentPortalMedium2.int.mjs` (17 tests, DB `dms_stumed2_*`; the first audit's Medium tests remain in `studentPortalMedium.int.mjs`). On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) all 17 fail. The MA12 leave and exam-form tests use the records created by the MA2/MA3 tests.
+- **Verification:** full integration 745/745 on two runs, unit 16/16, client tests 10/10, client build OK, `git diff --check` clean. Not done: browser testing.
 
 ### Low (fixed)
 - **LB1** Library search with `(`, `*` etc. answered 500 → the search text is escaped (`utils/validate.js` `escapeRegex`).

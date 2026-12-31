@@ -8,7 +8,7 @@ import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import RevaluationRequest from '../models/RevaluationRequest.js';
 import Notification from '../models/Notification.js';
 import { applyCorrection, correctionBlocker, isManualCorrection } from './profileRequestController.js';
-import { completeAdmitCorrection } from './examCellController.js';
+import { completeAdmitCorrection, admitCorrectionBlocker } from './examCellController.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 import Student from '../models/Student.js';
@@ -255,6 +255,9 @@ async function prepareSourceDecision(row, decision, req) {
   }
 
   if (row.kind === 'admitCard') {
+    const correction = await AdmitCardCorrection.findOne(byRef).lean();
+    const blocked = admitCorrectionBlocker(correction, decision);
+    if (blocked) return { error: blocked };
     return {
       apply: async () => {
         const done = await AdmitCardCorrection.findOneAndUpdate(

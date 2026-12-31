@@ -290,8 +290,16 @@ export async function decideDocumentComplaint(req, res) {
     const status = text(req.body.status);
     if (!['In review', 'Resolved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found' });
+    // A decision is final (MA12): Resolved and Rejected complaints are closed.
+    // The open status is part of the update, so two decisions cannot both win.
+    const inCollege = { _id: req.params.id, collegeId: collegeIdQuery(collegeOf(req)) };
+    const current = await DocumentComplaint.findOne(inCollege).select('status').lean();
+    if (!current) return res.status(404).json({ message: 'Complaint not found' });
+    if (!['Open', 'In review'].includes(current.status)) {
+      return res.status(409).json({ message: `This complaint is already ${current.status.toLowerCase()}`, code: 'ALREADY_DECIDED' });
+    }
     const doc = await DocumentComplaint.findOneAndUpdate(
-      { _id: req.params.id, collegeId: collegeIdQuery(collegeOf(req)) },
+      { ...inCollege, status: { $in: ['Open', 'In review'] } },
       {
         $set: {
           status, response: text(req.body.response),
@@ -301,7 +309,7 @@ export async function decideDocumentComplaint(req, res) {
       },
       { new: true, runValidators: true }
     ).lean();
-    if (!doc) return res.status(404).json({ message: 'Complaint not found' });
+    if (!doc) return res.status(409).json({ message: 'This complaint was decided meanwhile', code: 'ALREADY_DECIDED' });
     await recordAuthority(req, {
       action: 'decide-document-complaint', entityType: 'DocumentComplaint', entityId: doc.reference,
       decisionBy: req.user.identifier, toStatus: status, comment: doc.response

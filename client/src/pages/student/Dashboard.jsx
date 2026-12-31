@@ -311,8 +311,10 @@ export default function StudentDashboard() {
           to={latest ? `/student/results?semester=${encodeURIComponent(latest.semesterId)}` : '/student/results'}
           label="Latest result"
           failed={!result.ok}
-          tone={!latest ? 'neutral' : latest.passed ? 'teal' : 'rose'}
-          value={latest ? (latest.percentage !== null ? `${latest.percentage}%` : 'Published') : 'Not yet'}
+          tone={!latest ? 'neutral' : latest.withheld || latest.pending ? 'amber' : latest.passed ? 'teal' : 'rose'}
+          value={!latest ? 'Not yet'
+            : latest.percentage !== null && latest.percentage !== undefined ? `${latest.percentage}%`
+              : latest.withheld ? 'Withheld' : latest.pending ? 'Awaited' : 'Published'}
           hint={latest ? `${latest.semesterName} · ${latest.scope === 'internal' ? 'internal' : 'final'} · ${fmtDate(latest.publishedAt)}` : 'No result published'}
         />
         <ActionCard

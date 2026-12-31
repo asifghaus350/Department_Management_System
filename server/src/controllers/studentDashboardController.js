@@ -3,8 +3,6 @@ import { collegeQuery } from '../middleware/collegeScope.js';
 import Exam from '../models/Exam.js';
 import Event from '../models/Event.js';
 import Announcement from '../models/Announcement.js';
-import ResultPublication from '../models/ResultPublication.js';
-import Semester from '../models/Semester.js';
 import { attendanceFor } from '../utils/attendancePolicy.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
 import { feeStatusFor } from '../utils/fees.js';
@@ -16,6 +14,8 @@ import ExamSession from '../models/ExamSession.js';
 import ExamRegistration from '../models/ExamRegistration.js';
 import { admitStateFor, studentExamVisibility } from './studentExamController.js';
 import { audienceFilter } from './announcementController.js';
+import { eventAudienceQuery } from './eventController.js';
+import { resultsPayload } from './resultController.js';
 
 // Each widget loads on its own: a failure in one shows "could not load" in that
 // card instead of breaking the whole dashboard.
@@ -124,21 +124,26 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('result', async () => {
-        const latest = await ResultPublication.findOne({ 'rows.rollno': student.rollno })
-          .sort({ publishedAt: -1 }).lean();
+        // Built from the Results page payload (MA8): only published results,
+        // withheld/pending subjects without marks, and the same percentage
+        // and pass rule, so the card never disagrees with the Results page.
+        const payload = await resultsPayload(student.rollno, req.collegeId);
+        const results = [...(payload?.results || [])]
+          .sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
+        const latest = results[0];
         if (!latest) return { latest: null };
-        const mine = latest.rows.filter((r) => r.rollno === student.rollno);
-        const semester = await Semester.findOne({ semesterId: latest.semesterId }).select('name -_id').lean();
-        const pct = mine.length ? Math.round(mine.reduce((n, r) => n + (r.percentage || 0), 0) / mine.length * 10) / 10 : null;
         return {
           latest: {
             semesterId: latest.semesterId,
-            semesterName: semester?.name || latest.semesterId,
+            semesterName: latest.semesterName,
             publishedAt: latest.publishedAt,
             scope: latest.scope,
-            subjects: mine.length,
-            percentage: pct,
-            passed: mine.length > 0 && mine.every((r) => r.passed)
+            subjects: latest.subjects.length,
+            percentage: latest.overallPercentage,
+            status: latest.resultStatus,
+            withheld: latest.withheld,
+            pending: latest.pending,
+            passed: latest.passed
           }
         };
       }),
@@ -154,7 +159,7 @@ export async function studentDashboard(req, res) {
       })),
 
       widget('events', async () => ({
-        items: await Event.find({ collegeId: collegeQuery(req), $or: [{ audience: 'all' }, { audience: 'student' }], date: { $gte: today } })
+        items: await Event.find({ ...eventAudienceQuery(req), date: { $gte: today } })
           .sort({ date: 1 }).limit(4).lean()
       }))
     ]);
