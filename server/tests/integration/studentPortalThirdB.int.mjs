@@ -366,7 +366,7 @@ describe('B21 verification code attempts', () => {
     assert.equal(counts[400], 5, JSON.stringify(counts));
     assert.equal(counts[429], 5, JSON.stringify(counts));
     const late = await call('POST', '/api/profile/verify/confirm', { token: t.s1, json: { field: 'phone', code: start.data.devCode } });
-    assert.notEqual(late.status, 200, 'the right code no longer works after the limit');
+    assert.equal(late.status, 429, 'the exhausted code stays rate-limited even with the right code');
   });
 });
 

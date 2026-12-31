@@ -242,7 +242,8 @@ export async function confirmVerification(req, res) {
       { new: true }
     );
     if (!reserved) {
-      await VerificationCode.deleteOne({ _id: pending._id });
+      // Keep exhausted codes until expiry or replacement so concurrent and
+      // subsequent attempts consistently receive the rate-limit response.
       return res.status(429).json({ message: 'Too many wrong attempts. Please request a new code.' });
     }
     if (typeof code !== 'string' && typeof code !== 'number') return res.status(400).json({ message: 'Incorrect verification code' });
