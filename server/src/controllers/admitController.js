@@ -22,15 +22,24 @@ export async function eligibilityFor(students, settings, college) {
     ? await Student.find({ rollno: { $in: rollnos }, ...studentQuery })
       .select('rollno semesterId section labGroup enrolledOn -_id').lean()
     : [];
-  const [subjectsOf, fees, overrides] = await Promise.all([
+  const [subjectsOf, fees, overrides, enrolment] = await Promise.all([
     enrolledSubjectsFor(students),
     settings.admitRequireFees ? feeStatusFor(students) : {},
-    AdmitOverride.find({ rollno: { $in: rollnos } }).lean()
+    AdmitOverride.find({ rollno: { $in: rollnos } }).lean(),
+    // Read from the database: callers often pass students without this field.
+    Student.find({ rollno: { $in: rollnos }, ...studentQuery }).select('rollno enrolmentStatus -_id').lean()
   ]);
+  const enrolmentOf = Object.fromEntries(enrolment.map((s) => [s.rollno, s.enrolmentStatus || 'Active']));
   const attendanceMap = settings.admitRequireAttendance ? await attendanceFor(full, subjectsOf, settings) : {};
 
   return students.map((st) => {
     const reasons = [];
+    // X4: a suspended, detained, withdrawn or graduated student is never
+    // eligible. Unlike fees and attendance, an override does not lift this;
+    // the student's enrolment has to be restored first.
+    const enrolmentStatus = enrolmentOf[st.rollno] || st.enrolmentStatus || 'Active';
+    const blocked = BLOCKED_STATUSES.includes(enrolmentStatus);
+    if (blocked) reasons.push(`Enrolment is ${enrolmentStatus.toLowerCase()}`);
     let attendance = null;
     if (settings.admitRequireAttendance) {
       const summary = attendanceMap[st.rollno]?.summary || { overall: { percentage: null }, subjects: [] };
@@ -56,7 +65,9 @@ export async function eligibilityFor(students, settings, college) {
       feeBalance,
       reasons,
       override,
-      eligible: reasons.length === 0 || Boolean(override)
+      blocked,
+      enrolmentStatus,
+      eligible: !blocked && (reasons.length === 0 || Boolean(override))
     };
   });
 }
@@ -150,8 +161,9 @@ export async function myAdmitCard(req, res) {
     // withdrawn or graduated student gets no card, and a paper of an exam
     // session is listed only once the Exam Cell has issued this student's card
     // for that session (approved exam form, eligibility checked at issue).
-    const blocked = BLOCKED_STATUSES.includes(student.enrolmentStatus);
-    const reasons = blocked ? [`Enrolment is ${student.enrolmentStatus.toLowerCase()}`, ...status.reasons] : status.reasons;
+    // eligibilityFor already lists the enrolment reason (X4).
+    const blocked = status.blocked;
+    const reasons = status.reasons;
     const issuedSessions = await AdmitCard.distinct('sessionId', { rollno: student.rollno, status: { $in: ['Available', 'Reissued'] } });
     // Only papers of the student's own subjects (approved electives, not the
     // whole elective list) and only of exam sessions whose date sheet is
