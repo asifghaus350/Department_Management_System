@@ -321,9 +321,13 @@ export default function StudentDashboard() {
           to="/student/requests"
           label="My requests"
           failed={!requests.ok}
-          tone={requests.pending ? 'amber' : 'neutral'}
-          value={requests.pending ? `${requests.pending} pending` : 'None open'}
-          hint={requests.items?.[0] ? `${requests.items[0].title} · with ${requests.items[0].nextRole}` : 'Nothing waiting for a decision'}
+          tone={requests.returned ? 'rose' : requests.pending ? 'amber' : 'neutral'}
+          value={requests.pending ? `${requests.pending} open` : requests.returned ? `${requests.returned} returned` : 'None open'}
+          hint={requests.returned
+            ? `${plural(requests.returned, 'request')} returned to you for correction`
+            : requests.items?.[0]
+              ? `${requests.items[0].title}${requests.items[0].nextRole ? ` · with ${requests.items[0].nextRole}` : ''}`
+              : 'Nothing waiting for a decision'}
         />
       </div>
 
@@ -362,7 +366,7 @@ export default function StudentDashboard() {
 
       <div className="sd-row even">
         <Card className="sd-card">
-          <div className="card-title"><h2>Announcements</h2><Link to="/student/notifications" className="btn small ghost">All</Link></div>
+          <div className="card-title"><h2>Announcements</h2><Link to="/student/notices" className="btn small ghost">All</Link></div>
           {!announcements.ok ? <LoadFailed onRetry={reload} /> : announcements.items.length ? (
             <ul className="sd-list">
               {announcements.items.map((n) => (

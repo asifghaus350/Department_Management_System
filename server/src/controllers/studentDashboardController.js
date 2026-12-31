@@ -12,7 +12,7 @@ import { sendError } from '../utils/crud.js';
 import { loadStudent, placementFor, collectRequests } from './studentPortalController.js';
 import ExamSession from '../models/ExamSession.js';
 import ExamRegistration from '../models/ExamRegistration.js';
-import { admitStateFor, studentExamVisibility } from './studentExamController.js';
+import { admitStateFor, studentExamVisibility, eligiblePapers } from './studentExamController.js';
 import { audienceFilter } from './announcementController.js';
 import { eventAudienceQuery } from './eventController.js';
 import { resultsPayload } from './resultController.js';
@@ -65,8 +65,8 @@ export async function studentDashboard(req, res) {
         return {
           threshold: summary.threshold,
           hasData: withData.length > 0,
-          average: withData.length
-            ? Math.round(withData.reduce((n, s) => n + s.percentage, 0) / withData.length) : null,
+          // Class-count weighted, the same figure the Attendance page shows (C2).
+          average: withData.length ? summary.overall.percentage : null,
           subjects: summary.subjects,
           short: summary.subjects.filter((s) => s.short)
         };
@@ -108,7 +108,13 @@ export async function studentDashboard(req, res) {
         const state = await admitStateFor(student, session, registration, settings);
         const { filter: visiblePapers } = await studentExamVisibility(student);
         const papers = session
-          ? (session.schedulePublished ? await Exam.countDocuments({ sessionId: session.sessionId }) : 0)
+          // Only the student's own papers, as on the Exams page (C9).
+          ? (session.schedulePublished
+            ? await Exam.countDocuments({
+              sessionId: session.sessionId,
+              subjectId: { $in: (await eligiblePapers(session, student)).map((p) => p.subjectId) }
+            })
+            : 0)
           : await Exam.countDocuments({ subjectId: { $in: subjectIds }, ...visiblePapers });
         const releaseDate = session?.admitReleaseDate || settings.admitReleaseDate || null;
         return {
@@ -151,8 +157,12 @@ export async function studentDashboard(req, res) {
 
       widget('requests', async () => {
         const rows = await collectRequests(req.user);
-        const pending = rows.filter((r) => r.status === 'pending');
-        return { pending: pending.length, items: pending.slice(0, 3) };
+        // Every request still awaiting a decision (pending, open, in review,
+        // under review...), as on the My Requests page (C1), plus those
+        // returned to the student for correction.
+        const open = rows.filter((r) => r.state === 'open');
+        const returned = rows.filter((r) => r.state === 'returned');
+        return { pending: open.length, returned: returned.length, items: [...returned, ...open].slice(0, 3) };
       }),
 
       widget('announcements', async () => ({

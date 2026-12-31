@@ -9,6 +9,7 @@ export default function StudentLibrary() {
   const issues = useFetch('/api/student/library');
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [busyId, setBusyId] = useState('');
 
   if (books.loading || issues.loading) return <Loading />;
@@ -19,29 +20,39 @@ export default function StudentLibrary() {
   );
 
   const returnBook = async (id) => {
-    setBusyId(id); setMessage('');
+    setBusyId(id); setMessage(''); setErrorMessage('');
     try {
       const res = await api.post(`/api/student/library/return/${id}`);
       setMessage(res.data.message || 'Return requested. Hand the book over at the library desk.');
       issues.reload();
     } catch (err) {
-      setMessage(apiMessage(err, 'Could not return book'));
+      // A failed return is an error, not a success message (C6).
+      setErrorMessage(apiMessage(err, 'Could not return book'));
     } finally {
       setBusyId('');
     }
   };
 
   const summary = issues.data?.summary || {};
+  // Unknown (load failed) is shown as "—", never as 0 (C6).
+  const count = (n) => (issues.error ? '—' : n || 0);
 
   return (
     <>
       <PageHeader title="Library" subtitle="Browse books, issued books, due dates and returns" />
       <Alert type="success" message={message} onClose={() => setMessage('')} />
+      <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
 
-      <div className="stat-grid three exam-stats">
-        <StatCard label="Issued" value={summary.issued || 0} hint="Currently with you" tone="primary" />
-        <StatCard label="Overdue" value={summary.overdue || 0} hint="Return immediately" tone={summary.overdue ? 'rose' : 'teal'} />
-        <StatCard label="Returned" value={summary.returned || 0} hint="Your history" tone="neutral" />
+      <div className="stat-grid four exam-stats">
+        <StatCard label="Issued" value={count(summary.issued)} hint="Currently with you" tone="primary" />
+        <StatCard label="Overdue" value={count(summary.overdue)} hint="Return immediately" tone={summary.overdue ? 'rose' : 'teal'} />
+        <StatCard label="Returned" value={count(summary.returned)} hint="Your history" tone="neutral" />
+        <StatCard
+          label="Fine"
+          value={issues.error ? '—' : `₹${summary.fine || 0}`}
+          hint={summary.overdue ? 'Includes fine still growing on overdue books' : 'Total late fine'}
+          tone={summary.fine ? 'rose' : 'teal'}
+        />
       </div>
 
       <Card className="form-card" style={{ marginBottom: 16 }}>
@@ -69,6 +80,7 @@ export default function StudentLibrary() {
 
       <div className="section-heading"><h2>My issued books</h2></div>
       <Card>
+        {issues.error ? <ErrorBox message={issues.error} onRetry={issues.reload} /> : (
         <DataTable
           columns={[
             { key: 'title', label: 'Book' },
@@ -97,6 +109,7 @@ export default function StudentLibrary() {
           rows={issues.data?.rows}
           empty="You have not borrowed any books"
         />
+        )}
       </Card>
     </>
   );

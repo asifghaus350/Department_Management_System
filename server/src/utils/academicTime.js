@@ -52,3 +52,18 @@ export function endOfAcademicDay(value, timezone = rememberedTimezone) {
   const offset = offsetAt(guess, timezone);
   return offset === null ? new Date(date).setHours(23, 59, 59, 999) : guess - offset;
 }
+
+/** Today's calendar date (YYYY-MM-DD) in the college time zone. */
+export function academicToday(timezone = rememberedTimezone, now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const local = () => `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  if (!timezone) return local();
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(now).map((p) => [p.type, p.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  } catch {
+    return local();
+  }
+}

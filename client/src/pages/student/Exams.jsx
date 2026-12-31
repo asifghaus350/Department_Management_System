@@ -165,6 +165,20 @@ export default function Exams() {
     }
   };
 
+  // A failed download (card revoked, on hold, server error) is shown, never swallowed (C5).
+  const downloadAdmit = async () => {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await downloadFile(`/api/admit/pdf?sessionId=${encodeURIComponent(overview.data?.session?.sessionId || '')}`,
+        `admit-card-v${overview.data?.admit?.version}.pdf`);
+    } catch (err) {
+      setError(apiMessage(err, 'Could not download the admit card'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (options.loading) return <Loading />;
   if (options.error) return <ErrorBox message={options.error} onRetry={options.reload} />;
 
@@ -260,7 +274,7 @@ export default function Exams() {
                 <>
                   <button
                     className="btn primary"
-                    onClick={() => downloadFile(`/api/admit/pdf?sessionId=${encodeURIComponent(d.session?.sessionId || '')}`, `admit-card-v${d.admit.version}.pdf`)}
+                    onClick={downloadAdmit}
                   >Download PDF</button>
                   <button className="btn ghost" onClick={() => setShowCard(true)}>Print / save as PDF</button>
                 </>
@@ -407,7 +421,7 @@ export default function Exams() {
                     <>
                       <button
                         className="btn primary"
-                        onClick={() => downloadFile(`/api/admit/pdf?sessionId=${encodeURIComponent(d.session?.sessionId || '')}`, `admit-card-v${d.admit.version}.pdf`)}
+                        onClick={downloadAdmit}
                       >Download PDF</button>
                       <button className="btn ghost" onClick={() => setShowCard(true)}>Print / save as PDF</button>
                     </>

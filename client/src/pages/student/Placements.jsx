@@ -9,6 +9,7 @@ export default function StudentPlacements() {
   const { data, loading, error, reload } = useFetch('/api/student/placements');
   const [busyId, setBusyId] = useState('');
   const [message, setMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
@@ -18,13 +19,14 @@ export default function StudentPlacements() {
   const open = rows.filter((r) => r.canApply).length;
 
   const apply = async (drive) => {
-    setBusyId(drive.driveId); setMessage('');
+    setBusyId(drive.driveId); setMessage(''); setErrorMessage('');
     try {
       await api.post(`/api/student/placements/${encodeURIComponent(drive.driveId)}/apply`);
       setMessage(`Applied to ${drive.company}`);
       reload();
     } catch (err) {
-      setMessage(apiMessage(err, 'Could not apply'));
+      // Shown as an error, not in the success style (C7).
+      setErrorMessage(apiMessage(err, 'Could not apply'));
     } finally {
       setBusyId('');
     }
@@ -36,6 +38,7 @@ export default function StudentPlacements() {
     <>
       <PageHeader title="Placements" subtitle="Eligible drives, deadlines and application status" />
       <Alert type="success" message={message} onClose={() => setMessage('')} />
+      <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
 
       <div className="stat-grid three exam-stats">
         <StatCard label="Eligible drives" value={rows.length} hint="Matching your profile" tone="primary" />
