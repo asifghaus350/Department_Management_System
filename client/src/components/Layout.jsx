@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { homeFor } from '../utils/roleHome';
 import { useAuth } from '../context/AuthContext';
 import { useAuthority } from '../context/AuthorityContext.jsx';
 import { useRealtime } from '../context/RealtimeContext';
@@ -324,7 +325,7 @@ export default function Layout({ role }) {
                   onChange={async (event) => {
                     try {
                       const next = await switchRole(event.target.value);
-                      if (next?.role) navigate(`/${next.role}`);
+                      if (next?.role) navigate(homeFor(next.role));
                     } catch { /* server already denied the expired role */ }
                   }}
                 >

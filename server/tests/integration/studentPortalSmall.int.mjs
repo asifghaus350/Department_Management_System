@@ -41,6 +41,7 @@ const ExamSession = await model('ExamSession');
 const AttendanceCorrection = await model('AttendanceCorrection');
 const SupportRequest = await model('SupportRequest');
 const Notification = await model('Notification');
+const HostelAllocation = await model('HostelAllocation');
 
 const baseUri = (process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017').replace(/\/$/, '');
 const dbName = `dms_stusmall_${process.pid}_${Date.now()}`;
@@ -231,6 +232,8 @@ describe('L6 hostel complaint input', () => {
     assert.doesNotMatch(bad.text, /enum|path|validator/i);
     const empty = await call('POST', '/api/hostel/complaints', { token: tokens.student, json: { type: 'Other', description: '   ' } });
     assert.equal(empty.status, 400);
+    // Only residents can complain (second audit, LB5), so the student gets a room first.
+    await HostelAllocation.create({ rollno: 'S1', roomNo: 'H-1', hostelName: 'Main', status: 'Active', collegeId: 'MAIN' });
     const ok = await call('POST', '/api/hostel/complaints', { token: tokens.student, json: { type: 'Plumbing', description: 'Tap leaking' } });
     assert.equal(ok.status, 201, ok.text);
   });

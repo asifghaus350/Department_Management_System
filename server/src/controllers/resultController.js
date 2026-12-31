@@ -1291,6 +1291,19 @@ export async function reviewRevaluation(req, res) {
         collegeId: resolveCollegeId(req.collegeId || req.user?.collegeId),
         createdBy: req.user.identifier
       });
+    } else if (status === 'Rejected') {
+      // The student is told about a rejection too, not only an approval.
+      await Notification.create({
+        title: 'Revaluation request not accepted',
+        message: `Your revaluation request for ${request.subjectId} (${request.sessionId}) was not accepted.${remark ? ` Remark: ${String(remark).trim()}` : ''} Your published marks are unchanged.`,
+        audience: 'student',
+        recipient: request.rollno,
+        category: 'result',
+        link: '/student/results',
+        recordId: request.sessionId,
+        collegeId: resolveCollegeId(req.collegeId || req.user?.collegeId),
+        createdBy: req.user.identifier
+      });
     }
     await recordAuthority(req, { action: 'review-revaluation', entityType: 'RevaluationRequest',
       entityId: id, decisionBy: req.user.identifier, toStatus: status, comment: String(remark || '') });

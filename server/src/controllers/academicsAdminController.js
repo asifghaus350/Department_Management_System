@@ -378,6 +378,7 @@ export async function reviewElectiveRegistration(req, res) {
       message: `Your elective choice ${doc.subjectId} was ${status.toLowerCase()}.${remark ? ` ${remark}` : ''}`,
       audience: 'student',
       recipient: doc.rollno,
+      link: '/student/subjects#electives',
       collegeId: req.collegeId || req.user?.collegeId || 'MAIN',
       createdBy: req.user.identifier
     });

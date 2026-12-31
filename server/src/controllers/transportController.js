@@ -32,6 +32,12 @@ export async function applyPass(req, res) {
     const end = new Date(endDate);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return res.status(400).json({ message: 'Invalid dates' });
     if (end <= start || end <= new Date()) return res.status(400).json({ message: 'Valid-until date must be in the future and after the start date' });
+    // A request nobody decided before its valid-until date can never be used.
+    // It is closed as Expired so it no longer blocks a new application.
+    await TransportPass.updateMany(
+      { memberId: req.user.identifier, status: 'Pending', endDate: { $lt: new Date() } },
+      { $set: { status: 'Expired', remark: 'Expired before a decision was made' } }
+    );
     // One open pass per member: a Pending request or an Active pass not yet ended.
     const open = await TransportPass.findOne({
       memberId: req.user.identifier,

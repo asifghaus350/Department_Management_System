@@ -275,9 +275,13 @@ export async function expireActingAssignments({ collegeId = null, req = null } =
   const stale = await ActingAssignment.find(query).lean();
   const expired = [];
   for (const doc of stale) {
-    await ActingAssignment.updateOne({ _id: doc._id, status: { $in: ['Active', 'Accepted'] } }, {
+    const claimed = await ActingAssignment.updateOne({ _id: doc._id, status: { $in: ['Active', 'Accepted'] } }, {
       $set: { status: 'Expired', handoverCompletedAt: new Date() }
     });
+    // Concurrent requests (and the realtime sweep) can find the same stale
+    // appointment; only the call that actually flipped it hands work over and
+    // notifies, so handover and the "expired" notice happen exactly once.
+    if (!claimed.modifiedCount) continue;
     const handover = await terminateActingAuthority(doc, { trigger: 'Expiry', by: 'system', req });
     await notifyActingEvent(doc, 'expired', { note: 'Pending work has been routed to the next eligible authority.' });
     expired.push({ reference: doc.reference, handover });

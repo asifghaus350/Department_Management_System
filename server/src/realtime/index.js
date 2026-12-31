@@ -313,7 +313,24 @@ export function attachRealtime(server) {
  * subscribers. Exported so the periodic timer and tests share one code path.
  */
 export async function reconcileActingExpiry() {
-  if (!io || !subscriptions.size || expiryRunning) return 0;
+  // A sweep already in flight (e.g. the periodic timer) may have read the
+  // database before the caller's appointment became stale. Wait for it, then
+  // run a fresh sweep, so a call never reports "nothing expired" just because
+  // the timer happened to be running. Expiry itself is claimed atomically in
+  // expireActingAssignments, so overlapping sweeps cannot double-hand-over.
+  let earlier = 0;
+  while (expiryRunning) earlier += await expiryRunning.catch(() => 0);
+  const sweep = sweepActingExpiry();
+  expiryRunning = sweep;
+  try {
+    return earlier + await sweep;
+  } finally {
+    if (expiryRunning === sweep) expiryRunning = false;
+  }
+}
+
+async function sweepActingExpiry() {
+  if (!io || !subscriptions.size) return 0;
   const colleges = new Set();
   for (const entry of subscriptions.values()) {
     for (const socket of entry.sockets) {
@@ -321,22 +338,17 @@ export async function reconcileActingExpiry() {
     }
   }
   if (!colleges.size) return 0;
-  expiryRunning = true;
   let expiredCount = 0;
-  try {
-    for (const collegeId of colleges) {
-      try {
-        const expired = await expireActingAssignments({ collegeId });
-        if (Array.isArray(expired)) expiredCount += expired.length;
-      } catch {
-        // The request middleware still enforces expiry on the next call.
-      }
+  for (const collegeId of colleges) {
+    try {
+      const expired = await expireActingAssignments({ collegeId });
+      if (Array.isArray(expired)) expiredCount += expired.length;
+    } catch {
+      // The request middleware still enforces expiry on the next call.
     }
-    if (expiredCount && io) invalidateAfterWrite('/api/admin/acting-assignments');
-    return expiredCount;
-  } finally {
-    expiryRunning = false;
   }
+  if (expiredCount && io) invalidateAfterWrite('/api/admin/acting-assignments');
+  return expiredCount;
 }
 
 // Controller-level legacy emit calls remain backward compatible. HTTP writes

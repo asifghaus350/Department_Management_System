@@ -12,7 +12,9 @@ export default function Transport() {
   const [busy, setBusy] = useState(false);
 
   if (buses.loading || passes.loading) return <Loading />;
-  if (buses.error) return <ErrorBox message={buses.error} />;
+  if (buses.error) return <ErrorBox message={buses.error} onRetry={buses.reload} />;
+  // Without this a failed pass list would look like "no passes yet".
+  if (passes.error) return <ErrorBox message={passes.error} onRetry={passes.reload} />;
 
   const apply = async (event) => {
     event.preventDefault();

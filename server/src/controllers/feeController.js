@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
 import FeeStructure, { FEE_CATEGORIES } from '../models/FeeStructure.js';
 import FeePayment, { PAYMENT_MODES } from '../models/FeePayment.js';
 import FeeAdjustment, { ADJUSTMENT_TYPES } from '../models/FeeAdjustment.js';
@@ -16,6 +16,7 @@ import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
+import { parseStrictDate } from '../utils/validate.js';
 
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
 const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
@@ -374,7 +375,8 @@ export async function verifyPayment(req, res) {
       decision === 'Approve'
         ? `Your payment of Rs ${doc.amount} (${doc.attemptRef || doc.reference}) is verified. Receipt ${doc.receiptNo}.`
         : `Your payment ${doc.attemptRef || doc.reference} could not be verified: ${note}`,
-      req.user.identifier, 'general', '', '', req.collegeId || req.user.collegeId);
+      req.user.identifier, 'general',
+      decision === 'Approve' ? `/student/fees?receipt=${doc._id}` : '/student/fees', String(doc._id), req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not verify payment');
@@ -404,7 +406,7 @@ export async function createAdjustment(req, res) {
     const doc = await FeeAdjustment.create({
       rollno, semesterId, type, amount, reason, reference, approvedBy: req.user.identifier
     });
-    await notify(rollno, `Fee ${type.toLowerCase()} approved`, `Rs ${amount} ${type.toLowerCase()} for ${semesterId}: ${reason}`, req.user.identifier, 'general', '', '', req.collegeId || req.user.collegeId);
+    await notify(rollno, `Fee ${type.toLowerCase()} approved`, `Rs ${amount} ${type.toLowerCase()} for ${semesterId}: ${reason}`, req.user.identifier, 'general', `/student/fees?semester=${encodeURIComponent(semesterId)}`, String(doc._id), req.collegeId || req.user.collegeId);
     res.status(201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not save adjustment');
@@ -451,6 +453,7 @@ export async function sendReminders(req, res) {
             + (fee.fine ? ` Includes late fine Rs ${fee.fine}.` : ''),
           audience: 'student',
           recipient: s.rollno,
+          link: '/student/fees',
           collegeId: s.collegeId || req.collegeId || req.user?.collegeId || 'MAIN',
           createdBy: req.user.identifier
         };
@@ -534,7 +537,7 @@ async function applyGatewayPayment(attemptId, payment) {
       ).lean();
       if (done) {
         const feeStudent = await Student.findOne({ rollno: done.rollno }).select('collegeId -_id').lean();
-        await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online', 'general', '', '', feeStudent?.collegeId || 'MAIN');
+        await notify(done.rollno, 'Fee payment successful', `Rs ${done.amount} received. Receipt ${done.receiptNo}.`, 'online', 'general', `/student/fees?receipt=${done._id}`, String(done._id), feeStudent?.collegeId || 'MAIN');
         emitSync('payment.confirmed', { users: [done.rollno], roles: ['admin', 'accounts'] },
           { resourceId: done._id, version: Date.now() });
         return done;
@@ -745,14 +748,21 @@ export async function reportOfflinePayment(req, res) {
       return res.status(400).json({ message: 'Choose how you paid (cash payments are recorded at the counter)' });
     }
     if (reference.length < 4) return res.status(400).json({ message: 'Enter the transaction / UTR / DD number' });
-    const student = await Student.findOne({ rollno: req.user.identifier }).lean();
+    const account = await buildAccount(req.user.identifier, req.collegeId);
+    const student = account?.student;
     if (!student?.semesterId) return res.status(404).json({ message: 'Student not found' });
+    // A claim is for fee that is actually due, and never more than the balance.
+    const { summary } = account;
+    if (!summary?.configured || !(summary.balance > 0)) return res.status(400).json({ message: 'No fee is due for your semester' });
+    if (amount > summary.balance) {
+      return res.status(400).json({ message: `The amount cannot be more than the balance due (Rs ${summary.balance})` });
+    }
     // A bank/UTR reference identifies one real payment. It cannot be claimed
     // again, either by the same student or by somebody else.
     const duplicate = await FeePayment.exists({ reference, status: { $in: ['Pending', 'Success'] } });
     if (duplicate) return res.status(409).json({ message: 'A payment with this reference is already recorded' });
-    const paidAt = req.body.paidOn ? new Date(req.body.paidOn) : new Date();
-    if (Number.isNaN(paidAt.getTime()) || paidAt > new Date()) return res.status(400).json({ message: 'Invalid payment date' });
+    const paidAt = req.body.paidOn ? parseStrictDate(req.body.paidOn) : new Date();
+    if (!paidAt || paidAt > new Date()) return res.status(400).json({ message: 'Invalid payment date' });
 
     const doc = await FeePayment.create({
       rollno: student.rollno,
@@ -802,9 +812,10 @@ export async function createComplaint(req, res) {
       }).lean();
       if (open) return res.status(409).json({ message: `Complaint ${open.reference} is already open for this reference`, complaint: open });
     }
-    const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId -_id').lean();
+    const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId collegeId -_id').lean();
     const doc = await FeeComplaint.create({
       reference: `FC-${Date.now().toString(36).toUpperCase()}`,
+      collegeId: student?.collegeId || req.collegeId || 'MAIN',
       rollno: req.user.identifier,
       semesterId: payment?.semesterId || student?.semesterId || '',
       paymentId: payment?._id || null,
@@ -821,7 +832,8 @@ export async function createComplaint(req, res) {
 // GET /api/fees/complaints — student: own; admin: all (?status=)
 export async function listComplaints(req, res) {
   try {
-    const query = req.user.role === 'student' ? { rollno: req.user.identifier } : {};
+    // Staff see only their own college's complaints (HA3).
+    const query = req.user.role === 'student' ? { rollno: req.user.identifier } : await requestCollegeFilter(req, 'rollno');
     if (req.user.role !== 'student' && req.query.status) query.status = req.query.status;
     const rows = await FeeComplaint.find(query).sort({ createdAt: -1 }).limit(500).lean();
     if (req.user.role === 'student') return res.json(rows);
@@ -852,12 +864,17 @@ export async function respondComplaint(req, res) {
     const response = String(req.body.response || '').trim();
     if (!['In review', 'Resolved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
     if (status !== 'In review' && response.length < 3) return res.status(400).json({ message: 'Write a reply for the student' });
+    const inCollege = { _id: req.params.id, ...await requestCollegeFilter(req, 'rollno') };
     const doc = await FeeComplaint.findOneAndUpdate(
-      { _id: req.params.id, status: { $in: ['Open', 'In review'] } },
+      { ...inCollege, status: { $in: ['Open', 'In review'] } },
       { $set: { status, response, handledBy: req.user.identifier, handledAt: new Date() } },
       { new: true }
     ).lean();
-    if (!doc) return res.status(409).json({ message: 'This complaint is already closed' });
+    if (!doc) {
+      // Another college's complaint is "not found"; one of ours is closed.
+      if (!await FeeComplaint.exists(inCollege)) return res.status(404).json({ message: 'Complaint not found' });
+      return res.status(409).json({ message: 'This complaint is already closed' });
+    }
     await notify(doc.rollno, `Fee complaint ${status.toLowerCase()}`, `${doc.reference}: ${response || 'Accounts Office is looking into it.'}`, req.user.identifier, 'request', `/student/requests?ref=${encodeURIComponent(doc.reference)}`, doc.reference, req.collegeId || req.user.collegeId);
     res.json(doc);
   } catch (error) {

@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { homeFor } from './utils/roleHome';
 import { useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
@@ -108,7 +109,7 @@ const commonRoutes = [
 
 function Home() {
   const { user } = useAuth();
-  return <Navigate to={user ? `/${user.role}` : '/login'} replace />;
+  return <Navigate to={user ? homeFor(user.role) : '/login'} replace />;
 }
 
 export default function App() {
@@ -231,6 +232,8 @@ export default function App() {
         <Route index element={<ExamCellExams />} />
         <Route path="results" element={<ExamCellResults />} />
         <Route path="service-authority" element={<FeesExamsAuthority />} />
+        {/* Profile and the bell's "View all notifications" link land here too. */}
+        {commonRoutes}
       </Route>
 
       <Route path="/dean" element={<ProtectedRoute roles={['dean']}><Layout role="dean" /></ProtectedRoute>}>

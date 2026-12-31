@@ -6,6 +6,9 @@ import FeeComplaint from '../models/FeeComplaint.js';
 import FeeAdjustment from '../models/FeeAdjustment.js';
 import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import RevaluationRequest from '../models/RevaluationRequest.js';
+import Notification from '../models/Notification.js';
+import { applyCorrection, correctionBlocker, isManualCorrection } from './profileRequestController.js';
+import { completeAdmitCorrection } from './examCellController.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 import Student from '../models/Student.js';
@@ -18,6 +21,8 @@ const OWNER = {
   admitCard: 'Exam Cell',
   revaluation: 'Faculty/HOD'
 };
+const CLOSED = ['Resolved', 'Rejected'];
+
 const OWNER_ROLES = {
   'Department Office': ['hod'],
   Accounts: ['accounts'],
@@ -185,56 +190,118 @@ export async function forward(req, res) {
   }
 }
 
-async function applyDecisionToSource(row, decision, req) {
-  const status = decision === 'Approved' ? 'Resolved' : decision;
+const OPEN_FEE = ['Open', 'In review'];
+const OPEN_REVALUATION = ['Pending', 'Under Review'];
+
+// Checks a support decision against the request it is about, before anything
+// is written. Returns { error } to refuse, or { apply } to run once the
+// support row has been closed. Every write below only changes a source that is
+// still open, so a decision already taken in its own module (Accounts, Exam
+// Cell, Department Office) or a request the student withdrew is never
+// overwritten, and money is moved at most once.
+async function prepareSourceDecision(row, decision, req) {
+  const response = text(req.body.response);
+  const approved = decision === 'Approved';
   const byRef = mongoose.isValidObjectId(row.sourceRef)
     ? { $or: [{ reference: row.sourceRef }, { _id: row.sourceRef }] }
     : { reference: row.sourceRef };
+  const reviewed = { reviewedBy: req.user.identifier, reviewedAt: new Date() };
+
   if (row.kind === 'profile') {
-    // Only a still-pending request: never overwrite one the student withdrew
-    // or one already reviewed elsewhere.
-    await ProfileChangeRequest.updateOne(
-      { ...byRef, status: 'pending' },
-      {
-        $set: {
-          status: decision === 'Approved' ? 'approved' : 'rejected',
-          reviewedBy: req.user.identifier, reviewNote: text(req.body.response) || decision,
-          reviewedAt: new Date()
+    const request = await ProfileChangeRequest.findOne(byRef).lean();
+    if (request?.status === 'pending' && approved) {
+      if (isManualCorrection(request.field) && response.length < 3) {
+        return { error: { status: 400, message: 'Describe the correction made to the academic record' } };
+      }
+      const blocked = correctionBlocker(request);
+      if (blocked) return { error: blocked };
+    }
+    return {
+      apply: async () => {
+        const done = await ProfileChangeRequest.findOneAndUpdate(
+          { ...byRef, status: 'pending' },
+          { $set: { status: approved ? 'approved' : 'rejected', reviewNote: response || decision, ...reviewed } },
+          { new: true }
+        ).lean();
+        // An approved correction is written to the account, as a review in
+        // the Department Office would do.
+        if (done && approved) await applyCorrection(done);
+      }
+    };
+  }
+
+  if (row.kind === 'fee') {
+    return {
+      apply: async () => {
+        const done = await FeeComplaint.findOneAndUpdate(
+          { ...byRef, status: { $in: OPEN_FEE } },
+          { $set: { status: approved ? 'Resolved' : 'Rejected', response, handledBy: req.user.identifier, handledAt: new Date() } },
+          { new: true }
+        ).lean();
+        // A refund/concession only when this decision closed the complaint.
+        const amount = Number(req.body.amount) || 0;
+        if (done && approved && amount > 0) {
+          await FeeAdjustment.create({
+            rollno: row.rollno,
+            semesterId: text(req.body.semesterId) || done.semesterId || '-',
+            type: ['Refund', 'Concession', 'Scholarship', 'Waiver', 'Adjustment'].includes(req.body.adjustmentType) ? req.body.adjustmentType : 'Adjustment',
+            amount,
+            reason: response || 'Approved fee complaint',
+            approvedBy: req.user.identifier
+          });
         }
       }
-    );
-  } else if (row.kind === 'fee') {
-    await FeeComplaint.updateOne(
-      byRef,
-      { $set: { status, response: text(req.body.response), handledBy: req.user.identifier, handledAt: new Date() } }
-    );
-    // A verified decision may also change the financial record (refund/concession).
-    const amount = Number(req.body.amount) || 0;
-    if (decision === 'Approved' && amount > 0) {
-      const complaint = await FeeComplaint.findOne(byRef).select('semesterId -_id').lean();
-      await FeeAdjustment.create({
-        rollno: row.rollno,
-        semesterId: text(req.body.semesterId) || complaint?.semesterId || '-',
-        type: ['Refund', 'Concession', 'Scholarship', 'Waiver', 'Adjustment'].includes(req.body.adjustmentType) ? req.body.adjustmentType : 'Adjustment',
-        amount,
-        reason: text(req.body.response) || 'Approved fee complaint',
-        approvedBy: req.user.identifier
-      });
-    }
-  } else if (row.kind === 'admitCard') {
-    await AdmitCardCorrection.updateOne(
-      byRef,
-      { $set: { status: decision === 'Approved' ? 'Approved' : 'Rejected', remark: text(req.body.response), reviewedBy: req.user.identifier, reviewedAt: new Date() } }
-    );
-  } else if (row.kind === 'revaluation') {
-    await RevaluationRequest.updateOne(
-      mongoose.isValidObjectId(row.sourceRef) ? { _id: row.sourceRef } : { _id: new mongoose.Types.ObjectId() },
-      { $set: { status: decision === 'Approved' ? 'Approved' : 'Rejected', remark: text(req.body.response), reviewedBy: req.user.identifier, reviewedAt: new Date() } }
-    );
+    };
   }
+
+  if (row.kind === 'admitCard') {
+    return {
+      apply: async () => {
+        const done = await AdmitCardCorrection.findOneAndUpdate(
+          { ...byRef, status: 'Pending' },
+          { $set: { status: decision, remark: response, ...reviewed } },
+          { new: true, runValidators: true }
+        ).lean();
+        // Same follow-up as the Exam Cell review: the card is corrected and
+        // reissued, and the student is told.
+        if (done) await completeAdmitCorrection(done, decision, req);
+      }
+    };
+  }
+
+  if (row.kind === 'revaluation') {
+    const id = mongoose.isValidObjectId(row.sourceRef) ? row.sourceRef : null;
+    const request = id ? await RevaluationRequest.findById(id).lean() : null;
+    const open = request && OPEN_REVALUATION.includes(request.status);
+    // Approving a revaluation means entering the revised marks, which only the
+    // Exam Cell revaluation review does. Approving it here would mark it
+    // approved with no marks and lock the Exam Cell out of it.
+    if (open && approved) {
+      return { error: { status: 409, code: 'USE_EXAM_CELL_REVIEW', message: 'Approve a marks review in the Exam Cell revaluation queue, where the revised marks are entered. It can be rejected here.' } };
+    }
+    return {
+      apply: async () => {
+        if (!open) return;
+        const done = await RevaluationRequest.findOneAndUpdate(
+          { _id: id, status: { $in: OPEN_REVALUATION } },
+          { $set: { status: 'Rejected', remark: response, ...reviewed } },
+          { new: true }
+        ).lean();
+        if (done) {
+          await Notification.create({
+            title: 'Revaluation request not accepted',
+            message: `Your revaluation request for ${done.subjectId} (${done.sessionId}) was not accepted.${response ? ` Remark: ${response}` : ''} Your published marks are unchanged.`,
+            audience: 'student', recipient: done.rollno, category: 'result', link: '/student/results',
+            recordId: done.sessionId, collegeId: row.collegeId || collegeOf(req), createdBy: req.user.identifier
+          });
+        }
+      }
+    };
+  }
+  return { apply: async () => {} };
 }
 
-/** Only the current responsible office can close a request. */
+/** Only the current responsible office can close a request, and only once. */
 export async function decide(req, res) {
   try {
     const decision = text(req.body.decision);
@@ -247,19 +314,34 @@ export async function decide(req, res) {
     if (!allowed.some((role) => mine.includes(role))) {
       return res.status(403).json({ message: `Only ${doc.currentOwner} can decide this request` });
     }
-    doc.decision = decision;
-    doc.status = decision === 'Approved' ? 'Resolved' : 'Rejected';
-    doc.decisionBy = req.user.identifier;
-    doc.decisionAt = new Date();
-    doc.response = text(req.body.response);
-    doc.history.push({ action: `Decision: ${decision}`, actor: req.user.identifier, role: req.user.role, fromOwner: doc.currentOwner, toOwner: '', note: doc.response, at: new Date() });
-    await doc.save();
-    await applyDecisionToSource(doc, decision, req);
+    if (CLOSED.includes(doc.status)) return res.status(409).json({ message: 'This request is already closed', code: 'ALREADY_DECIDED' });
+
+    const prepared = await prepareSourceDecision(doc, decision, req);
+    if (prepared.error) {
+      const { status, ...body } = prepared.error;
+      return res.status(status).json(body);
+    }
+
+    // Close the row atomically: of two simultaneous decisions only one wins,
+    // so the source is changed (and money moved) at most once.
+    const response = text(req.body.response);
+    const status = decision === 'Approved' ? 'Resolved' : 'Rejected';
+    const fromOwner = doc.currentOwner;
+    const closed = await SupportRequest.findOneAndUpdate(
+      { _id: doc._id, status: { $nin: CLOSED } },
+      {
+        $set: { decision, status, decisionBy: req.user.identifier, decisionAt: new Date(), response },
+        $push: { history: { action: `Decision: ${decision}`, actor: req.user.identifier, role: req.user.role, fromOwner, toOwner: '', note: response, at: new Date() } }
+      },
+      { new: true }
+    );
+    if (!closed) return res.status(409).json({ message: 'This request is already closed', code: 'ALREADY_DECIDED' });
+    await prepared.apply();
     await recordAuthority(req, {
-      action: 'support-decision', entityType: 'SupportRequest', entityId: doc.reference,
-      decisionBy: req.user.identifier, fromStatus: 'Forwarded', toStatus: doc.status, comment: doc.response
+      action: 'support-decision', entityType: 'SupportRequest', entityId: closed.reference,
+      decisionBy: req.user.identifier, fromStatus: 'Forwarded', toStatus: closed.status, comment: closed.response
     });
-    res.json({ ...view(doc), finalResponse: doc.response });
+    res.json({ ...view(closed), finalResponse: closed.response });
   } catch (error) {
     sendError(res, error, 'Could not record decision');
   }

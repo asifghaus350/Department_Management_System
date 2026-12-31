@@ -8,6 +8,8 @@ import Dean from '../models/Dean.js';
 import Course from '../models/Course.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
+import { requestCollegeFilter } from '../middleware/collegeScope.js';
+import { collegeOf } from '../utils/authority.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 
@@ -20,6 +22,7 @@ export async function createLeave(req, res) {
     const Model = MODELS[req.user.role];
     const applicant = Model ? await Model.findById(req.user.id).select('name courseId departmentId -_id').lean() : null;
     const doc = await LeaveRequest.create({
+      collegeId: collegeOf(req),
       applicantId: req.user.identifier,
       applicantName: req.user.name,
       role: req.user.role,
@@ -40,7 +43,8 @@ export async function createLeave(req, res) {
 export async function listLeaves(req, res) {
   try {
     const review = req.query.scope === 'review' && ['admin', 'dean', 'hod'].includes(req.user.role);
-    const query = review ? {} : { applicantId: req.user.identifier, role: req.user.role };
+    // Reviewers see only their own college's requests (HA3).
+    const query = review ? await requestCollegeFilter(req, 'applicantId', ['student', 'faculty', 'hod', 'dean', 'admin']) : { applicantId: req.user.identifier, role: req.user.role };
     if (review && req.user.role === 'hod') query.departmentId = req.user.departmentId;
     if (review && req.user.role === 'dean') {
       const departments = await Course.find({ schoolId: req.user.schoolId }).select('courseId -_id').lean();
@@ -59,7 +63,10 @@ export async function reviewLeave(req, res) {
     if (!['Approved', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'status must be Approved or Rejected' });
     }
-    const current = await LeaveRequest.findById(req.params.id).lean();
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    // Another college's request is "not found" for this reviewer (HA3).
+    const inCollege = { _id: req.params.id, ...await requestCollegeFilter(req, 'applicantId', ['student', 'faculty', 'hod', 'dean', 'admin']) };
+    const current = await LeaveRequest.findOne(inCollege).lean();
     if (!current) return res.status(404).json({ message: 'Request not found' });
     if (req.user.role === 'hod' && current.departmentId !== req.user.departmentId) {
       return res.status(404).json({ message: 'Request not found' });
@@ -71,7 +78,7 @@ export async function reviewLeave(req, res) {
     }
     if (current.status === 'Withdrawn') return res.status(409).json({ message: 'The applicant withdrew this request', code: 'WITHDRAWN' });
     const doc = await LeaveRequest.findOneAndUpdate(
-      { _id: req.params.id, status: { $ne: 'Withdrawn' }, ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
+      { ...inCollege, status: { $ne: 'Withdrawn' }, ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
       { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() },
       { new: true, runValidators: true }
     ).lean();

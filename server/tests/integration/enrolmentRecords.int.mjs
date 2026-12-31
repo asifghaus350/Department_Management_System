@@ -59,9 +59,13 @@ before(async () => {
     syllabusVersion: '2026', effectiveTerm: '2026-27', status: 'Approved'
   });
   await Batch.create({ batchId: 'CSE-2025-29', collegeId: 'COL-ENR', departmentId: 'CSE', programmeApprovalId: String(approval._id) });
+  // The students belong to the admin's college COL-ENR (their batch is a
+  // COL-ENR batch). Without it they defaulted to MAIN, and the COL-ENR admin
+  // could only decide their profile correction because reviews were not
+  // limited to a college (second audit, HA3).
   await Student.create([
-    { rollno: 'EXIST-1', name: 'Already Here', password, courseId: 'CSE', semesterId: OLD, section: 'A', labGroup: 'A1', batchId: 'CSE-2025-29', programmeApprovalId: String(approval._id) },
-    { rollno: 'PROMO-1', name: 'Promote Me', password, courseId: 'CSE', semesterId: OLD, section: 'A', labGroup: 'A2', batchId: 'CSE-2025-29' }
+    { rollno: 'EXIST-1', name: 'Already Here', password, courseId: 'CSE', semesterId: OLD, section: 'A', labGroup: 'A1', batchId: 'CSE-2025-29', programmeApprovalId: String(approval._id), collegeId: 'COL-ENR' },
+    { rollno: 'PROMO-1', name: 'Promote Me', password, courseId: 'CSE', semesterId: OLD, section: 'A', labGroup: 'A2', batchId: 'CSE-2025-29', collegeId: 'COL-ENR' }
   ]);
   await Attendance.create({ facultyId: 'FT1', rollno: 'PROMO-1', semesterId: OLD, subjectId: 'DBMS', attendanceDate: new Date('2026-09-01'), status: 'Present' });
   await ResultPublication.create({ semesterId: OLD, scope: 'final', rows: [{ rollno: 'PROMO-1', subjectId: 'DBMS', subjectName: 'DBMS', marks: 78, max: 100, percentage: 78, grade: 'A', passed: true }] });

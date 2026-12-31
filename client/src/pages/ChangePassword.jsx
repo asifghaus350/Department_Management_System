@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { homeFor } from '../utils/roleHome';
 import { apiMessage } from '../api/http';
 import { Alert, Card, PageHeader } from '../components/UI';
 
@@ -41,7 +43,9 @@ function PasswordField({ label, value, onChange, placeholder, autoComplete, show
 }
 
 export default function ChangePassword() {
-  const { changePassword } = useAuth();
+  const { changePassword, user } = useAuth();
+  // This page sits outside the portal layout, so it needs its own way back.
+  const home = homeFor(user?.activeRole || user?.role);
   const [form, setForm] = useState(EMPTY);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -71,7 +75,11 @@ export default function ChangePassword() {
 
   return (
     <div className="security-page">
-      <PageHeader title="Change password" subtitle="Keep your account secure" />
+      <PageHeader
+        title="Change password"
+        subtitle="Keep your account secure"
+        action={<Link className="btn small ghost" to={home}>← Back to portal</Link>}
+      />
 
       <div className="security-layout">
         <Card className="security-card">

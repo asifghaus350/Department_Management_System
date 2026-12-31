@@ -540,6 +540,33 @@ describe('ATT047 workload, compliance, timetable schedule and audit views', () =
     assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
   });
 
+  test('ATT23b SP-01 a student exporting another week gets that week, not the current one', async () => {
+    // The week after next, Monday to Sunday, as the student page sends it.
+    const monday = new Date();
+    monday.setHours(12, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + 14);
+    const offset = Math.round((monday - new Date(new Date().setHours(12, 0, 0, 0))) / 86400000);
+    const from = dateOffset(offset);
+    const to = dateOffset(offset + 6);
+    const json = await report(tokens.s1, 'timetable_schedule', { from, to });
+    assert.equal(json.status, 200, JSON.stringify(json.data));
+    assert.ok(json.data.rows.length > 0, 'the fixture timetable has classes in that week');
+    assert.ok(json.data.rows.every((r) => r.date >= from && r.date <= to), 'only dates of the requested week');
+    assert.ok(json.data.rows.every((r) => r.section === 'A'), 'still scoped to the student');
+    const res = await fetch(`${base}/api/step047/reports/timetable_schedule/export?format=pdf&from=${from}&to=${to}`, {
+      headers: { Authorization: `Bearer ${tokens.s1}` }
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /application\/pdf/);
+    assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    const reversed = await fetch(`${base}/api/step047/reports/timetable_schedule/export?format=pdf&from=${to}&to=${from}`, {
+      headers: { Authorization: `Bearer ${tokens.s1}` }
+    });
+    assert.equal(reversed.status, 400, 'a reversed range is refused');
+    const anonymous = await fetch(`${base}/api/step047/reports/timetable_schedule/export?format=pdf&from=${from}&to=${to}`);
+    assert.equal(anonymous.status, 401);
+  });
+
   test('ATT24 audit view shows before/after values and never renders secrets', async () => {
     const res = await call('GET', '/api/step047/audit?action=class-delivery', { token: tokens.hod });
     assert.equal(res.status, 200, JSON.stringify(res.data));

@@ -11,7 +11,7 @@ import ProjectSubmission from '../models/ProjectSubmission.js';
 import Notification from '../models/Notification.js';
 import { getSettings } from '../utils/settings.js';
 import { loadStudent } from './studentPortalController.js';
-import { collegeIdQuery, collegeQuery } from '../middleware/collegeScope.js';
+import { collegeIdQuery, collegeQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
 import { certificateBlockers } from './certificateController.js';
 import { sendError } from '../utils/crud.js';
@@ -369,6 +369,7 @@ export async function submitProject(req, res) {
       return res.status(400).json({ message: 'Invalid milestone' });
     }
     const doc = await ProjectSubmission.create({
+      collegeId: project.collegeId || collegeOf(req),
       projectId: project.projectId,
       milestoneTitle,
       team: project.team,
@@ -387,7 +388,8 @@ export async function submitProject(req, res) {
 // GET /api/admin/projects — all projects (admin/faculty)
 export async function listProjects(req, res) {
   try {
-    const projects = await Project.find().sort({ createdAt: -1 }).lean();
+    // Only the caller's college (HA3).
+    const projects = await Project.find(await requestCollegeFilter(req, 'team')).sort({ createdAt: -1 }).lean();
     const ids = projects.map((p) => p.projectId);
     const submissions = await ProjectSubmission.find({ projectId: { $in: ids } }).sort({ createdAt: -1 }).lean();
     res.json(projects.map((p) => ({
@@ -404,14 +406,21 @@ export async function saveProject(req, res) {
   try {
     const body = req.body;
     if (!body.projectId || !body.title) return res.status(400).json({ message: 'projectId and title are required' });
-    const guide = body.guideId ? await Faculty.findOne({ facultyId: body.guideId }).select('name -_id').lean() : null;
+    // The guide and the team must belong to the caller's college (HA3).
+    const guide = body.guideId ? await Faculty.findOne({ facultyId: body.guideId, collegeId: collegeQuery(req) }).select('name -_id').lean() : null;
+    if (body.guideId && !guide) return res.status(400).json({ message: 'Guide not found in your college' });
+    const team = Array.isArray(body.team) ? body.team.map(String) : [];
+    if (team.length) {
+      const known = await Student.countDocuments({ rollno: { $in: team }, collegeId: collegeQuery(req) });
+      if (known !== new Set(team).size) return res.status(400).json({ message: 'Every team member must be a student of your college' });
+    }
     const fields = {
       projectId: body.projectId,
       title: body.title,
       description: body.description || '',
       semesterId: body.semesterId || '',
       courseId: body.courseId || '',
-      team: Array.isArray(body.team) ? body.team : [],
+      team,
       guideId: body.guideId || '',
       guideName: guide?.name || body.guideName || '',
       milestones: Array.isArray(body.milestones) ? body.milestones.filter((m) => m.title) : [],
@@ -419,11 +428,24 @@ export async function saveProject(req, res) {
       createdBy: req.user.identifier
     };
     const id = req.params.id || body._id;
-    const doc = await Project.findOneAndUpdate(id ? { _id: id } : { projectId: fields.projectId }, { $set: fields }, {
+    if (id && !mongoose.isValidObjectId(id)) return res.status(404).json({ message: 'Project not found' });
+    const mine = await requestCollegeFilter(req, 'team');
+    if (id) {
+      // Editing: only a project of this college.
+      const doc = await Project.findOneAndUpdate({ _id: id, ...mine }, { $set: fields }, { new: true, runValidators: true }).lean();
+      if (!doc) return res.status(404).json({ message: 'Project not found' });
+      return res.json(doc);
+    }
+    const existing = await Project.findOne({ projectId: fields.projectId }).select('collegeId -_id').lean();
+    if (existing && !(await Project.exists({ projectId: fields.projectId, ...mine }))) {
+      return res.status(409).json({ message: 'This project ID is already used', code: 'PROJECT_ID_TAKEN' });
+    }
+    const doc = await Project.findOneAndUpdate({ projectId: fields.projectId, ...mine }, { $set: fields, $setOnInsert: { collegeId: collegeOf(req) } }, {
       new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true
     }).lean();
-    res.status(id ? 200 : 201).json(doc);
+    res.status(existing ? 200 : 201).json(doc);
   } catch (error) {
+    if (error?.code === 11000) return res.status(409).json({ message: 'This project ID is already used', code: 'PROJECT_ID_TAKEN' });
     sendError(res, error, 'Could not save project');
   }
 }
@@ -432,6 +454,16 @@ export async function saveProject(req, res) {
 export async function reviewSubmission(req, res) {
   try {
     const { feedback, status } = req.body;
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Submission not found' });
+    // Only a submission of this college's project; a faculty member only for a
+    // project they guide; an HOD only for their department's projects (HA3).
+    const current = await ProjectSubmission.findById(req.params.id).select('projectId -_id').lean();
+    const project = current && await Project.findOne({ projectId: current.projectId, ...await requestCollegeFilter(req, 'team') }).lean();
+    const role = req.user.role;
+    const allowed = project && (role === 'admin'
+      || (role === 'faculty' && project.guideId === req.user.identifier)
+      || (role === 'hod' && (!project.courseId || project.courseId === req.user.departmentId)));
+    if (!allowed) return res.status(404).json({ message: 'Submission not found' });
     const doc = await ProjectSubmission.findByIdAndUpdate(req.params.id, {
       $set: {
         feedback: feedback || '',

@@ -4,6 +4,7 @@ import { requireDesignated } from '../middleware/designated.js';
 import { getSettings } from '../utils/settings.js';
 import { applyScope } from '../middleware/scope.js';
 import { collegeScope } from '../middleware/collegeScope.js';
+import { discardUploadOnFailure } from '../middleware/discardUpload.js';
 import { expireActingAssignments } from '../services/authorityLifecycle.js';
 import { requireHodPermission } from '../middleware/hodAccess.js';
 import { requireDeanPermission } from '../middleware/deanAccess.js';
@@ -231,7 +232,7 @@ router.post('/auth/active-role', setActiveRole);
 router.post('/auth/change-password', changePassword);
 router.get('/profile', getProfile);
 router.put('/profile', updateProfile);
-router.post('/profile/photo', uploadPhoto);
+router.post('/profile/photo', discardUploadOnFailure, uploadPhoto);
 router.put('/profile/preferences', student, updatePreferences);
 // New mobile number / alternate email are saved only after a one-time code check.
 router.post('/profile/verify/start', student, startVerification);
@@ -584,7 +585,7 @@ router.delete('/student/electives/:id', student, withdrawElective);
 router.get('/student/exam-options', student, examOptions);
 router.get('/student/exams', student, examOverview);
 router.post('/student/exams/register', student, submitRegistration);
-router.post('/student/exams/admit-correction', student, uploadDocuments.single('document'), raiseAdmitCorrection);
+router.post('/student/exams/admit-correction', student, discardUploadOnFailure, uploadDocuments.single('document'), raiseAdmitCorrection);
 router.get('/student/exams/corrections', student, listAdmitCorrections);
 
 // Fees
@@ -755,7 +756,7 @@ router.get('/student/certificates/options', student, certificateOptions);
 router.get('/student/placements', student, myPlacements);
 router.post('/student/placements/:driveId/apply', student, applyToDrive);
 router.get('/student/projects', student, myProjects);
-router.post('/student/projects/:projectId/submissions', student, uploadDocuments.single('file'), submitProject);
+router.post('/student/projects/:projectId/submissions', student, discardUploadOnFailure, uploadDocuments.single('file'), submitProject);
 
 // Placement cell (admin) — drives and applications
 router.get('/admin/placements', admin, listDrives);

@@ -767,9 +767,12 @@ describe('Step 04.6 HOD/Dean governance and acting authority expiry (TC61-TC84)'
     });
     const socket = await openSocket(expiring.token);
     await subscribe(socket, '/api/hod/timetable-change-requests?limit=200');
-    await ActingAssignment.updateOne({ _id: expiring.id }, { $set: { until: new Date(Date.now() + 300) } });
-    await pause(500);
+    // Listen before the appointment goes stale, and make it stale at once
+    // (`until` in the past) rather than waiting for a short window to lapse:
+    // the server's own 15 s sweep could otherwise expire it during the wait,
+    // emitting the denial before this listener existed.
     const deniedPromise = nextSync(socket, '/api/hod/timetable-change-requests?limit=200');
+    await ActingAssignment.updateOne({ _id: expiring.id }, { $set: { until: new Date(Date.now() - 1000) } });
     const expired = await reconcileActingExpiry();
     assert.ok(expired >= 1, 'acting expiry reconciliation should expire the timed-out appointment');
     const event = await deniedPromise;

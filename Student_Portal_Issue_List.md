@@ -282,3 +282,72 @@ These models had **no `collegeId` field**. Each now has `collegeId` (default MAI
 ### Final verification
 - Full integration suite 704/704, unit 16/16, client build OK, `git diff --check` clean.
 - Not done: browser testing of the client changes.
+
+---
+
+## Second audit (29 Dec 2026)
+
+A second check of the whole student portal: three code-reading agents (pages ↔ APIs, links/redirects, backend scenarios) and a live smoke test (239 API calls against an isolated, dropped database). All 25 `/student/*` routes, every sidebar/dashboard/notification link and every page ↔ API call were found to exist and match. The defects below were found. Low and High items are fixed; Medium items are open.
+
+### High (fixed)
+- **HA1** `GET /api/marks` for a student now returns only the published result (the same source as the Results page): rows of published `ResultPublication`s, without withheld rows and without final-scope rows that still have no external marks. Raw `Marks` rows (unpublished externals, grades, withheld) are never sent to a student. Staff are unchanged.
+- **HA2** Support desk `decide`:
+  - A closed request (Resolved/Rejected) returns 409 `ALREADY_DECIDED`. The row is closed atomically, so of two simultaneous decisions only one wins.
+  - Every source is changed only while it is still open (fee: Open/In review; profile: pending; admit card: Pending; revaluation: Pending/Under Review). A decision already taken in its own module is not overwritten.
+  - A refund/concession is created only when this decision actually closed the fee complaint.
+  - An approved profile correction is written to the account, through the same helper as the Department Office review (`applyCorrection`).
+  - An approved admit-card correction follows the Exam Cell path (`completeAdmitCorrection`): the card is corrected and reissued, and the student is told.
+  - **Decision taken:** a revaluation cannot be **approved** from the support desk (409 `USE_EXAM_CELL_REVIEW`), because approval needs the revised marks entered in the Exam Cell revaluation review. It can be rejected here, and the student is notified.
+- **HA3** Leave, profile correction, fee complaint, feedback, project and project submission now store `collegeId`, stamped on create from the person's college.
+  - Staff lists, reviews, responses, routing and the enrolment "profile corrections" list/verify (found during the fix) are limited to the caller's college. Another college's record answers 404.
+  - Older records saved without a college are matched through the person they belong to (`requestCollegeFilter` in `middleware/collegeScope.js`), not assumed to be MAIN. So a non-MAIN college keeps seeing its own older requests, and MAIN does not see another college's.
+  - Projects: the guide and every team member must be of the caller's college. A project ID used by another college returns 409 `PROJECT_ID_TAKEN`. A faculty member reviews only submissions of projects they guide; an HOD only their department's.
+  - Faculty lists for feedback (admin/HOD) are limited to the college.
+- **Existing test changed:** `enrolmentRecords.int.mjs`: its two students are in a COL-ENR batch but had no `collegeId`, so they defaulted to MAIN, and the COL-ENR admin could decide their correction only because reviews had no college check. The fixture now gives them `collegeId: 'COL-ENR'`. No assertion changed.
+- **Tests:** new `server/tests/integration/studentPortalHigh.int.mjs` (12 tests, DB `dms_stuhigh_*`). On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) all 12 fail.
+- **Verification:** full integration 728/728 on two runs, unit 16/16, client build OK, `git diff --check` clean. Not done: browser testing.
+
+### Open — Medium
+- **MA1** Hostel and transport ignore "service disabled" (confirmed live: 201 on complaint and pass).
+- **MA2** Leave/OD accepts "to" before "from" and impossible dates (confirmed live).
+- **MA3** Detained / suspended / graduated students can submit exam forms.
+- **MA4** A subject notice for an elective reaches every student of the semester.
+- **MA5** Dashboard events card shows other departments' events.
+- **MA6** Placement deadline closes at 05:30 IST on the deadline day (UTC midnight).
+- **MA7** `/api/admit/me` date sheet lists papers of unpublished sessions.
+- **MA8** Dashboard result card ignores unpublished / withheld results.
+- **MA9** Another college's Exam Cell can change an admit-card correction (update runs before the college check).
+- **MA10** An approved admit-card photo correction uses the typed text, not the uploaded photo.
+- **MA11** Library shows "₹0 fine" for overdue books.
+- **MA12** Decided certificate, leave, document complaint and exam form can be decided again.
+
+### Low (fixed)
+- **LB1** Library search with `(`, `*` etc. answered 500 → the search text is escaped (`utils/validate.js` `escapeRegex`).
+- **LB2** A non-text profile field (object/array) answered 500 → 400 "must be text".
+- **LB3** A DOB correction of `2005-02-30` was stored as 2 March → strict date check (`parseStrictDate`).
+- **LB4** Offline payment claim: refused when no fee is due or the amount is more than the balance; `paidOn` is checked strictly.
+- **LB5** Hostel complaint: only a student with an active allocation can raise one, and the room comes from the allocation (typed room ignored). Hostel page shows the form only to residents. **Existing test changed:** `studentPortalSmall.int.mjs` L6 now gives its student a room before the valid complaint; its assertions are unchanged.
+- **LB6** A Pending bus pass past its end date is marked Expired when the member applies again, so it no longer blocks; a current Pending pass still blocks (409).
+- **LB7** A second identical Pending admit-card correction (same session and field) → 409 `DUPLICATE_CORRECTION`.
+- **LB8** A rejected revaluation now notifies the student (with the remark), linking to Results.
+- **LB9** Refused uploads are deleted (`middleware/discardUpload.js` on profile photo, admit correction and project submission; kept on success).
+- **LB10** Links added to fee notifications (payment verified/failed, online payment, adjustment, reminder) and to the elective decision notification.
+- **LB11** Timetable change link (`?change=`) opened after the change date said "no longer available" → `GET /api/student/timetable-changes?id=` returns that change regardless of the date window, still limited to the student's own classes.
+- **LB12 (client)** Bell: an already-read notification now still opens its record.
+- **LB13 (client)** Exams, Results and Materials follow a new `?sessionId/tab`, `?semesterId`, `?subjectId` when a notification is opened on the same page; `#electives` scrolls once the electives card loads.
+- **LB14 (client)** Login returns to the page that was asked for (protected route `state.from`, or `?next=` after an expired session); only a path inside the user's own portal is accepted (`utils/roleHome.js`).
+- **LB15 (client)** My Requests highlights a request opened by its thread reference too.
+- **LB16 (client)** Change Password has a "Back to portal" link.
+- **LB17 (client)** Events lists upcoming events first (soonest on top) and past events in a separate section.
+- **LB18 (client)** Transport shows an error when the pass list fails; Certificates shows an error when "Open certificate" fails and no longer shows a made-up list of types when the options request fails.
+- **LB19 (client)** The Exam Cell portal is `/exam-cell`, but several places built `/${role}` (`/examCell`, a blank page). Home, Login, ProtectedRoute, role switch and the bell use `homeFor(role)`; the Exam Cell portal now has the profile and notifications routes.
+- **Not changed (needs decision):** forced password change on first login. `passwordChanged` exists on the models but nothing sets it, so turning it on would force every existing account to change its password.
+- **Dropped:** the agent's "HOD attendance-correction decision has no link" pointed at `hodController.reviewCorrection`, which no route uses; the routed `hodReviewCorrection` already links.
+
+### Verification after the Low fixes
+- New `server/tests/integration/studentPortalLow.int.mjs` (11 tests, DB `dms_stulow_*`), plus an LB11 check added to `timetableChangesStep044.int.mjs`. On the old code (`server/src` from HEAD, restored and checked identical with `diff -r`) 10 of the 11 fail and the LB11 check fails; the one that passes is the "valid claim is accepted" guard.
+- TC53/TC59 in `academicStep047.int.mjs` failed on Tuesdays (403). They sent no date, so the server used today, and on the fixture week's Tuesday F1's DBMS class is covered by substitute F2. The 403 is correct behaviour; the tests were date-dependent. Fixed the same way as TC106/TC107 (PR #59): they now ask for `week.MONDAY` (the day TC54 already uses). TC53 also asserts that F1 gets 403 "substitute" on `week.TUESDAY`. No server code changed and no expected value was changed.
+- Full integration after that: 716/716.
+- One earlier run also had `realtimeSync` TEST03/TEST59 time out waiting for a socket event; the file passed 3 of 3 runs alone. Timeouts were not changed.
+- Unit 16/16, client tests 10/10, client build OK, `git diff --check` clean.
+- Not done: browser testing of the client changes.

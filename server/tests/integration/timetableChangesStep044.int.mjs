@@ -1052,6 +1052,18 @@ describe('Step 04.4 substitution eligibility, invitation, acceptance and access'
     assert.equal(staVisible.status, 200);
     assert.ok(!staVisible.data.some((r) => String(r._id) === id));
 
+    // A notification link (?change=<id>) must still open the change after its
+    // date has passed: ?id= ignores the date window but not the student scope.
+    const later = new Date(Date.parse(`${date}T00:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10);
+    const windowOnly = await call('GET', `/api/student/timetable-changes?from=${later}`, { token: t.student });
+    assert.ok(!windowOnly.data.some((r) => String(r._id) === id), 'outside the date window without ?id=');
+    const byId = await call('GET', `/api/student/timetable-changes?id=${id}&from=${later}`, { token: t.student });
+    assert.equal(byId.status, 200, JSON.stringify(byId.data));
+    assert.deepEqual(byId.data.map((r) => String(r._id)), [id]);
+    const st3ById = await call('GET', `/api/student/timetable-changes?id=${id}`, { token: st3 });
+    assert.equal(st3ById.status, 200);
+    assert.equal(st3ById.data.length, 0, 'another section never sees the change, even by id');
+
     const f2Notifications = await call('GET', '/api/notifications', { token: t.f2 });
     assert.equal(f2Notifications.status, 200);
     assert.ok(f2Notifications.data.some((n) => n.recipient === 'F2' && n.recordId === id));

@@ -53,6 +53,25 @@ export default function Exams() {
     if (params.get('tab')) setTab(params.get('tab'));
   }, [options.data]);
 
+  // A notification opened while this page is already showing changes only the
+  // query string; follow its session and tab.
+  const linkKey = `${params.get('sessionId') || ''}|${params.get('tab') || ''}`;
+  const seenLink = useRef(linkKey);
+  useEffect(() => {
+    if (seenLink.current === linkKey || !options.data) return;
+    seenLink.current = linkKey;
+    const sessionId = params.get('sessionId');
+    if (sessionId) {
+      const session = options.data.sessions.find((s) => s.sessionId === sessionId);
+      setFilters((current) => ({
+        academicYear: session?.academicYear ?? current.academicYear,
+        semesterId: session?.semesterId ?? current.semesterId,
+        sessionId
+      }));
+    }
+    if (params.get('tab')) setTab(params.get('tab'));
+  }, [linkKey, options.data]);
+
   const overview = useFetch(
     filters.sessionId ? `/api/student/exams?sessionId=${encodeURIComponent(filters.sessionId)}` : '',
     {

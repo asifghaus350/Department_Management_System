@@ -6,13 +6,14 @@ import { Alert, Badge, Card, DataTable, ErrorBox, Field, Loading, PageHeader } f
 export default function StudentHostel() {
   const allocations = useFetch('/api/hostel/allocations');
   const complaints = useFetch('/api/hostel/complaints');
-  const [form, setForm] = useState({ roomNo: '', type: 'Other', description: '' });
+  const [form, setForm] = useState({ type: 'Other', description: '' });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   if (allocations.loading || complaints.loading) return <Loading />;
-  if (allocations.error) return <ErrorBox message={allocations.error} />;
+  if (allocations.error) return <ErrorBox message={allocations.error} onRetry={allocations.reload} />;
+  if (complaints.error) return <ErrorBox message={complaints.error} onRetry={complaints.reload} />;
 
   const active = (allocations.data || []).find((a) => a.status === 'Active');
 
@@ -22,7 +23,7 @@ export default function StudentHostel() {
     setError('');
     try {
       await api.post('/api/hostel/complaints', form);
-      setForm({ roomNo: '', type: 'Other', description: '' });
+      setForm({ type: 'Other', description: '' });
       setMessage('Complaint submitted');
       complaints.reload();
     } catch (err) { setError(apiMessage(err, 'Could not submit complaint')); }
@@ -48,8 +49,10 @@ export default function StudentHostel() {
 
       <Card className="form-card" style={{ marginTop: 16 }}>
         <div className="card-title"><h2>Raise a complaint</h2></div>
+        {/* Complaints are for residents; the room is taken from the allotment. */}
+        {!active ? <p className="muted">You can raise a hostel complaint once a room is allotted to you.</p> : (
         <form onSubmit={submit} className="form-grid">
-          <Field label="Room"><input value={form.roomNo} onChange={(e) => setForm({ ...form, roomNo: e.target.value })} placeholder={active?.roomNo || 'Room number'} /></Field>
+          <Field label="Room"><input value={active.roomNo} readOnly /></Field>
           <Field label="Type">
             <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
               {['Electrical', 'Plumbing', 'Cleanliness', 'Other'].map((t) => <option key={t}>{t}</option>)}
@@ -58,6 +61,7 @@ export default function StudentHostel() {
           <Field label="Description"><textarea rows="3" required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
           <div className="form-actions"><button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit complaint'}</button></div>
         </form>
+        )}
       </Card>
 
       <Card style={{ marginTop: 16 }}>

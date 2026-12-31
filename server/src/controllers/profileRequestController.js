@@ -9,7 +9,9 @@ import Dean from '../models/Dean.js';
 import Course from '../models/Course.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
 import { sendError } from '../utils/crud.js';
-import { recordAuthority } from '../utils/authority.js';
+import { collegeOf, recordAuthority } from '../utils/authority.js';
+import { parseStrictDate } from '../utils/validate.js';
+import { requestCollegeFilter } from '../middleware/collegeScope.js';
 import { uploadDir, uploadDocuments } from '../config/upload.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
@@ -31,6 +33,32 @@ const NEEDS_DOCUMENT = ['name', 'dob', 'academicRecord'];
 // correction is made by staff in the owning module.
 const NOT_AUTO_APPLIED = ['academicRecord'];
 
+// Fields whose correction is made by hand in the academic record; approving
+// them needs a note saying what was changed.
+export const isManualCorrection = (field) => NOT_AUTO_APPLIED.includes(field);
+
+// Checks that an approved correction can be written to the account. Returns an
+// error ({ status, message }) or null. Used by the review here and by the
+// support desk, so both apply a correction the same way.
+export function correctionBlocker(request) {
+  if (NOT_AUTO_APPLIED.includes(request.field)) return null;
+  if (!(REQUESTABLE[request.role] || []).includes(request.field)) return { status: 400, message: 'This field cannot be changed' };
+  if (!MODELS[request.role]) return { status: 400, message: 'This account type cannot be corrected here' };
+  return null;
+}
+
+// Writes an approved correction to the account (name, DOB, …).
+export async function applyCorrection(request) {
+  const blocked = correctionBlocker(request);
+  if (blocked) return blocked;
+  if (NOT_AUTO_APPLIED.includes(request.field)) return null;
+  const user = await MODELS[request.role].findById(request.userId);
+  if (!user) return { status: 404, message: 'Account not found' };
+  user[request.field] = request.field === 'dob' ? new Date(request.requestedValue) : request.requestedValue;
+  await user.save();
+  return null;
+}
+
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const fileUrl = (file) => `/uploads/${file.filename}`;
 
@@ -51,8 +79,11 @@ async function routingFor(user) {
 }
 
 // Which pending requests a reviewer may see and decide.
-function reviewerScope(user) {
-  const notSelf = { $nor: [{ userId: user.id, role: user.role }] };
+// Reviewers only ever see requests of their own college (HA3), then their
+// own department/school rules.
+async function reviewerScope(req) {
+  const user = req.user;
+  const notSelf = { $nor: [{ userId: user.id, role: user.role }], ...await requestCollegeFilter(req, 'identifier', ['student', 'faculty', 'hod', 'dean', 'admin']) };
   if (user.role === 'admin') return notSelf;
   if (user.role === 'hod') {
     return { ...notSelf, departmentId: user.departmentId || '__none__', role: { $in: ['student', 'faculty'] } };
@@ -98,8 +129,9 @@ export const createRequest = [
         requestedValue = fileUrl(photo);
       }
       if (field === 'dob') {
-        const date = new Date(requestedValue);
-        if (!requestedValue || Number.isNaN(date.getTime()) || date > new Date()) {
+        // Strict: 2005-02-30 is refused, not rolled over to 2 March.
+        const date = parseStrictDate(requestedValue);
+        if (!date || date > new Date()) {
           removeUploads(req);
           return res.status(400).json({ message: 'Enter a valid date of birth' });
         }
@@ -149,6 +181,7 @@ export const createRequest = [
         role: req.user.role,
         identifier: req.user.identifier,
         name: user.name || req.user.name || '',
+        collegeId: collegeOf(req),
         ...routing,
         field,
         currentValue,
@@ -176,7 +209,7 @@ export async function listMyRequests(req, res) {
 
 export async function listAllRequests(req, res) {
   try {
-    const requests = await ProfileChangeRequest.find({ ...reviewerScope(req.user), status: 'pending' })
+    const requests = await ProfileChangeRequest.find({ ...await reviewerScope(req), status: 'pending' })
       .sort({ createdAt: 1 }).lean();
     res.json(requests);
   } catch (error) {
@@ -191,7 +224,8 @@ export async function reviewRequest(req, res) {
     if (!['approved', 'rejected'].includes(status)) {
       return res.status(400).json({ message: 'Status must be approved or rejected' });
     }
-    const request = await ProfileChangeRequest.findOne({ _id: req.params.id, ...reviewerScope(req.user) });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const request = await ProfileChangeRequest.findOne({ _id: req.params.id, ...await reviewerScope(req) });
     if (!request) return res.status(404).json({ message: 'Request not found' });
     if (request.status !== 'pending') return res.status(409).json({ message: 'This request was already reviewed' });
     if (status === 'rejected' && reviewNote.length < 3) {
@@ -201,16 +235,9 @@ export async function reviewRequest(req, res) {
       return res.status(400).json({ message: 'Describe the correction made to the academic record' });
     }
 
-    if (status === 'approved' && !NOT_AUTO_APPLIED.includes(request.field)) {
-      const allowed = REQUESTABLE[request.role] || [];
-      if (!allowed.includes(request.field)) {
-        return res.status(400).json({ message: 'This field cannot be changed' });
-      }
-      const Model = MODELS[request.role];
-      const user = await Model.findById(request.userId);
-      if (!user) return res.status(404).json({ message: 'Account not found' });
-      user[request.field] = request.field === 'dob' ? new Date(request.requestedValue) : request.requestedValue;
-      await user.save();
+    if (status === 'approved') {
+      const failed = await applyCorrection(request);
+      if (failed) return res.status(failed.status).json({ message: failed.message });
     }
 
     request.status = status;

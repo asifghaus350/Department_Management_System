@@ -387,6 +387,13 @@ export async function raiseAdmitCorrection(req, res) {
     // Only a session the student can see: Published, active, in their own semesters.
     const session = (await accessibleSessions(student)).find((s) => s.sessionId === String(sessionId));
     if (!session) return res.status(404).json({ message: 'Exam session not found' });
+    // One open request per field and session: a second identical request
+    // would only queue duplicate work for the Exam Cell.
+    const pending = await AdmitCardCorrection.findOne({ rollno: student.rollno, sessionId: String(sessionId), field, status: 'Pending' })
+      .select('reference -_id').lean();
+    if (pending) {
+      return res.status(409).json({ message: `Your ${field.toLowerCase()} correction ${pending.reference} is already with the Exam Cell`, code: 'DUPLICATE_CORRECTION' });
+    }
     const card = await AdmitCard.findOne({ rollno: student.rollno, sessionId }).sort({ version: -1 }).lean();
 
     const doc = await AdmitCardCorrection.create({

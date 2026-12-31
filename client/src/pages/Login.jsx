@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { homeFor, safeReturnPath } from '../utils/roleHome';
 import { useAuth } from '../context/AuthContext';
 import { apiMessage } from '../api/http';
 import { Alert } from '../components/UI';
@@ -51,6 +52,7 @@ function Icon({ name, size = 18 }) {
 export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [form, setForm] = useState({
     username: '',
     password: '',
@@ -60,7 +62,14 @@ export default function Login() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  if (user) return <Navigate to={`/${user.role}`} replace />;
+  // The page asked for before signing in: from a protected route (state.from)
+  // or from an expired session (?next=). Only used if it is in the user's
+  // own portal.
+  const returnTo = location.state?.from || new URLSearchParams(location.search).get('next') || '';
+  if (user) {
+    const home = homeFor(user.role);
+    return <Navigate to={safeReturnPath(returnTo, home) || home} replace />;
+  }
 
   const role = ROLES.find((item) => item.value === form.usertype) || ROLES[0];
   const update = (event) => setForm({ ...form, [event.target.name]: event.target.value });
@@ -70,7 +79,7 @@ export default function Login() {
     setBusy(true);
     try {
       const redirect = await login(credentials);
-      navigate(redirect, { replace: true });
+      navigate(safeReturnPath(returnTo, redirect) || redirect, { replace: true });
     } catch (err) {
       setError(apiMessage(err, 'Could not sign in'));
     } finally {
