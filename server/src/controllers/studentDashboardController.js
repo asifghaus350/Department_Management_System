@@ -75,7 +75,18 @@ export async function studentDashboard(req, res) {
 
       widget('assignments', async () => {
         await syncLateRecipients(student);
-        const rows = await Assignment.find({ rollno: student.rollno, collegeId: collegeQuery(req), completionStatus: 'Incomplete' })
+        // X14: only this semester's work is pending; an earlier semester's
+        // unsubmitted assignment stays on the Assignments page as history.
+        // A legacy row without a semester counts when its subject is current.
+        const rows = await Assignment.find({
+          rollno: student.rollno,
+          collegeId: collegeQuery(req),
+          completionStatus: 'Incomplete',
+          $or: [
+            { semesterId: student.semesterId },
+            { semesterId: { $in: [null, ''] }, subjectId: { $in: subjectIds } }
+          ]
+        })
           .select('assignmentName subjectId dueDate').sort({ dueDate: 1 }).lean();
         return {
           pending: rows.length,
