@@ -8,7 +8,9 @@ import FeeComplaint, { COMPLAINT_TYPES } from '../models/FeeComplaint.js';
 import Student from '../models/Student.js';
 import Semester from '../models/Semester.js';
 import Notification from '../models/Notification.js';
-import { computeFee, feeStatusFor, newAttemptRef, newReceiptNo } from '../utils/fees.js';
+import {
+  computeFee, feeStatusFor, newAttemptRef, newReceiptNo, structureAsOf, structureForStudent, STRUCTURE_TERMS
+} from '../utils/fees.js';
 import {
   createOrder, fetchOrderPayments, fetchPayment, onlineEnabled, razorpayKeys,
   validCheckoutSignature, validWebhookSignature
@@ -99,10 +101,34 @@ export async function saveStructure(req, res) {
     if (!semester) return res.status(404).json({ message: 'Semester not found' });
     data.courseId = semester.courseId || data.courseId;
 
-    const doc = req.params.id
-      ? await FeeStructure.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true }).lean()
-      : await FeeStructure.create(data);
-    if (!doc) return res.status(404).json({ message: 'Fee structure not found' });
+    let doc;
+    if (req.params.id) {
+      if (!isId(req.params.id)) return res.status(404).json({ message: 'Fee structure not found' });
+      const previous = await FeeStructure.findById(req.params.id).lean();
+      if (!previous) return res.status(404).json({ message: 'Fee structure not found' });
+      // X8: keep the version being replaced, so students who have already left
+      // this semester keep the fee they were charged. Written in the same
+      // update as the change; a concurrent edit must reload and retry.
+      const terms = (row) => JSON.stringify(STRUCTURE_TERMS.map((k) => (row[k] instanceof Date ? row[k].toISOString() : row[k] ?? null)));
+      const changed = terms(previous) !== terms({ ...data, dueDate: data.dueDate ? new Date(data.dueDate) : data.dueDate });
+      const update = changed
+        ? {
+          $set: data,
+          $push: {
+            revisions: {
+              ...Object.fromEntries(STRUCTURE_TERMS.map((k) => [k, previous[k]])),
+              validUntil: new Date(), replacedBy: req.user.identifier
+            }
+          }
+        }
+        : { $set: data };
+      doc = await FeeStructure.findOneAndUpdate(
+        { _id: previous._id, updatedAt: previous.updatedAt }, update, { new: true, runValidators: true }
+      ).lean();
+      if (!doc) return res.status(409).json({ message: 'The fee structure was changed by someone else. Reload and try again.' });
+    } else {
+      doc = await FeeStructure.create(data);
+    }
     emitSync('fee.updated', {
       roles: ['student', 'admin', 'accounts'], departments: [doc.courseId || '']
     }, { resourceId: doc._id, version: Date.now() });
@@ -172,7 +198,8 @@ async function buildAccount(rollno, collegeId, semesterId) {
     .filter((id) => id && !semesters.some((s) => s.semesterId === id))
     .forEach((id) => semesters.push({ semesterId: id, name: id, current: false }));
   const selected = semesterId && semesters.some((s) => s.semesterId === semesterId) ? semesterId : student.semesterId;
-  const structure = await FeeStructure.findOne({ semesterId: selected }).lean();
+  // A semester the student has left is shown as it was charged then (X8).
+  const structure = structureForStudent(await FeeStructure.findOne({ semesterId: selected }).lean(), student);
   const ofSemester = (rows) => rows.filter((r) => r.semesterId === selected);
   const now = Date.now();
 
@@ -479,7 +506,8 @@ export async function receipt(req, res) {
     }
     const [student, structure, semester, settings] = await Promise.all([
       loadStudent(payment.rollno, req.collegeId),
-      FeeStructure.findOne({ semesterId: payment.semesterId }).lean(),
+      FeeStructure.findOne({ semesterId: payment.semesterId }).lean()
+        .then((structure) => structureAsOf(structure, payment.paidAt || payment.createdAt)),
       Semester.findOne({ semesterId: payment.semesterId }).select('name -_id').lean(),
       getSettings()
     ]);

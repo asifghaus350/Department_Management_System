@@ -420,7 +420,7 @@ Results: integration 772/772, unit 16/16, client 10/10, client build OK.
 - **X5** Undoing a timetable change is not announced.
 - **X6** Assignments reach only students in scope when created.
 - **X7** No notification for leave, certificate, profile, document complaint, hostel, bus pass and support-desk decisions.
-- **X8** Editing a semester's fee structure changes promoted students' fee history.
+- **X8 (fixed)** Editing a semester's fee structure changed promoted students' fee history. `saveStructure` now keeps the replaced version in `FeeStructure.revisions`, with `validUntil` and `replacedBy`. The change and its revision are written in one update, and a concurrent edit gets 409. A save with no change adds no revision. New helpers in `utils/fees.js`: `structureAsOf`, `leftSemesterAt` and `structureForStudent`. A student who has left a semester (`semesterHistory.until`) is charged the version in force when they left. This applies to the student's fee account (`buildAccount`) and to the no-dues check (`duesAcrossSemesters`). Students still in the semester get the current version. A receipt shows the version in force when it was paid. Tests: `feeHistoryX8.int.mjs` (4 tests; the 3 API tests fail on the previous code). Integration 788/788.
 - **X9** Changing a semester through "placement" drops the student's history.
 - **X10–X17** Edited timetable change not re-announced; timetable notifications to students not taking an elective; other missing notifications; dashboard counts (requests, old assignments, admit papers); My Requests admit link without session; delayed live refresh on some pages.
 

@@ -4,6 +4,31 @@ import FeePayment from '../models/FeePayment.js';
 import FeeAdjustment from '../models/FeeAdjustment.js';
 import { endOfAcademicDay } from './academicTime.js';
 
+// Fields of a fee structure that decide what a student owes (X8).
+export const STRUCTURE_TERMS = ['session', 'heads', 'dueDate', 'installments', 'allowPartial', 'lateFinePerDay', 'maxLateFine', 'notes'];
+
+/** The version of a fee structure that applied at a moment (null/undefined: the current one). */
+export function structureAsOf(structure, at) {
+  if (!structure || !at) return structure;
+  const time = new Date(at).getTime();
+  if (Number.isNaN(time)) return structure;
+  const revision = [...(structure.revisions || [])]
+    .filter((r) => r?.validUntil && new Date(r.validUntil).getTime() > time)
+    .sort((a, b) => new Date(a.validUntil) - new Date(b.validUntil))[0];
+  return revision ? { ...structure, ...revision } : structure;
+}
+
+/** When the student left a semester they are no longer in; null for the current one. */
+export function leftSemesterAt(student, semesterId) {
+  if (!student || !semesterId || student.semesterId === semesterId) return null;
+  const left = (student.semesterHistory || []).filter((h) => h.semesterId === semesterId && h.until)
+    .map((h) => new Date(h.until).getTime()).filter((t) => !Number.isNaN(t));
+  return left.length ? new Date(Math.max(...left)) : null;
+}
+
+/** The fee structure that applies to this student for a semester (X8). */
+export const structureForStudent = (structure, student) => structureAsOf(structure, leftSemesterAt(student, structure?.semesterId));
+
 const DAY = 24 * 60 * 60 * 1000;
 const sum = (rows, key = 'amount') => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
 // Collision-free enough for unique indexes: time order + 8 random hex chars.
@@ -125,7 +150,7 @@ export async function duesAcrossSemesters(student) {
   ]);
   const semesters = structures.map((structure) => {
     const own = (rows) => rows.filter((r) => r.semesterId === structure.semesterId);
-    const fee = computeFee(structure, own(payments), new Date(), own(adjustments));
+    const fee = computeFee(structureForStudent(structure, student), own(payments), new Date(), own(adjustments));
     return { semesterId: structure.semesterId, balance: Number(fee?.balance) || 0 };
   }).filter((s) => s.balance > 0);
   return { balance: semesters.reduce((n, s) => n + s.balance, 0), semesters };

@@ -29,7 +29,10 @@ const feeStructureSchema = new mongoose.Schema(
     allowPartial: { type: Boolean, default: true },
     lateFinePerDay: { type: Number, min: 0, default: 0 },
     maxLateFine: { type: Number, min: 0, default: 0 }, // 0 = no cap
-    notes: { type: String, trim: true, default: '' }
+    notes: { type: String, trim: true, default: '' },
+    // X8: earlier versions, each with the moment it stopped applying. A student
+    // who has left the semester is charged the version in force when they left.
+    revisions: { type: [mongoose.Schema.Types.Mixed], default: [] }
   },
   { timestamps: true }
 );
