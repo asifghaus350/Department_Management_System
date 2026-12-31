@@ -24,7 +24,12 @@ const facultyAssignmentSchema = new mongoose.Schema(
     allowResubmission: { type: Boolean, default: true },
     maxMarks: { type: Number, min: 0, default: 0 }, // 0 = not graded
     marksPublished: { type: Boolean, default: false },
-    createdBy: { type: String, trim: true }
+    createdBy: { type: String, trim: true },
+    // X6: true when the assignment was set for the whole scope (no hand-picked
+    // students). A student who joins that scope later still receives it while
+    // it is open. Unknown (false) for assignments created before this field.
+    openScope: { type: Boolean, default: false },
+    courseIds: { type: [String], default: [] }
   },
   { timestamps: true }
 );

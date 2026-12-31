@@ -10,7 +10,8 @@ import Student from '../models/Student.js';
 import FacultySubject from '../models/FacultySubject.js';
 import TeachingAllocation from '../models/TeachingAllocation.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
-import { collegeQuery } from '../middleware/collegeScope.js';
+import { collegeQuery, collegeIdQuery } from '../middleware/collegeScope.js';
+import { enrolledSubjects } from '../utils/enrolment.js';
 import { sendError } from '../utils/crud.js';
 import { uploadDir } from '../config/upload.js';
 import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
@@ -111,11 +112,67 @@ function studentView(row, master) {
 
 /* ---------------- Lists ---------------- */
 
+// X6: recipients were fixed when the assignment was created, so a student who
+// joined the section, lab group or semester afterwards never received it.
+// When a student opens their assignments, every open, whole-scope assignment
+// they now fall in is added for them. Hand-picked assignments, closed ones and
+// those created before openScope existed are left as they are.
+const ELIGIBLE_ENROLMENT = ['Active', 'Provisional'];
+export async function syncLateRecipients(student) {
+  if (!student?.rollno || !student.semesterId) return 0;
+  if (!ELIGIBLE_ENROLMENT.includes(student.enrolmentStatus || 'Active')) return 0;
+  if (student.enrolledOn && new Date(student.enrolledOn) > new Date()) return 0;
+  const subjectIds = (await enrolledSubjects(student)).map((s) => s.subjectId);
+  if (!subjectIds.length) return 0;
+  const masters = await FacultyAssignment.find({
+    openScope: true,
+    collegeId: collegeIdQuery(student.collegeId),
+    semesterId: student.semesterId,
+    subjectId: { $in: subjectIds }
+  }).lean();
+  if (!masters.length) return 0;
+  const have = new Set((await Assignment.find({ rollno: student.rollno, facultyAssignmentId: { $in: masters.map((m) => m._id) } })
+    .select('facultyAssignmentId -_id').lean()).map((r) => String(r.facultyAssignmentId)));
+  const fits = (list, value) => !list?.length || list.includes(String(value || ''));
+  let added = 0;
+  for (const master of masters) {
+    if (have.has(String(master._id))) continue;
+    if (!fits(master.sections, student.section) || !fits(master.labGroups, student.labGroup)) continue;
+    if (!fits(master.courseIds, student.courseId)) continue;
+    if (master.batch && master.batch !== String(student.session || '')) continue;
+    if (!windowFor(policyOf(master)).open) continue;
+    const result = await Assignment.updateOne(
+      { rollno: student.rollno, facultyAssignmentId: master._id },
+      {
+        $setOnInsert: {
+          collegeId: master.collegeId,
+          semesterId: master.semesterId,
+          subjectId: master.subjectId,
+          section: student.section || '',
+          labGroup: student.labGroup || '',
+          courseId: student.courseId || '',
+          batch: student.session || '',
+          assignmentName: master.assignmentName,
+          description: master.description,
+          dueDate: master.dueDate,
+          answer: '',
+          completionStatus: 'Incomplete'
+        }
+      },
+      { upsert: true }
+    ).catch((error) => (error.code === 11000 ? { upsertedCount: 0 } : Promise.reject(error)));
+    if (result.upsertedCount) added += 1;
+  }
+  return added;
+}
+
 export async function listAssignments(req, res) {
   try {
     if (!req.collegeId) return res.status(403).json({ message: 'College context required' });
     const collegeId = collegeQuery(req);
     if (req.user.role === 'student') {
+      const me = await Student.findOne({ rollno: req.user.identifier, collegeId }).select('-password').lean();
+      if (me) await syncLateRecipients(me);
       const rows = await Assignment.find({ rollno: req.user.identifier, collegeId }).sort({ dueDate: 1, createdAt: -1 }).lean();
       const masters = await FacultyAssignment.find({ _id: { $in: rows.map((r) => r.facultyAssignmentId).filter(Boolean) }, collegeId }).lean();
       const mMap = Object.fromEntries(masters.map((m) => [String(m._id), m]));
@@ -328,6 +385,9 @@ export async function createAssignment(req, res) {
       batch: String(b.batch || '').trim(),
       courseId: scoped?.courseIds?.[0] || '',
       scopeSource: scoped?.source || 'admin',
+      // A hand-picked list of students is not extended to later arrivals (X6).
+      openScope: Boolean(scoped) && !(Array.isArray(b.rollnos) ? b.rollnos.length : String(b.rollnos || '').trim()),
+      courseIds: scoped?.courseIds || [],
       requestId: b.requestId ? String(b.requestId) : '',
       acceptedTypes: policy.types,
       maxSizeMb: policy.maxSizeMb,
