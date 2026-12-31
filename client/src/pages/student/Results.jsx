@@ -27,6 +27,7 @@ export default function Results() {
   const [applySubject, setApplySubject] = useState('');
   const [reason, setReason] = useState('');
   const [applyError, setApplyError] = useState('');
+  const [applyMessage, setApplyMessage] = useState('');
 
   // Normalise once. A malformed backend shape can never reach .map() below.
   const view = useMemo(() => normalizeResults(data), [data]);
@@ -72,12 +73,13 @@ export default function Results() {
               <button className="btn primary" disabled={downloading} onClick={downloadPdf}>{downloading ? 'Preparing marksheet…' : 'Download marksheet PDF'}</button>
                <button className="btn ghost" onClick={() => setPrinting(true)}>Print / save as PDF</button>
                {active.scope === 'final' && <button className="btn ghost" onClick={() => {
-                 setApplySubject(''); setReason(''); setApplyError(''); setApplying(true);
+                 setApplySubject(''); setReason(''); setApplyError(''); setApplyMessage(''); setApplying(true);
                }}>Request revaluation</button>}
             </div>
           )}
         />
 
+        <Alert type="success" message={applyMessage} onClose={() => setApplyMessage('')} />
         <Alert type="error" message={downloadError} onClose={() => setDownloadError('')} />
 
         {!results.length ? (
@@ -198,10 +200,14 @@ export default function Results() {
               if (applyBusy) return;
               setApplyBusy(true); setApplyError('');
               try {
-                await api.post('/api/student/results/revaluation-request', {
+                const res = await api.post('/api/student/results/revaluation-request', {
                   subjectId: applySubject, sessionId: active.sessionId || active.semesterId, reason: reason.trim()
                 });
                 revaluations.reload(); setApplying(false);
+                // Confirm the request was received (C11).
+                const subjectName = active.subjects?.find((x) => x.subjectId === applySubject)?.name || applySubject;
+                const reference = res?.data?.request?.reference;
+                setApplyMessage(`Revaluation request for ${subjectName} submitted${reference ? ` (${reference})` : ''}. Track it under Revaluation history or My Requests.`);
               } catch (err) { setApplyError(apiMessage(err, 'Could not submit revaluation request')); }
               finally { setApplyBusy(false); }
             }}>{applyBusy ? 'Submitting…' : 'Submit request'}</button></div>

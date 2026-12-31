@@ -10,6 +10,7 @@ export default function StudentProjects() {
   const [submitting, setSubmitting] = useState(null);
   const [form, setForm] = useState({ milestoneTitle: '', note: '', file: null });
   const [message, setMessage] = useState('');
+  const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
 
   if (loading) return <Loading />;
@@ -19,7 +20,7 @@ export default function StudentProjects() {
 
   const submit = async (event) => {
     event.preventDefault();
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); setFormError('');
     try {
       const body = new FormData();
       body.append('milestoneTitle', form.milestoneTitle);
@@ -33,7 +34,8 @@ export default function StudentProjects() {
       setForm({ milestoneTitle: '', note: '', file: null });
       reload();
     } catch (err) {
-      setMessage(apiMessage(err, 'Could not submit work'));
+      // Shown inside the open form, as an error (C4).
+      setFormError(apiMessage(err, 'Could not submit work'));
     } finally {
       setBusy(false);
     }
@@ -85,7 +87,7 @@ export default function StudentProjects() {
                         {p.status !== 'Completed' && !subs.some((s) => s.status === 'Reviewed') && (
                           <button
                             className="btn small primary"
-                            onClick={() => { setSubmitting(p); setForm({ milestoneTitle: m.title, note: '', file: null }); }}
+                            onClick={() => { setSubmitting(p); setFormError(''); setForm({ milestoneTitle: m.title, note: '', file: null }); }}
                           >{latest ? 'Resubmit' : 'Submit'}</button>
                         )}
                       </div>
@@ -109,6 +111,7 @@ export default function StudentProjects() {
       {submitting && (
         <Modal title={`Submit · ${submitting.title}`} onClose={() => setSubmitting(null)}>
           <form onSubmit={submit}>
+            <Alert type="error" message={formError} onClose={() => setFormError('')} />
             <Field label="Milestone">
               <select value={form.milestoneTitle} onChange={(e) => setForm({ ...form, milestoneTitle: e.target.value })}>
                 {submitting.milestones.map((m, i) => <option key={i} value={m.title}>{m.title}</option>)}

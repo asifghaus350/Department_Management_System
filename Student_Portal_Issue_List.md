@@ -393,18 +393,21 @@ Three read-only agents (client pages ↔ APIs, backend security/validation, staf
 - **Tests:** new `server/tests/integration/studentPortalThirdB.int.mjs` (22 tests). On the old code (HEAD `server/src`, restored and checked identical) 20 fail; the two that pass are the B18 helper (the new file was copied in so the test file could load) and B4's withdraw-then-review case, which the old code already refused (the race was the defect).
 - **Verification:** full integration 767/767 on runs 1 and 3; run 2 had 765/767 (realtimeSync TEST17 timed out waiting for an invalidation under load, and TEST59 then counted that late check). `realtimeSync.int.mjs` alone passed 4 of 4 runs. Unit 16/16, client tests 10/10, client build OK, `git diff --check` clean. Not done: browser testing.
 
-### Client (open)
-- **C1** Dashboard "My requests" counts only `pending` (also X13).
-- **C2** Dashboard attendance % is an unweighted mean; the Attendance page is weighted.
-- **C3** Leave form errors show behind the open modal.
-- **C4** Project submission errors show behind the modal, in a success style.
-- **C5** Admit-card PDF download errors are swallowed.
-- **C6** Library: failed return shown as success; load errors shown as "no books"; fine total not shown.
-- **C7** Placement apply errors shown in a success style.
-- **C8** Offline payment date defaults to the UTC date (yesterday before 05:30 IST).
-- **C9** Dashboard admit paper count includes papers that are not the student's (also X15).
-- **C10** Dashboard Announcements "All" opens notifications, not notices.
-- **C11** No confirmation after a revaluation request.
+### Client (fixed)
+- **C1** Dashboard "My requests" counts every request awaiting a decision (pending, open, in review, under review…), the same as the My Requests page; returned requests are shown separately. (`studentDashboardController`, `Dashboard.jsx`)
+- **C2** Dashboard attendance % is the class-count weighted overall figure from the Attendance page. (`studentDashboardController`)
+- **C3** Leave form errors show inside the open form. (`LeaveRequests.jsx`)
+- **C4** Project submission errors show inside the form, in the error style. (`Projects.jsx`)
+- **C5** Admit-card PDF download errors are shown. (`Exams.jsx`)
+- **C6** Library: a failed return is shown as an error; a load failure shows an error with Retry (counts show "—", not 0); a Fine total card is added. (`Library.jsx`)
+- **C7** Placement apply errors show in the error style. (`Placements.jsx`)
+- **C8** Offline payment date defaults to the student's local date. The server treats a date-only `paidOn` as future only if it is after today in `academicTimezone` (new `academicToday()`), so today's date is accepted between 00:00 and 05:30 IST. (`Fees.jsx`, `feeController`, `utils/academicTime.js`)
+- **C9** Dashboard admit paper count counts only the student's own papers (`eligiblePapers`), as on the Exams page. (`studentDashboardController`)
+- **C10** Dashboard Announcements "All" opens Notices. (`Dashboard.jsx`)
+- **C11** A success message (subject, reference if any) is shown after a revaluation request. (`Results.jsx`)
+
+Tests: `studentPortalThirdC.int.mjs` (5 tests). On the previous code C1, C2 and C9 fail. The C8 API test passes on the previous code outside 00:00–05:30 IST (the bug depends on the time of day); `academicToday` is tested with fixed times. C3–C7, C10, C11 are UI-only: covered by the client build, not browser-tested.
+Results: integration 772/772, unit 16/16, client 10/10, client build OK.
 
 ### Cross-module (open)
 - **X1 (High, needs a decision)** One result publication per semester id: re-finalising after promotion, or the next batch's result, drops earlier students' rows.

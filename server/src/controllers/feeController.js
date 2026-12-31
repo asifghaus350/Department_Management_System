@@ -18,6 +18,7 @@ import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
 import { parseStrictDate } from '../utils/validate.js';
+import { academicToday } from '../utils/academicTime.js';
 
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
 const OFFLINE_MODES = PAYMENT_MODES.filter((m) => m !== 'Online');
@@ -775,7 +776,11 @@ export async function reportOfflinePayment(req, res) {
     const duplicate = await FeePayment.exists({ reference, status: { $in: ['Pending', 'Success'] } });
     if (duplicate) return res.status(409).json({ message: 'A payment with this reference is already recorded' });
     const paidAt = req.body.paidOn ? parseStrictDate(req.body.paidOn) : new Date();
-    if (!paidAt || paidAt > new Date()) return res.status(400).json({ message: 'Invalid payment date' });
+    // A date-only value is a calendar day: it is in the future only when it is
+    // after today in the college time zone (C8), not after UTC midnight.
+    const dateOnly = typeof req.body.paidOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.paidOn.trim());
+    const future = dateOnly ? req.body.paidOn.trim() > academicToday() : paidAt > new Date();
+    if (!paidAt || future) return res.status(400).json({ message: 'Invalid payment date' });
 
     const doc = await FeePayment.create({
       rollno: student.rollno,

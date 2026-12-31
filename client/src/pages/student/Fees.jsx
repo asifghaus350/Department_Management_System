@@ -7,6 +7,13 @@ import FeeReceipt from '../../components/FeeReceipt';
 import { FEE_TONE, fmtDate, rupees } from '../../utils/format';
 import '../../styles/portal.css';
 
+// Today's date on the student's own calendar; toISOString() gives the UTC
+// date, which is yesterday before 05:30 IST (C8).
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const loadRazorpay = () => new Promise((resolve) => {
   if (window.Razorpay) return resolve(true);
   const script = document.createElement('script');
@@ -409,7 +416,7 @@ export default function Fees() {
 }
 
 function OfflinePaymentModal({ modes, suggested, onClose, onDone }) {
-  const [form, setForm] = useState({ amount: String(suggested || ''), mode: modes[0] || '', reference: '', paidOn: new Date().toISOString().slice(0, 10), note: '' });
+  const [form, setForm] = useState({ amount: String(suggested || ''), mode: modes[0] || '', reference: '', paidOn: localToday(), note: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
@@ -437,7 +444,7 @@ function OfflinePaymentModal({ modes, suggested, onClose, onDone }) {
           <select value={form.mode} onChange={set('mode')}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
         </Field>
         <Field label="Transaction / UTR / DD number"><input required minLength={4} value={form.reference} onChange={set('reference')} /></Field>
-        <Field label="Payment date"><input type="date" required max={new Date().toISOString().slice(0, 10)} value={form.paidOn} onChange={set('paidOn')} /></Field>
+        <Field label="Payment date"><input type="date" required max={localToday()} value={form.paidOn} onChange={set('paidOn')} /></Field>
         <Field label="Note (optional)"><input value={form.note} onChange={set('note')} /></Field>
         <p className="muted-sm">This is not counted as paid until the Accounts Office verifies it with the bank.</p>
         <div className="form-actions">

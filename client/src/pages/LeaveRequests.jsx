@@ -79,10 +79,11 @@ export default function LeaveRequests() {
       <PageHeader
         title="Leave & OD requests"
         subtitle={canReview ? 'Review and track requests' : 'Submit and track your requests'}
-        action={user.role !== 'admin' && <button className="btn primary" onClick={() => setCreating({ ...EMPTY })}>+ New request</button>}
+        action={user.role !== 'admin' && <button className="btn primary" onClick={() => { setErrorMessage(''); setCreating({ ...EMPTY }); }}>+ New request</button>}
       />
       <Alert message={message} onClose={() => setMessage('')} />
-      <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
+      {/* While the form is open its error shows inside the form (C3). */}
+      {!creating && <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />}
       {canReview && (
         <div className="tabs">
           <button className={mode === 'review' ? 'active' : ''} onClick={() => setMode('review')}>Approvals</button>
@@ -94,7 +95,8 @@ export default function LeaveRequests() {
       </Card>
 
       {creating && (
-        <Modal title="New request" onClose={() => setCreating(null)}>
+        <Modal title="New request" onClose={() => { setCreating(null); setErrorMessage(''); }}>
+          <Alert type="error" message={errorMessage} onClose={() => setErrorMessage('')} />
           <form onSubmit={submit} className="form-grid">
             <Field label="Type">
               <select value={creating.type} onChange={(e) => setCreating({ ...creating, type: e.target.value })}>
@@ -105,7 +107,7 @@ export default function LeaveRequests() {
             <Field label="To date"><input type="date" required value={creating.toDate} onChange={(e) => setCreating({ ...creating, toDate: e.target.value })} /></Field>
             <Field label="Reason"><textarea rows="4" required value={creating.reason} onChange={(e) => setCreating({ ...creating, reason: e.target.value })} /></Field>
             <div className="form-actions">
-              <button type="button" className="btn ghost" onClick={() => setCreating(null)}>Cancel</button>
+              <button type="button" className="btn ghost" onClick={() => { setCreating(null); setErrorMessage(''); }}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit request'}</button>
             </div>
           </form>
