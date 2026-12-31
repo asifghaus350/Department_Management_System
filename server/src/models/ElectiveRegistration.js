@@ -19,5 +19,8 @@ const electiveRegistrationSchema = new mongoose.Schema(
 
 electiveRegistrationSchema.index({ rollno: 1, subjectId: 1 }, { unique: true });
 electiveRegistrationSchema.index({ semesterId: 1, status: 1 });
+// One pending choice per elective group, enforced by the database too (B10):
+// two simultaneous picks in the same group cannot both stay pending.
+electiveRegistrationSchema.index({ rollno: 1, semesterId: 1, electiveGroup: 1 }, { unique: true, partialFilterExpression: { status: 'Pending' }, name: 'one_pending_elective_per_group' });
 
 export default mongoose.model('ElectiveRegistration', electiveRegistrationSchema);

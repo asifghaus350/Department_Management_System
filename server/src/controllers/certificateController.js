@@ -4,7 +4,7 @@ import Student from '../models/Student.js';
 import Course from '../models/Course.js';
 import BookIssue from '../models/BookIssue.js';
 import { sendError } from '../utils/crud.js';
-import { feeStatusFor } from '../utils/fees.js';
+import { duesAcrossSemesters } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
@@ -27,7 +27,8 @@ const CHECKS = {
 
 /** Reasons this student cannot request `type` now; [] means eligible. */
 export async function certificateBlockers(student, type) {
-  const checks = CHECKS[type];
+  // Own keys only: "constructor" or "toString" are not certificate types (B12).
+  const checks = Object.hasOwn(CHECKS, type) ? CHECKS[type] : null;
   if (!checks) return ['Unknown certificate type'];
   const reasons = [];
   if (checks.includes('enrolled') && !ENROLLED.includes(student.enrolmentStatus || 'Active')) {
@@ -37,8 +38,11 @@ export async function certificateBlockers(student, type) {
     reasons.push('Available after you pass the final semester');
   }
   if (checks.includes('noDues')) {
-    const fee = (await feeStatusFor([student]))[student.rollno];
-    if (fee?.balance > 0) reasons.push(`Clear pending fee dues first (balance ${fee.balance})`);
+    // Every semester's fee, not only the current one (B6).
+    const dues = await duesAcrossSemesters(student);
+    if (dues.balance > 0) {
+      reasons.push(`Clear pending fee dues first (balance ${dues.balance}: ${dues.semesters.map((s) => `${s.semesterId} ${s.balance}`).join(', ')})`);
+    }
   }
   if (checks.includes('noBooks') && await BookIssue.exists({ memberId: student.rollno, memberRole: 'student', status: 'Issued' })) {
     reasons.push('Return all library books first');
@@ -49,14 +53,16 @@ export async function certificateBlockers(student, type) {
 export async function createCertificateRequest(req, res) {
   try {
     const { type, purpose } = req.body;
-    if (!type) return res.status(400).json({ message: 'Certificate type is required' });
+    if (typeof type !== 'string' || !type) return res.status(400).json({ message: 'Certificate type is required' });
+    if (!Object.hasOwn(CHECKS, type)) return res.status(400).json({ message: 'Unknown certificate type' });
+    if (purpose !== undefined && typeof purpose !== 'string') return res.status(400).json({ message: 'Purpose must be text' });
+    if (String(purpose || '').trim().length > 500) return res.status(400).json({ message: 'Keep the purpose under 500 characters' });
     const settings = await getSettings();
     if (settings.services?.certificates === false) return res.status(403).json({ message: 'Certificate service is not enabled' });
     const student = await Student.findOne({ rollno: req.user.identifier })
-      .select('rollno name courseId semesterId enrolmentStatus collegeId -_id')
+      .select('rollno name courseId semesterId semesterHistory enrolmentStatus collegeId -_id')
       .lean();
     if (!student) return res.status(404).json({ message: 'Student not found' });
-    if (!CHECKS[type]) return res.status(400).json({ message: 'Unknown certificate type' });
     const open = await CertificateRequest.exists({ rollno: student.rollno, type, status: 'Pending' });
     if (open) return res.status(409).json({ message: `You already have a pending ${type} request`, code: 'DUPLICATE_REQUEST' });
     if (ONE_TIME.includes(type) && await CertificateRequest.exists({ rollno: student.rollno, type, status: { $in: ['Approved', 'Issued'] } })) {
@@ -75,6 +81,9 @@ export async function createCertificateRequest(req, res) {
     });
     res.status(201).json(doc);
   } catch (error) {
+    if (error?.code === 11000 && String(error.message).includes('one_pending_certificate_per_type')) {
+      return res.status(409).json({ message: 'You already have a pending request for this certificate', code: 'DUPLICATE_REQUEST' });
+    }
     sendError(res, error, 'Could not submit certificate request');
   }
 }

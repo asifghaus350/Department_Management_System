@@ -29,6 +29,7 @@ export async function createLeave(req, res) {
     const TYPES = LeaveRequest.schema.path('type').enumValues;
     if (type && !TYPES.includes(type)) return res.status(400).json({ message: `Choose a type: ${TYPES.join(', ')}` });
     if (typeof reason !== 'string' || !reason.trim()) return res.status(400).json({ message: 'Give a reason' });
+    if (reason.trim().length > 1000) return res.status(400).json({ message: 'Keep the reason under 1000 characters' });
     const Model = MODELS[req.user.role];
     const applicant = Model ? await Model.findById(req.user.id).select('name courseId departmentId -_id').lean() : null;
     const doc = await LeaveRequest.create({

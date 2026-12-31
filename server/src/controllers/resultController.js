@@ -1141,6 +1141,16 @@ export async function applyRevaluation(req, res) {
     // Students always act as themselves; only staff may target another rollno.
     const rollno = req.user.role === 'student' ? req.user.identifier : String(req.body.rollno || '').trim();
     if (!rollno || !subjectId || !sessionId || !reason) return res.status(400).json({ message: 'rollno, subjectId, sessionId and reason are required' });
+    if (typeof subjectId !== 'string' || typeof sessionId !== 'string' || typeof reason !== 'string') {
+      return res.status(400).json({ message: 'subjectId, sessionId and reason must be text' });
+    }
+    if (reason.trim().length > 1000) return res.status(400).json({ message: 'Keep the reason under 1000 characters' });
+    // Same list as the RevaluationRequest model.
+    const COMPONENTS = RevaluationRequest.schema.path('components').caster.enumValues;
+    if (components !== undefined && (!Array.isArray(components) || !components.length || components.length > COMPONENTS.length
+      || components.some((c) => !COMPONENTS.includes(c)))) {
+      return res.status(400).json({ message: `Choose what to re-check: ${COMPONENTS.join(', ')}` });
+    }
     const exam = await ExamSession.findOne({ sessionId }).lean();
     const semesterId = exam?.semesterId || sessionId;
     await assertAcademicCollege(req, 'semester', semesterId, 'Examination session');
@@ -1162,7 +1172,13 @@ export async function applyRevaluation(req, res) {
       return res.status(400).json({ message: 'An eligible published result for this examination is required' });
     }
 
-    const existing = await RevaluationRequest.findOne({ rollno, subjectId, sessionId });
+    // One request per published subject result (B11). When the publication has
+    // no session, the session id the client sends can be the semester id or
+    // any session of the semester, so all of those count as the same result.
+    const sameResult = publication.sessionId
+      ? [publication.sessionId]
+      : [semesterId, ...(await ExamSession.distinct('sessionId', { semesterId }))];
+    const existing = await RevaluationRequest.findOne({ rollno, subjectId, sessionId: { $in: sameResult } });
     if (existing) return res.status(409).json({ message: 'Revaluation request already exists for this subject' });
 
     const doc = await RevaluationRequest.create({

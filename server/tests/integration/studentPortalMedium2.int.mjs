@@ -275,6 +275,9 @@ describe('MA6 placement deadline', () => {
 
 describe('MA7 admit card date sheet', () => {
   test('only papers of published date sheets and the student\'s own subjects', async () => {
+    // The legacy card lists a session's papers only once the card is issued (B17).
+    await AdmitCard.create({ rollno: 'S1', sessionId: 'EX-PUB', version: 1, status: 'Available', snapshot: { name: 'Student One', photo: '/uploads/old.png' }, issuedBy: 'EC1', issuedAt: new Date() });
+    await AdmitCard.create({ rollno: 'S1', sessionId: 'EX-HIDDEN', version: 1, status: 'Available', snapshot: { name: 'Student One' }, issuedBy: 'EC1', issuedAt: new Date() });
     const res = await call('GET', '/api/admit/me', { token: t.s1 });
     assert.equal(res.status, 200, res.text);
     const codes = res.data.exams.map((e) => e.paperCode).sort();
@@ -346,8 +349,8 @@ describe('MA9 + MA10 admit-card corrections', () => {
     uploaded.push(png.data.document);
     assert.match(png.data.document, /^\/uploads\/.+\.png$/);
 
-    // An issued card whose photo the correction replaces.
-    await AdmitCard.create({ rollno: 'S1', sessionId: 'EX-PUB', version: 1, status: 'Available', snapshot: { name: 'Student One', photo: '/uploads/old.png' }, issuedBy: 'EC1', issuedAt: new Date() });
+    // The issued card (created in MA7) whose photo the correction replaces.
+    assert.ok(await AdmitCard.exists({ rollno: 'S1', sessionId: 'EX-PUB', status: 'Available' }));
     const approved = await call('PUT', `/api/exam-cell/corrections/${png.data._id}/review`, { token: t.ec, json: { status: 'Approved', remark: 'Photo updated' } });
     assert.equal(approved.status, 200, approved.text);
     const card = await AdmitCard.findOne({ rollno: 'S1', sessionId: 'EX-PUB' }).sort({ version: -1 }).lean();

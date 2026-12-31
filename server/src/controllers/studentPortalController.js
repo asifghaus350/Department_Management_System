@@ -1,3 +1,4 @@
+import { endOfAcademicDay } from '../utils/academicTime.js';
 import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
@@ -36,7 +37,8 @@ export const BLOCKED_STATUSES = ['Suspended', 'Withdrawn', 'Graduated', 'Detaine
 
 export function electiveWindow(semester) {
   const deadline = semester?.electiveDeadline ? new Date(semester.electiveDeadline) : null;
-  const end = deadline ? new Date(deadline).setHours(23, 59, 59, 999) : null;
+  // End of the deadline day in the college time zone (B18).
+  const end = deadline ? endOfAcademicDay(deadline) : null;
   const open = Boolean(semester?.electiveSelectionOpen) && (!end || Date.now() <= end);
   return { enabled: Boolean(semester?.electiveSelectionOpen), open, deadline };
 }
@@ -242,6 +244,9 @@ export async function chooseElective(req, res) {
     });
     res.status(201).json(doc);
   } catch (error) {
+    if (error?.code === 11000 && String(error.message).includes('one_pending_elective_per_group')) {
+      return res.status(409).json({ message: 'Another choice for this group was just saved. Reload the page to see it.', code: 'DUPLICATE_CHOICE' });
+    }
     sendError(res, error, 'Could not save your elective choice');
   }
 }

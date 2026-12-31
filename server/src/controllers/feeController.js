@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 import { collegeQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
 import FeeStructure, { FEE_CATEGORIES } from '../models/FeeStructure.js';
@@ -336,9 +337,9 @@ export async function removePayment(req, res) {
 // GET /api/fees/verification (admin) — payments waiting for the Accounts Office
 export async function verificationQueue(req, res) {
   try {
-    const students = await Student.find(req.collegeId === 'MAIN'
-      ? { collegeId: { $in: ['MAIN', ''] } }
-      : { collegeId: req.collegeId }).select('rollno name -_id').lean();
+    // collegeQuery also matches MAIN students saved with no collegeId (B9);
+    // their claims were missing from the queue and could never be verified.
+    const students = await Student.find({ collegeId: collegeQuery(req) }).select('rollno name -_id').lean();
     const rows = await FeePayment.find({
       status: 'Pending', rollno: { $in: students.map((s) => s.rollno) }
     }).sort({ createdAt: 1 }).lean();
@@ -437,9 +438,8 @@ export async function sendReminders(req, res) {
     const query = {};
     if (req.body.courseId) query.courseId = req.body.courseId;
     if (req.body.semesterId) query.semesterId = req.body.semesterId;
-    Object.assign(query, req.collegeId === 'MAIN'
-      ? { collegeId: { $in: ['MAIN', ''] } }
-      : { collegeId: req.collegeId });
+    // Includes MAIN students saved with no collegeId (B9).
+    query.collegeId = collegeQuery(req);
     const students = await Student.find(query).select('rollno name courseId semesterId collegeId -_id').lean();
     const status = await feeStatusFor(students);
     const due = students.filter((s) => status[s.rollno].configured && status[s.rollno].balance > 0);
@@ -757,6 +757,19 @@ export async function reportOfflinePayment(req, res) {
     if (amount > summary.balance) {
       return res.status(400).json({ message: `The amount cannot be more than the balance due (Rs ${summary.balance})` });
     }
+    // Claims still waiting for verification count against the balance too, so
+    // several pending claims cannot add up to more than is owed (B16).
+    const pendingClaims = await FeePayment.find({ rollno: student.rollno, semesterId: student.semesterId, source: 'offline', status: 'Pending' })
+      .select('amount -_id').lean();
+    const claimed = pendingClaims.reduce((n, p) => n + (Number(p.amount) || 0), 0);
+    if (claimed + amount > summary.balance) {
+      return res.status(400).json({
+        message: `Rs ${claimed} is already claimed and waiting for verification; you can claim at most Rs ${Math.max(0, summary.balance - claimed)} more`,
+        code: 'CLAIMS_EXCEED_BALANCE'
+      });
+    }
+    if (req.body.note !== undefined && typeof req.body.note !== 'string') return res.status(400).json({ message: 'Note must be text' });
+    if (String(req.body.note || '').trim().length > 500) return res.status(400).json({ message: 'Keep the note under 500 characters' });
     // A bank/UTR reference identifies one real payment. It cannot be claimed
     // again, either by the same student or by somebody else.
     const duplicate = await FeePayment.exists({ reference, status: { $in: ['Pending', 'Success'] } });
@@ -814,7 +827,9 @@ export async function createComplaint(req, res) {
     }
     const student = await Student.findOne({ rollno: req.user.identifier }).select('semesterId collegeId -_id').lean();
     const doc = await FeeComplaint.create({
-      reference: `FC-${Date.now().toString(36).toUpperCase()}`,
+      // Time plus a random part, so two complaints in one millisecond do not
+      // collide on the unique reference (B14).
+      reference: `FC-${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`,
       collegeId: student?.collegeId || req.collegeId || 'MAIN',
       rollno: req.user.identifier,
       semesterId: payment?.semesterId || student?.semesterId || '',

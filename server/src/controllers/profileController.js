@@ -66,13 +66,17 @@ async function studentProfile(doc) {
   };
 }
 
+// The account a login belongs to (B13). A faculty member acting as HOD has
+// role "hod" but their profile and password live on the Faculty account.
+const accountRole = (req) => req.user.loginRole || req.user.role;
+
 export async function getProfile(req, res) {
   try {
-    const Model = MODELS[req.user.role];
+    const Model = MODELS[accountRole(req)];
     const doc = await Model.findById(req.user.id).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Profile not found' });
-    if (req.user.role === 'student') return res.json(await studentProfile(doc));
-    res.json({ ...doc, editableFields: DIRECT_EDIT[req.user.role] || [] });
+    if (accountRole(req) === 'student') return res.json(await studentProfile(doc));
+    res.json({ ...doc, editableFields: DIRECT_EDIT[accountRole(req)] || [] });
   } catch (error) {
     sendError(res, error, 'Could not fetch profile');
   }
@@ -80,7 +84,7 @@ export async function getProfile(req, res) {
 
 export async function updateProfile(req, res) {
   try {
-    const allowed = DIRECT_EDIT[req.user.role] || [];
+    const allowed = DIRECT_EDIT[accountRole(req)] || [];
     const data = {};
     for (const field of allowed) {
       if (req.body[field] === undefined) continue;
@@ -90,6 +94,9 @@ export async function updateProfile(req, res) {
         return res.status(400).json({ message: `${field} must be text` });
       }
       const value = typeof req.body[field] === 'string' ? req.body[field].trim() : req.body[field];
+      if (typeof value === 'string' && value.length > (field === 'photo' ? 2048 : 300)) {
+        return res.status(400).json({ message: `${field} is too long` });
+      }
       if (field === 'alternateEmail' && value && !EMAIL_RE.test(value)) {
         return res.status(400).json({ message: 'Invalid alternate email address' });
       }
@@ -105,13 +112,13 @@ export async function updateProfile(req, res) {
       return res.status(400).json({ message: 'Enter a valid emergency contact number' });
     }
 
-    const Model = MODELS[req.user.role];
+    const Model = MODELS[accountRole(req)];
     const doc = await Model.findByIdAndUpdate(req.user.id, data, {
       new: true,
       runValidators: true
     }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Profile not found' });
-    if (req.user.role === 'student') return res.json(await studentProfile(doc));
+    if (accountRole(req) === 'student') return res.json(await studentProfile(doc));
     res.json({ ...doc, role: req.user.role, identifier: req.user.identifier, editableFields: allowed });
   } catch (error) {
     sendError(res, error, 'Could not update profile');
@@ -123,13 +130,13 @@ export const uploadPhoto = [
   async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ message: 'Please choose an image file' });
-      if (req.user.role === 'student') {
+      if (accountRole(req) === 'student') {
         // The student photo is printed on ID and admit cards, so it changes only by approval.
         return res.status(403).json({
           message: 'Your photo is an official record. Submit a photo correction request instead.'
         });
       }
-      const Model = MODELS[req.user.role];
+      const Model = MODELS[accountRole(req)];
       const photo = `/uploads/${req.file.filename}`;
       const doc = await Model.findByIdAndUpdate(req.user.id, { photo }, {
         new: true,
@@ -227,13 +234,19 @@ export async function confirmVerification(req, res) {
     if (!pending || pending.expiresAt < new Date()) {
       return res.status(400).json({ message: 'Code expired. Please request a new one.' });
     }
-    if (pending.attempts >= MAX_ATTEMPTS) {
-      await pending.deleteOne();
+    // Each try takes one attempt atomically before the code is compared (B21),
+    // so parallel guesses cannot get past the limit.
+    const reserved = await VerificationCode.findOneAndUpdate(
+      { _id: pending._id, attempts: { $lt: MAX_ATTEMPTS } },
+      { $inc: { attempts: 1 } },
+      { new: true }
+    );
+    if (!reserved) {
+      await VerificationCode.deleteOne({ _id: pending._id });
       return res.status(429).json({ message: 'Too many wrong attempts. Please request a new code.' });
     }
-    if (hashCode(String(code || '').trim()) !== pending.codeHash) {
-      pending.attempts += 1;
-      await pending.save();
+    if (typeof code !== 'string' && typeof code !== 'number') return res.status(400).json({ message: 'Incorrect verification code' });
+    if (hashCode(String(code).trim()) !== pending.codeHash) {
       return res.status(400).json({ message: 'Incorrect verification code' });
     }
 

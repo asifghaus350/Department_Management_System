@@ -55,15 +55,18 @@ async function activeAssignments(payload, usertype) {
 
 export async function login(req, res) {
   const { username, password, usertype } = req.body;
-  if (!username || !password || !usertype) {
+  // Only plain text reaches the query (B3): an object such as {"$ne": ""}
+  // would otherwise match the first account and test the password on it.
+  if (typeof username !== 'string' || typeof password !== 'string' || typeof usertype !== 'string'
+    || !username.trim() || !password || !usertype) {
     return res.status(400).json({ message: 'Username, password and user type are required' });
   }
 
-  const config = ROLE_CONFIG[usertype];
+  const config = Object.hasOwn(ROLE_CONFIG, usertype) ? ROLE_CONFIG[usertype] : null;
   if (!config) return res.status(400).json({ message: 'Invalid user type' });
 
   try {
-    const user = await config.model.findOne({ [config.key]: username });
+    const user = await config.model.findOne({ [config.key]: username.trim() });
     const ok = user && (await bcrypt.compare(password, user.password));
     if (!ok) return res.status(401).json({ message: 'Invalid username or password' });
 
@@ -132,15 +135,22 @@ export function setActiveRole(req, res) {
 
 export async function changePassword(req, res) {
   const { currentPassword, newPassword } = req.body;
-  if (!currentPassword || !newPassword) {
+  // Text only (B12): a number or object made bcrypt throw and answer 500.
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
     return res.status(400).json({ message: 'Both current and new password are required' });
   }
   if (newPassword.length < 4) {
     return res.status(400).json({ message: 'New password must be at least 4 characters' });
   }
+  if (newPassword.length > 128) {
+    return res.status(400).json({ message: 'New password must be at most 128 characters' });
+  }
 
-  const config = ROLE_CONFIG[req.user.role];
+  // The account the login belongs to, not the role in use (B13): a faculty
+  // member acting as HOD changes the Faculty account's password.
+  const config = ROLE_CONFIG[req.user.loginRole || req.user.role];
   try {
+    if (!config) return res.status(404).json({ message: 'User not found' });
     const user = await config.model.findById(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
     if (!(await bcrypt.compare(currentPassword, user.password))) {

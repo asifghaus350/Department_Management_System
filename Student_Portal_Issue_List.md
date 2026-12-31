@@ -358,3 +358,63 @@ A second check of the whole student portal: three code-reading agents (pages ↔
 - One earlier run also had `realtimeSync` TEST03/TEST59 time out waiting for a socket event; the file passed 3 of 3 runs alone. Timeouts were not changed.
 - Unit 16/16, client tests 10/10, client build OK, `git diff --check` clean.
 - Not done: browser testing of the client changes.
+
+---
+
+## Third audit (31 Dec 2026)
+
+Three read-only agents (client pages ↔ APIs, backend security/validation, staff → student flows) and a re-run of the live smoke test (239 calls on an isolated database: no 500s). Backend items B1–B23 are fixed; client items C1–C11 and cross-module items X1–X17 are open.
+
+### Backend (fixed)
+- **B1 (High)** Password reset requests now store the account's college. Admins list and decide only their own college's requests, and the password changed is always an account of the admin's college. A college-B admin could reset any college-A account, its admin included.
+- **B2** The public reset request answers the same message whether or not the account exists and returns no stored data (no name). One pending request per account; text only; length limits.
+- **B3 (High)** Login accepts only text for username, password and user type. `{"$ne": ""}` used to match the first student and test the password on that account.
+- **B4** Profile correction review decides atomically while still pending; a request the student withdrew meanwhile, or one decided by another reviewer, answers 409 and nothing is written to the account.
+- **B5** Support rows are closed with the real outcome once their request is decided (or withdrawn) in its own module: on the student's and the admin's support list, and when the desk tries to decide it (200 with the recorded outcome and `alreadyDecided: true`, nothing else changed). Revaluation tracking now uses the real open statuses (Pending, Under Review).
+- **B6** The no-dues check for Transfer/Migration certificates covers every semester the student studied (`duesAcrossSemesters`).
+- **B7** Placement eligibility uses the student's published results (`publishedPercentages`); a manually entered `Student.percentage` only when no published result exists.
+- **B8** A graded assignment can no longer be replaced (409 `ALREADY_GRADED`).
+- **B9** The Accounts verification queue and fee reminders include MAIN students saved without a `collegeId`.
+- **B10** One pending elective per group, also enforced by a partial unique index.
+- **B11** One revaluation request per published subject result, whatever session id is sent when the publication has none. Components are checked against the model list.
+- **B12** 400 instead of 500 for: `?from=abc` on attendance, certificate type `constructor`, non-text passwords.
+- **B13** Profile and password use the login account (`loginRole`), so a faculty member acting as HOD can open their profile and change their password. (Not covered by a test.)
+- **B14** Profile request and fee complaint references get a random suffix. (Not covered by a test.)
+- **B15** One open request is enforced by partial unique indexes on: certificate (per type), admit-card correction (per session and field), student attendance correction (per class), profile request (per field). A simultaneous duplicate answers 409. Offline-claim UTR duplicates are still checked only in code.
+- **B16** Pending offline claims together cannot exceed the balance (400 `CLAIMS_EXCEED_BALANCE`).
+- **B17** The legacy `GET /admit/me` (not used by the client) refuses a suspended/detained/withdrawn/graduated student and lists a session's papers only once that student's card is issued.
+- **B18** Exam registration, elective selection, assignment due/late dates, fee instalments and the dashboard's assignment "overdue" end at the end of the day in `academicTimezone` (`utils/academicTime.js`). With no time zone set, the server's day is used as before.
+- **B19** Project submission needs a file or a note, is refused for a completed project or a milestone already reviewed, and is marked `late` after the milestone due day. The Projects page hides Submit in those cases and shows "Late".
+- **B20** Bus pass dates are strict (no 2027-02-30), start at most a month back, and a pass is valid for at most a year.
+- **B21** Verification-code attempts are reserved atomically, so parallel guesses get exactly 5 tries. Not changed: with `VERIFICATION_PROVIDER` set, codes are still only logged, because no SMS/e-mail provider is connected.
+- **B22** File downloads check the account live (`liveUser`): a suspended account or a revoked role loses access at once.
+- **B23** Length limits on leave reason, certificate purpose, profile request value/reason, revaluation reason, admit-correction values, project note, offline-claim note and profile text fields.
+- **Test changed:** `studentPortalMedium2.int.mjs` MA7/MA10: the admit card is now issued in the MA7 test (the legacy card needs an issued card, B17), and MA10 uses that card. Assertions unchanged.
+- **Tests:** new `server/tests/integration/studentPortalThirdB.int.mjs` (22 tests). On the old code (HEAD `server/src`, restored and checked identical) 20 fail; the two that pass are the B18 helper (the new file was copied in so the test file could load) and B4's withdraw-then-review case, which the old code already refused (the race was the defect).
+- **Verification:** full integration 767/767 on runs 1 and 3; run 2 had 765/767 (realtimeSync TEST17 timed out waiting for an invalidation under load, and TEST59 then counted that late check). `realtimeSync.int.mjs` alone passed 4 of 4 runs. Unit 16/16, client tests 10/10, client build OK, `git diff --check` clean. Not done: browser testing.
+
+### Client (open)
+- **C1** Dashboard "My requests" counts only `pending` (also X13).
+- **C2** Dashboard attendance % is an unweighted mean; the Attendance page is weighted.
+- **C3** Leave form errors show behind the open modal.
+- **C4** Project submission errors show behind the modal, in a success style.
+- **C5** Admit-card PDF download errors are swallowed.
+- **C6** Library: failed return shown as success; load errors shown as "no books"; fine total not shown.
+- **C7** Placement apply errors shown in a success style.
+- **C8** Offline payment date defaults to the UTC date (yesterday before 05:30 IST).
+- **C9** Dashboard admit paper count includes papers that are not the student's (also X15).
+- **C10** Dashboard Announcements "All" opens notifications, not notices.
+- **C11** No confirmation after a revaluation request.
+
+### Cross-module (open)
+- **X1 (High, needs a decision)** One result publication per semester id: re-finalising after promotion, or the next batch's result, drops earlier students' rows.
+- **X2** No notification for revised, later-completed or internal results.
+- **X3** Date-sheet changes after issue are not reflected on issued admit cards.
+- **X4** Detained/suspended/withdrawn students can still be issued and download an admit card.
+- **X5** Undoing a timetable change is not announced.
+- **X6** Assignments reach only students in scope when created.
+- **X7** No notification for leave, certificate, profile, document complaint, hostel, bus pass and support-desk decisions.
+- **X8** Editing a semester's fee structure changes promoted students' fee history.
+- **X9** Changing a semester through "placement" drops the student's history.
+- **X10–X17** Edited timetable change not re-announced; timetable notifications to students not taking an elective; other missing notifications; dashboard counts (requests, old assignments, admit papers); My Requests admit link without session; delayed live refresh on some pages.
+

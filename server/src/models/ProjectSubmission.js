@@ -15,6 +15,8 @@ const projectSubmissionSchema = new mongoose.Schema(
     fileName: { type: String, trim: true, default: '' },
     note: { type: String, trim: true, default: '' },
     status: { type: String, enum: ['Submitted', 'Reviewed'], default: 'Submitted' },
+    // Sent after the end of the milestone's due day (college time zone).
+    late: { type: Boolean, default: false },
     feedback: { type: String, trim: true, default: '' },
     reviewedBy: { type: String, trim: true, default: '' },
     reviewedAt: { type: Date, default: null }

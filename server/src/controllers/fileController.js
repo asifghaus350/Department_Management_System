@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { verifyToken } from '../middleware/auth.js';
+import { verifyToken, liveUser } from '../middleware/auth.js';
 import { uploadDir } from '../config/upload.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
@@ -22,12 +22,15 @@ const REVIEWERS = ['admin', 'hod', 'dean'];
 
 // <img> and <a href> cannot send an Authorization header, so the client
 // appends ?token=... for file links. Both forms are accepted here.
-function readUser(req) {
+// The account is checked live (B22), like every other request: a suspended
+// or deactivated account, or a role that was revoked, stops working at once
+// instead of keeping file access until the token expires.
+async function readUser(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : req.query.token;
   if (!token || typeof token !== 'string') return null;
   try {
-    return verifyToken(token);
+    return await liveUser(verifyToken(token));
   } catch {
     return null;
   }
@@ -127,7 +130,7 @@ export async function serveUpload(req, res) {
   const name = path.basename(String(req.params.file || ''));
   if (!name || name !== req.params.file) return res.status(404).json({ message: 'File not found' });
 
-  const user = readUser(req);
+  const user = await readUser(req);
   if (!user) return res.status(401).json({ message: 'Authentication required' });
 
   try {

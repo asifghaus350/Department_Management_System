@@ -7,7 +7,8 @@ import { enrolledSubjectsFor, enrolledSubjects } from '../utils/enrolment.js';
 import { studentExamVisibility } from './studentExamController.js';
 import { feeStatusFor } from '../utils/fees.js';
 import { getSettings, updateSettings } from '../utils/settings.js';
-import { loadStudent } from './studentPortalController.js';
+import { loadStudent, BLOCKED_STATUSES } from './studentPortalController.js';
+import AdmitCard from '../models/AdmitCard.js';
 import { sendError } from '../utils/crud.js';
 import {
   assertAcademicCollege, collegeIdQuery, collegeQuery, resolveCollegeId
@@ -145,20 +146,28 @@ export async function myAdmitCard(req, res) {
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const settings = await getSettings();
     const [status] = await eligibilityFor([student], settings, resolveCollegeId(req.collegeId ?? req.user?.collegeId));
+    // B17: the same gates as the admit card itself. A suspended, detained,
+    // withdrawn or graduated student gets no card, and a paper of an exam
+    // session is listed only once the Exam Cell has issued this student's card
+    // for that session (approved exam form, eligibility checked at issue).
+    const blocked = BLOCKED_STATUSES.includes(student.enrolmentStatus);
+    const reasons = blocked ? [`Enrolment is ${student.enrolmentStatus.toLowerCase()}`, ...status.reasons] : status.reasons;
+    const issuedSessions = await AdmitCard.distinct('sessionId', { rollno: student.rollno, status: { $in: ['Available', 'Reissued'] } });
     // Only papers of the student's own subjects (approved electives, not the
     // whole elective list) and only of exam sessions whose date sheet is
     // published, the same rule as the Exams page (MA7).
     const subjects = await enrolledSubjects(student);
     const { filter: visiblePapers } = await studentExamVisibility(student);
-    const exams = await Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) }, ...visiblePapers }).sort({ date: 1 }).lean();
+    const exams = (await Exam.find({ subjectId: { $in: subjects.map((s) => s.subjectId) }, ...visiblePapers }).sort({ date: 1 }).lean())
+      .filter((e) => !e.sessionId || issuedSessions.includes(e.sessionId));
     const names = Object.fromEntries(subjects.map((s) => [s.subjectId, s.name]));
     const released = !settings.admitReleaseDate || new Date(settings.admitReleaseDate) <= new Date();
 
     res.json({
       released,
       releaseDate: settings.admitReleaseDate,
-      eligible: status.eligible,
-      reasons: status.reasons,
+      eligible: status.eligible && !blocked,
+      reasons,
       overridden: Boolean(status.override),
       examTitle: settings.examTitle,
       institutionName: settings.institutionName,
@@ -172,7 +181,7 @@ export async function myAdmitCard(req, res) {
         semesterName: student.semesterName
       },
       // The card itself is only sent when the student may download it.
-      exams: released && status.eligible
+      exams: released && status.eligible && !blocked
         ? exams.map((e) => ({ ...e, subjectName: names[e.subjectId] || e.subjectName || e.subjectId }))
         : []
     });

@@ -1,3 +1,4 @@
+import { isRealYmd } from '../utils/validate.js';
 import Attendance from '../models/Attendance.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import Student from '../models/Student.js';
@@ -198,12 +199,18 @@ export async function listAttendance(req, res) {
       }
       query.collegeId = collegeIdQuery(scope.collegeId);
     }
-    if (req.query.subjectId) query.subjectId = req.query.subjectId;
-    if (req.query.rollno && role === 'faculty') query.rollno = req.query.rollno;
+    // Query values are used as plain text only (an object would act as an operator).
+    if (typeof req.query.subjectId === 'string' && req.query.subjectId) query.subjectId = req.query.subjectId;
+    if (typeof req.query.rollno === 'string' && req.query.rollno && role === 'faculty') query.rollno = req.query.rollno;
     if (req.query.from || req.query.to) {
+      // A from/to that is not a real YYYY-MM-DD day is a 400, not a 500 (B12).
+      const day = (value) => (typeof value === 'string' && isRealYmd(value) ? value.slice(0, 10) : null);
+      const from = req.query.from ? day(req.query.from) : '';
+      const to = req.query.to ? day(req.query.to) : '';
+      if (from === null || to === null) return res.status(400).json({ message: 'Dates must be in YYYY-MM-DD form' });
       query.attendanceDate = {};
-      if (req.query.from) query.attendanceDate.$gte = new Date(`${String(req.query.from).slice(0, 10)}T00:00:00.000Z`);
-      if (req.query.to) query.attendanceDate.$lte = new Date(`${String(req.query.to).slice(0, 10)}T23:59:59.999Z`);
+      if (from) query.attendanceDate.$gte = new Date(`${from}T00:00:00.000Z`);
+      if (to) query.attendanceDate.$lte = new Date(`${to}T23:59:59.999Z`);
     }
     // Faculty remarks are private to staff views.
     const rows = await Attendance.find(query).select(role === 'student' ? '-remark' : '')

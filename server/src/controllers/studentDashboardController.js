@@ -16,6 +16,7 @@ import { admitStateFor, studentExamVisibility } from './studentExamController.js
 import { audienceFilter } from './announcementController.js';
 import { eventAudienceQuery } from './eventController.js';
 import { resultsPayload } from './resultController.js';
+import { endOfAcademicDay } from '../utils/academicTime.js';
 
 // Each widget loads on its own: a failure in one shows "could not load" in that
 // card instead of breaking the whole dashboard.
@@ -81,7 +82,7 @@ export async function studentDashboard(req, res) {
             title: a.assignmentName,
             subjectName: names[a.subjectId] || a.subjectId,
             dueDate: a.dueDate,
-            overdue: a.dueDate ? new Date(a.dueDate).setHours(23, 59, 59, 999) < now.getTime() : false
+            overdue: a.dueDate ? endOfAcademicDay(a.dueDate) < now.getTime() : false
           }))
         };
       }),

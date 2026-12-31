@@ -8,6 +8,7 @@ import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import Notification from '../models/Notification.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { getSettings } from '../utils/settings.js';
+import { endOfAcademicDay, academicTimezone } from '../utils/academicTime.js';
 import { sendError } from '../utils/crud.js';
 import { loadStudent, studentSemesters, BLOCKED_STATUSES } from './studentPortalController.js';
 import { eligibilityFor } from './admitController.js';
@@ -18,10 +19,9 @@ function dateValue(value) {
   return value ? new Date(value) : null;
 }
 
-function endOfDay(value) {
-  const d = new Date(value);
-  d.setHours(23, 59, 59, 999);
-  return d;
+// End of the deadline day in the college time zone (B18).
+function endOfDay(value, settings) {
+  return new Date(endOfAcademicDay(value, settings?.academicTimezone ?? academicTimezone()));
 }
 
 function readable(value) {
@@ -40,7 +40,7 @@ export function registrationWindow(session, settings) {
   let status = 'Open';
   if (!enabled) status = 'Disabled';
   else if (openAt && now < openAt) status = 'Upcoming';
-  else if (deadline && now > endOfDay(deadline)) status = 'Closed';
+  else if (deadline && now > endOfDay(deadline, settings)) status = 'Closed';
   return {
     enabled,
     open: status === 'Open',
@@ -406,6 +406,9 @@ export async function raiseAdmitCorrection(req, res) {
     if (field !== 'Photo' && !String(requestedValue || '').trim()) {
       return res.status(400).json({ message: 'Enter the correct value' });
     }
+    if (String(requestedValue || '').length > 300 || String(currentValue || '').length > 300 || String(reason).trim().length > 1000) {
+      return res.status(400).json({ message: 'Keep the values under 300 and the reason under 1000 characters' });
+    }
     const card = await AdmitCard.findOne({ rollno: student.rollno, sessionId }).sort({ version: -1 }).lean();
 
     const doc = await AdmitCardCorrection.create({
@@ -430,6 +433,10 @@ export async function raiseAdmitCorrection(req, res) {
     );
     res.status(201).json(doc);
   } catch (error) {
+    if (error?.code === 11000 && String(error.message).includes('one_pending_admit_correction_per_field')) {
+      return res.status(409).json({ message: 'This correction is already with the Exam Cell', code: 'DUPLICATE_CORRECTION' });
+    }
+
     sendError(res, error, 'Could not submit correction request');
   }
 }

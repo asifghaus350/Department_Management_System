@@ -60,6 +60,9 @@ const attendanceCorrectionSchema = new mongoose.Schema(
 
 attendanceCorrectionSchema.index({ status: 1, facultyId: 1 });
 attendanceCorrectionSchema.index({ rollno: 1, attendanceId: 1 });
+// One open request at a time, enforced by the database too (B15): two
+// simultaneous submissions cannot both pass the check-then-create.
+attendanceCorrectionSchema.index({ rollno: 1, attendanceId: 1 }, { unique: true, partialFilterExpression: { status: 'Pending', rollno: { $type: 'string' }, attendanceId: { $exists: true } }, name: 'one_pending_correction_per_class' });
 attendanceCorrectionSchema.index({ status: 1, stage: 1, collegeId: 1 });
 attendanceCorrectionSchema.index(
   { idempotencyKey: 1 },

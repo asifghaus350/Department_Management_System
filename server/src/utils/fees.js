@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import FeeStructure from '../models/FeeStructure.js';
 import FeePayment from '../models/FeePayment.js';
 import FeeAdjustment from '../models/FeeAdjustment.js';
+import { endOfAcademicDay } from './academicTime.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const sum = (rows, key = 'amount') => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
@@ -50,7 +51,8 @@ export function computeFee(structure, payments, now = new Date(), adjustments = 
       const covered = Math.min(inst.amount, pool);
       pool -= covered;
       const remaining = inst.amount - covered;
-      const overdue = remaining > 0 && now - new Date(inst.dueDate).setHours(23, 59, 59, 999) > 0;
+      // Overdue after the end of the due day in the college time zone (B18).
+      const overdue = remaining > 0 && now - endOfAcademicDay(inst.dueDate) > 0;
       return {
         index: index + 1,
         label: inst.label || `Instalment ${index + 1}`,
@@ -101,6 +103,34 @@ export function computeFee(structure, payments, now = new Date(), adjustments = 
 }
 
 // Fee status of many students at once: { [rollno]: computeFee(...) }
+/**
+ * Fee still owed across every semester the student has studied (B6): the
+ * current one, earlier placements (semesterHistory) and any semester they
+ * have fee records for. Used where all dues must be clear (TC, Migration).
+ */
+export async function duesAcrossSemesters(student) {
+  const [paid, adjusted] = await Promise.all([
+    FeePayment.distinct('semesterId', { rollno: student.rollno }),
+    FeeAdjustment.distinct('semesterId', { rollno: student.rollno })
+  ]);
+  const semesterIds = [...new Set([
+    student.semesterId,
+    ...(student.semesterHistory || []).map((h) => h.semesterId),
+    ...paid, ...adjusted
+  ].filter(Boolean))];
+  const [structures, payments, adjustments] = await Promise.all([
+    FeeStructure.find({ semesterId: { $in: semesterIds } }).lean(),
+    FeePayment.find({ rollno: student.rollno, status: 'Success' }).lean(),
+    FeeAdjustment.find({ rollno: student.rollno, status: 'Approved' }).lean()
+  ]);
+  const semesters = structures.map((structure) => {
+    const own = (rows) => rows.filter((r) => r.semesterId === structure.semesterId);
+    const fee = computeFee(structure, own(payments), new Date(), own(adjustments));
+    return { semesterId: structure.semesterId, balance: Number(fee?.balance) || 0 };
+  }).filter((s) => s.balance > 0);
+  return { balance: semesters.reduce((n, s) => n + s.balance, 0), semesters };
+}
+
 export async function feeStatusFor(students) {
   const semesterIds = [...new Set(students.map((s) => s.semesterId).filter(Boolean))];
   const rollnos = students.map((s) => s.rollno);

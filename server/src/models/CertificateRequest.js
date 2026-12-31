@@ -31,5 +31,8 @@ const certificateRequestSchema = new mongoose.Schema(
 );
 
 certificateRequestSchema.index({ rollno: 1, createdAt: -1 });
+// One open request at a time, enforced by the database too (B15): two
+// simultaneous submissions cannot both pass the check-then-create.
+certificateRequestSchema.index({ rollno: 1, type: 1 }, { unique: true, partialFilterExpression: { status: 'Pending' }, name: 'one_pending_certificate_per_type' });
 
 export default mongoose.model('CertificateRequest', certificateRequestSchema);
