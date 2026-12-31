@@ -7,6 +7,7 @@ import Subject from '../models/Subject.js';
 import Marks from '../models/Marks.js';
 import MarkSheet from '../models/MarkSheet.js';
 import ResultPublication from '../models/ResultPublication.js';
+import { countsAsPublished } from '../utils/publishedResults.js';
 import AcademicSession from '../models/AcademicSession.js';
 import Course from '../models/Course.js';
 import mongoose from 'mongoose';
@@ -284,14 +285,8 @@ async function publishedMarksFor(rollno, subjectId) {
     .sort({ semesterId: 1 }).lean();
   return publications.flatMap((p) => (p.rows || [])
     .filter((r) => r?.rollno === rollno && (!subjectId || r.subjectId === subjectId))
-    .filter((r) => !/withheld|^pending/i.test(String(r.status || '')))
-    // Same rule as the Results page: a final-scope row without external marks
-    // is still pending (a legacy marks-only row is complete).
-    .filter((r) => {
-      const legacy = r.totalMarks === undefined && r.marks !== undefined && r.marks !== null;
-      const external = r.externalMarks ?? r.external;
-      return legacy || p.scope !== 'final' || r.absent || (external !== undefined && external !== null);
-    })
+    // Same rule as the Results page (shared helper).
+    .filter((r) => countsAsPublished(p, r))
     .map((r) => ({
       rollno,
       semesterId: p.semesterId,

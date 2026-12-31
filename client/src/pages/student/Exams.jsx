@@ -568,21 +568,29 @@ export default function Exams() {
                   Papers: `${d.registration?.papers?.length || 0} registered papers`,
                   Centre: d.admit.snapshot?.centre || d.session?.centre
                 }[field] || '';
-                setCorrection({ ...correction, field, currentValue: String(currentValue || '') });
+                setCorrection({ ...correction, field, currentValue: String(currentValue || ''), documentFile: null });
               }}>
                 {CORRECTION_FIELDS.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
             </Field>
             <Field label="Current value on card"><input readOnly value={correction.currentValue || '—'} /></Field>
-            <Field label="Correct value">
-              <input required value={correction.requestedValue} onChange={(e) => setCorrection({ ...correction, requestedValue: e.target.value })} placeholder="Enter the correct detail" />
-            </Field>
+            {correction.field !== 'Photo' && (
+              <Field label="Correct value">
+                <input required value={correction.requestedValue} onChange={(e) => setCorrection({ ...correction, requestedValue: e.target.value })} placeholder="Enter the correct detail" />
+              </Field>
+            )}
             <Field label="Reason" hint="Explain why this correction is needed">
               <textarea rows="3" required value={correction.reason} onChange={(e) => setCorrection({ ...correction, reason: e.target.value })} />
             </Field>
-            <Field label="Supporting document (optional)">
-              <input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setCorrection({ ...correction, documentFile: e.target.files?.[0] || null })} />
-            </Field>
+            {correction.field === 'Photo' ? (
+              <Field label="New photo" hint="JPG or PNG. This photo is printed on the reissued card once approved.">
+                <input key="photo" type="file" required accept=".jpg,.jpeg,.png" onChange={(e) => setCorrection({ ...correction, documentFile: e.target.files?.[0] || null })} />
+              </Field>
+            ) : (
+              <Field label="Supporting document (optional)">
+                <input key="document" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setCorrection({ ...correction, documentFile: e.target.files?.[0] || null })} />
+              </Field>
+            )}
             <div className="form-actions">
               <button type="button" className="btn ghost" onClick={() => setCorrection(null)}>Cancel</button>
               <button className="btn primary" disabled={busy}>{busy ? 'Sending…' : 'Send to Exam Cell'}</button>

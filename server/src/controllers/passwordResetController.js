@@ -5,7 +5,9 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Hod from '../models/Hod.js';
 import Dean from '../models/Dean.js';
+import mongoose from 'mongoose';
 import { sendError } from '../utils/crud.js';
+import { collegeQuery } from '../middleware/collegeScope.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 const KEYS = { admin: 'username', student: 'rollno', faculty: 'facultyId', hod: 'hodId', dean: 'deanId' };
@@ -14,24 +16,33 @@ const KEYS = { admin: 'username', student: 'rollno', faculty: 'facultyId', hod: 
 export async function requestReset(req, res) {
   try {
     const { username, usertype, reason } = req.body;
-    if (!username || !usertype) {
+    // Plain text only: an object would reach the query as an operator (B2/B3).
+    if (typeof username !== 'string' || !username.trim() || typeof usertype !== 'string') {
       return res.status(400).json({ message: 'Username and user type are required' });
     }
-    if (!MODELS[usertype]) return res.status(400).json({ message: 'Invalid user type' });
+    if (!Object.hasOwn(MODELS, usertype)) return res.status(400).json({ message: 'Invalid user type' });
+    if (username.trim().length > 100) return res.status(400).json({ message: 'Username is too long' });
+    if (reason !== undefined && typeof reason !== 'string') return res.status(400).json({ message: 'Reason must be text' });
+    if (String(reason || '').trim().length > 500) return res.status(400).json({ message: 'Keep the reason under 500 characters' });
 
+    const name = username.trim();
     const Model = MODELS[usertype];
-    const user = await Model.findOne({ [KEYS[usertype]]: String(username).trim() })
-      .select('name -_id')
-      .lean();
-    const doc = await PasswordResetRequest.create({
-      username: String(username).trim(),
-      usertype,
-      name: user?.name || '',
-      reason: String(reason || '').trim()
-    });
+    const user = await Model.findOne({ [KEYS[usertype]]: name }).select('name collegeId -_id').lean();
+    // One open request per account is enough for the admin to act on.
+    const open = await PasswordResetRequest.exists({ username: name, usertype, status: 'Pending' });
+    if (!open) {
+      await PasswordResetRequest.create({
+        collegeId: user ? (user.collegeId || 'MAIN') : '',
+        username: name,
+        usertype,
+        name: user?.name || '',
+        reason: String(reason || '').trim()
+      });
+    }
+    // The same answer whether or not the account exists, and nothing about the
+    // account (its name) is sent to an anonymous caller (B2).
     res.status(201).json({
-      message: 'Request submitted. The administrator will reset your password after verification.',
-      request: doc
+      message: 'Request submitted. The administrator will reset your password after verification.'
     });
   } catch (error) {
     sendError(res, error, 'Could not submit reset request');
@@ -40,8 +51,9 @@ export async function requestReset(req, res) {
 
 export async function listResetRequests(req, res) {
   try {
-    const query = {};
-    if (req.query.status) query.status = req.query.status;
+    // An admin sees only requests for accounts of their own college (B1).
+    const query = { collegeId: collegeQuery(req) };
+    if (typeof req.query.status === 'string' && req.query.status) query.status = req.query.status;
     res.json(await PasswordResetRequest.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch reset requests');
@@ -54,13 +66,17 @@ export async function resetPassword(req, res) {
     if (!newPassword || String(newPassword).length < 4) {
       return res.status(400).json({ message: 'New password must be at least 4 characters' });
     }
-    const request = await PasswordResetRequest.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const request = await PasswordResetRequest.findOne({ _id: req.params.id, collegeId: collegeQuery(req) });
     if (!request) return res.status(404).json({ message: 'Request not found' });
-    if (request.status === 'Reset') return res.status(400).json({ message: 'This request is already reset' });
+    if (request.status !== 'Pending') return res.status(409).json({ message: `This request is already ${request.status.toLowerCase()}` });
 
     const Model = MODELS[request.usertype];
+    if (!Model) return res.status(404).json({ message: 'User account not found' });
+    // The password changed is always an account of the admin's own college,
+    // whatever the request says (B1).
     const result = await Model.findOneAndUpdate(
-      { [KEYS[request.usertype]]: request.username },
+      { [KEYS[request.usertype]]: request.username, collegeId: collegeQuery(req) },
       { password: await bcrypt.hash(String(newPassword), 10) },
       { new: true }
     );
@@ -80,8 +96,9 @@ export async function resetPassword(req, res) {
 
 export async function rejectResetRequest(req, res) {
   try {
-    const doc = await PasswordResetRequest.findByIdAndUpdate(
-      req.params.id,
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Request not found' });
+    const doc = await PasswordResetRequest.findOneAndUpdate(
+      { _id: req.params.id, collegeId: collegeQuery(req), status: 'Pending' },
       {
         status: 'Rejected',
         remark: req.body.remark || 'Rejected by administrator',
@@ -90,7 +107,7 @@ export async function rejectResetRequest(req, res) {
       },
       { new: true, runValidators: true }
     ).lean();
-    if (!doc) return res.status(404).json({ message: 'Request not found' });
+    if (!doc) return res.status(404).json({ message: 'Request not found or already decided' });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not reject request');

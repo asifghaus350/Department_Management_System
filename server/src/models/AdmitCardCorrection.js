@@ -26,5 +26,8 @@ const admitCardCorrectionSchema = new mongoose.Schema(
 );
 
 admitCardCorrectionSchema.index({ rollno: 1, sessionId: 1 });
+// One open request at a time, enforced by the database too (B15): two
+// simultaneous submissions cannot both pass the check-then-create.
+admitCardCorrectionSchema.index({ rollno: 1, sessionId: 1, field: 1 }, { unique: true, partialFilterExpression: { status: 'Pending' }, name: 'one_pending_admit_correction_per_field' });
 
 export default mongoose.model('AdmitCardCorrection', admitCardCorrectionSchema);

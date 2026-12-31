@@ -42,5 +42,8 @@ const profileChangeRequestSchema = new mongoose.Schema(
 );
 
 profileChangeRequestSchema.index({ userId: 1, field: 1, status: 1 });
+// One open request at a time, enforced by the database too (B15): two
+// simultaneous submissions cannot both pass the check-then-create.
+profileChangeRequestSchema.index({ userId: 1, role: 1, field: 1 }, { unique: true, partialFilterExpression: { status: 'pending' }, name: 'one_pending_change_per_field' });
 
 export default mongoose.model('ProfileChangeRequest', profileChangeRequestSchema);

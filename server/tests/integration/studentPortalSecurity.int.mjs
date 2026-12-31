@@ -84,6 +84,9 @@ before(async () => {
   await mongoose.connect(`${baseUri}/${dbName}`);
   await AuthorityHandover.init();
   await TransportPass.init();
+  // The college runs a transport desk: the service is switched on (it is off
+  // by default, and a disabled service refuses pass requests, MA1).
+  await (await model('Setting')).create({ key: 'global', services: { transport: true } });
   const password = await bcrypt.hash('pass1234', 4);
   await Course.create([
     { courseId: 'CSE', name: 'CS', schoolId: 'ENG', collegeId: 'MAIN' },

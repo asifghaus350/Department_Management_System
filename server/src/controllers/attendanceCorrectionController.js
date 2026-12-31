@@ -111,6 +111,7 @@ export async function studentRequestCorrection(req, res) {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Attendance entry not found' });
     const reason = String(req.body.reason || '').trim();
     if (reason.length < 5) return res.status(400).json({ message: 'Explain the correction in at least a few words' });
+    if (reason.length > 1000) return res.status(400).json({ message: 'Keep the reason under 1000 characters' });
     const idempotencyKey = String(req.body.idempotencyKey || '').trim();
 
     const record = await Attendance.findOne({ _id: req.params.id, rollno: req.user.identifier }).lean();
@@ -132,6 +133,11 @@ export async function studentRequestCorrection(req, res) {
     const requestedStatus = req.body.newStatus;
     if (requestedStatus !== undefined && !['Present', 'Absent', 'Late', 'Excused'].includes(requestedStatus)) {
       return res.status(400).json({ message: 'Invalid requested status' });
+    }
+    // Late and Excused exist only when the institution has switched them on.
+    if ((requestedStatus === 'Late' && policySettings.attendanceLateEnabled !== true)
+      || (requestedStatus === 'Excused' && policySettings.attendanceExcusedEnabled !== true)) {
+      return res.status(400).json({ message: `${requestedStatus} is not an attendance status at this institution` });
     }
 
     const open = await AttendanceCorrection.findOne({
@@ -197,6 +203,10 @@ export async function studentRequestCorrection(req, res) {
       { resourceId: String(doc._id), version: Date.now() });
     res.status(201).json(doc);
   } catch (error) {
+    if (error?.code === 11000 && String(error.message).includes('one_pending_correction_per_class')) {
+      return res.status(409).json({ message: 'A correction request for this class is already open' });
+    }
+
     if (error?.code === 11000 && String(req.body.idempotencyKey || '').trim()) {
       const replay = await AttendanceCorrection.findOne({ idempotencyKey: String(req.body.idempotencyKey).trim() }).lean();
       if (replay) return res.status(200).json({ ...replay, replayed: true });

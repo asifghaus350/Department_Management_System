@@ -11,6 +11,15 @@ import { escapeRegex } from '../utils/validate.js';
 
 export const books = crudHandlers(Book, 'title');
 
+// Late fine: ₹10 for each started day after the due date. One rule for the
+// fine charged on return and the fine a student sees while the book is
+// still overdue (MA11).
+export const FINE_PER_DAY = 10;
+export function lateFine(dueDate, at = new Date()) {
+  const lateDays = Math.max(0, Math.ceil((new Date(at) - new Date(dueDate)) / 86400000));
+  return { lateDays, fine: lateDays * FINE_PER_DAY };
+}
+
 export async function listBooks(req, res) {
   try {
     const query = { collegeId: collegeQuery(req) };
@@ -79,10 +88,10 @@ export async function returnBook(req, res) {
     if (existing.status === 'Returned') return res.status(400).json({ message: 'Book already returned' });
 
     const returnDate = new Date();
-    const lateDays = Math.max(0, Math.ceil((returnDate - new Date(existing.dueDate)) / 86400000));
+    const { lateDays, fine } = lateFine(existing.dueDate, returnDate);
     const issue = await BookIssue.findOneAndUpdate(
       { _id: existing._id, status: 'Issued' },
-      { $set: { status: 'Returned', returnDate, fine: lateDays * 10, receivedBy: req.user.identifier } },
+      { $set: { status: 'Returned', returnDate, fine, receivedBy: req.user.identifier } },
       { new: true }
     ).lean();
     if (!issue) return res.status(400).json({ message: 'Book already returned' });

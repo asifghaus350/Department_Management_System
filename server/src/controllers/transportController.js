@@ -6,6 +6,8 @@ import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
+import { getSettings } from '../utils/settings.js';
+import { parseStrictDate } from '../utils/validate.js';
 
 // Buses and passes belong to one college: a member can only book a bus of
 // their own college, and the office only sees and decides its own passes.
@@ -23,15 +25,22 @@ export async function listBuses(req, res) {
 
 export async function applyPass(req, res) {
   try {
+    // A disabled service is hidden in the portal; the API refuses it too.
+    const settings = await getSettings();
+    if (settings.services?.transport !== true) return res.status(403).json({ message: 'Transport service is not enabled', code: 'SERVICE_DISABLED' });
     const { busNo, startDate, endDate } = req.body;
-    if (!busNo || !endDate) return res.status(400).json({ message: 'busNo and endDate are required' });
+    if (typeof busNo !== 'string' || !busNo || !endDate) return res.status(400).json({ message: 'busNo and endDate are required' });
     const bus = await Bus.findOne({ busNo, collegeId: collegeQuery(req) }).lean();
     if (!bus) return res.status(404).json({ message: 'Bus not found' });
     if (bus.status && bus.status !== 'Active') return res.status(400).json({ message: 'This bus is not taking passes' });
-    const start = startDate ? new Date(startDate) : new Date();
-    const end = new Date(endDate);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return res.status(400).json({ message: 'Invalid dates' });
+    // Real calendar days only (B20): 2027-02-30 is refused, not rolled over.
+    const start = startDate ? parseStrictDate(startDate) : new Date();
+    const end = parseStrictDate(endDate);
+    if (!start || !end) return res.status(400).json({ message: 'Invalid dates' });
     if (end <= start || end <= new Date()) return res.status(400).json({ message: 'Valid-until date must be in the future and after the start date' });
+    const DAY = 86400000;
+    if (start < new Date(Date.now() - 31 * DAY)) return res.status(400).json({ message: 'The start date cannot be more than a month in the past' });
+    if (end - start > 366 * DAY) return res.status(400).json({ message: 'A pass can be valid for at most one year' });
     // A request nobody decided before its valid-until date can never be used.
     // It is closed as Expired so it no longer blocks a new application.
     await TransportPass.updateMany(

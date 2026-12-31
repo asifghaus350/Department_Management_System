@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'fs';
 import mongoose from 'mongoose';
 import path from 'path';
@@ -141,11 +142,19 @@ export const createRequest = [
         removeUploads(req);
         return res.status(400).json({ message: 'Proposed correction is required' });
       }
+      if (requestedValue.length > 300) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Keep the proposed correction under 300 characters' });
+      }
 
       const reason = asText(req.body.reason);
       if (reason.length < 3) {
         removeUploads(req);
         return res.status(400).json({ message: 'Please provide a reason for this change' });
+      }
+      if (reason.length > 1000) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Keep the reason under 1000 characters' });
       }
       if (req.user.role === 'student' && NEEDS_DOCUMENT.includes(field) && !documents.length) {
         removeUploads(req);
@@ -173,10 +182,16 @@ export const createRequest = [
         removeUploads(req);
         return res.status(400).json({ message: 'Describe what the record currently shows' });
       }
+      if (String(currentValue || '').length > 300) {
+        removeUploads(req);
+        return res.status(400).json({ message: 'Keep the current value under 300 characters' });
+      }
 
       const routing = await routingFor(req.user);
       const doc = await ProfileChangeRequest.create({
-        reference: `PCR-${Date.now().toString(36).toUpperCase()}`,
+        // Time plus a random part: two requests in the same millisecond still
+        // get different references (B14).
+        reference: `PCR-${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`,
         userId: req.user.id,
         role: req.user.role,
         identifier: req.user.identifier,
@@ -191,6 +206,10 @@ export const createRequest = [
       });
       res.status(201).json(doc);
     } catch (error) {
+      if (error?.code === 11000 && String(error.message).includes('one_pending_change_per_field')) {
+        removeUploads(req);
+        return res.status(409).json({ message: 'A pending request already exists for this field' });
+      }
       removeUploads(req);
       sendError(res, error, 'Could not submit change request');
     }
@@ -236,15 +255,28 @@ export async function reviewRequest(req, res) {
     }
 
     if (status === 'approved') {
-      const failed = await applyCorrection(request);
-      if (failed) return res.status(failed.status).json({ message: failed.message });
+      const blocked = correctionBlocker(request);
+      if (blocked) return res.status(blocked.status).json({ message: blocked.message });
     }
 
-    request.status = status;
-    request.reviewedBy = req.user.identifier;
-    request.reviewNote = reviewNote;
-    request.reviewedAt = new Date();
-    await request.save();
+    // Decide atomically while still pending (B4): a request the student
+    // withdrew meanwhile, or one another reviewer just decided, is left alone
+    // and nothing is written to the account.
+    const decided = await ProfileChangeRequest.findOneAndUpdate(
+      { _id: request._id, status: 'pending' },
+      { $set: { status, reviewedBy: req.user.identifier, reviewNote, reviewedAt: new Date() } },
+      { new: true }
+    );
+    if (!decided) return res.status(409).json({ message: 'This request was withdrawn or reviewed meanwhile', code: 'ALREADY_DECIDED' });
+    if (status === 'approved') {
+      const failed = await applyCorrection(decided);
+      if (failed) {
+        // The account could not be changed: put the request back as it was.
+        await ProfileChangeRequest.updateOne({ _id: decided._id, status: 'approved' },
+          { $set: { status: 'pending', reviewedBy: '', reviewNote: '', reviewedAt: null } });
+        return res.status(failed.status).json({ message: failed.message });
+      }
+    }
     await recordAuthority(req, {
       action: `profile-correction-${status}`,
       entityType: 'ProfileChangeRequest',
@@ -256,7 +288,7 @@ export async function reviewRequest(req, res) {
       departmentId: request.departmentId
     });
 
-    res.json(request);
+    res.json(decided);
   } catch (error) {
     sendError(res, error, 'Could not review change request');
   }

@@ -77,11 +77,11 @@ export default function StudentLibrary() {
             {
               key: 'status', label: 'Status', render: (r) => (
                 <Badge tone={r.statusLabel === 'Overdue' ? 'danger' : r.statusLabel === 'Returned' ? 'success' : r.returnRequested ? 'warning' : 'primary'}>
-                  {r.statusLabel}{r.overdue ? ` · ${r.fine || 0} fine` : ''}
+                  {r.statusLabel}{r.overdue && r.lateDays ? ` · ${r.lateDays} day${r.lateDays === 1 ? '' : 's'} late` : ''}
                 </Badge>
               )
             },
-            { key: 'fine', label: 'Fine', render: (r) => r.fine ? `₹${r.fine}` : '—' },
+            { key: 'fine', label: 'Fine', render: (r) => r.fine ? `₹${r.fine}${r.overdue ? ' so far' : ''}` : '—' },
             {
               key: 'actions', label: 'Return', render: (r) => {
                 if (r.status !== 'Issued') return '—';

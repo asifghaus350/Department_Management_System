@@ -1,8 +1,12 @@
 import Setting from '../models/Setting.js';
+import { rememberAcademicTimezone } from './academicTime.js';
 
 export async function getSettings() {
   const doc = await Setting.findOne({ key: 'global' }).lean();
-  if (doc) return doc;
+  if (doc) {
+    rememberAcademicTimezone(doc.academicTimezone);
+    return doc;
+  }
   // First requests can arrive together. Wait for the unique index and
   // initialise defaults only on insert, preserving any concurrent edits.
   await Setting.init();

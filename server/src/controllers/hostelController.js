@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
+import { getSettings } from '../utils/settings.js';
 
 // Rooms, allocations and complaints belong to one college. Room
 // create/update/delete go through crudHandlers, which scopes by collegeId.
@@ -86,6 +87,9 @@ export async function listAllocations(req, res) {
 
 export async function createComplaint(req, res) {
   try {
+    // A disabled service is hidden in the portal; the API refuses it too.
+    const settings = await getSettings();
+    if (settings.services?.hostel !== true) return res.status(403).json({ message: 'Hostel service is not enabled', code: 'SERVICE_DISABLED' });
     const { type, description } = req.body;
     // Checked here so the student gets a plain message, not a database error.
     const TYPES = HostelComplaint.schema.path('type').enumValues;

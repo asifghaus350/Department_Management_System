@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import Subject from '../models/Subject.js';
 import Semester from '../models/Semester.js';
@@ -280,12 +281,18 @@ export async function reviewRegistration(req, res) {
     if (!['Approved', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'Decision must be Approved or Rejected' });
     }
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Registration not found' });
     const existing = await ExamRegistration.findById(req.params.id).lean();
     if (!existing) return res.status(404).json({ message: 'Registration not found' });
     const session = await ExamSession.findOne({ sessionId: existing.sessionId }).lean();
     await assertAcademicCollege(req, 'semester', session?.semesterId || '', 'Exam session');
     await assertAcademicCollege(req, 'student', existing.rollno, 'Student');
-    const doc = await ExamRegistration.findByIdAndUpdate(req.params.id, {
+    // A decision is final (MA12): only a submitted form is decided, once. A
+    // rejected student submits a fresh form, which comes back as Submitted.
+    if (existing.status !== 'Submitted') {
+      return res.status(409).json({ message: `This exam form is already ${existing.status.toLowerCase()}`, code: 'ALREADY_DECIDED' });
+    }
+    const doc = await ExamRegistration.findOneAndUpdate({ _id: req.params.id, status: 'Submitted' }, {
       $set: {
         status,
         remark: String(remark || '').trim(),
@@ -293,7 +300,7 @@ export async function reviewRegistration(req, res) {
         reviewedAt: new Date()
       }
     }, { new: true, runValidators: true }).lean();
-    if (!doc) return res.status(404).json({ message: 'Registration not found' });
+    if (!doc) return res.status(409).json({ message: 'This exam form was decided meanwhile', code: 'ALREADY_DECIDED' });
     await notify(
       doc.rollno,
       `Exam form ${status.toLowerCase()}`,
@@ -618,8 +625,19 @@ export async function reviewCorrection(req, res) {
     if (!['Approved', 'Rejected'].includes(status)) {
       return res.status(400).json({ message: 'Decision must be Approved or Rejected' });
     }
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Correction request not found' });
+    // The college check comes before anything is changed (MA9): another
+    // college's Exam Cell is refused without touching the request.
+    const current = await AdmitCardCorrection.findById(req.params.id).lean();
+    if (!current) return res.status(404).json({ message: 'Correction request not found' });
+    const correctionSession = await ExamSession.findOne({ sessionId: current.sessionId }).lean();
+    await assertAcademicCollege(req, 'semester', correctionSession?.semesterId || '', 'Exam session');
+    await assertAcademicCollege(req, 'student', current.rollno, 'Student');
+    if (current.status !== 'Pending') return res.status(409).json({ message: 'This correction request is already decided', code: 'ALREADY_DECIDED' });
+    const blocked = admitCorrectionBlocker(current, status);
+    if (blocked) return res.status(blocked.status).json({ message: blocked.message, code: blocked.code });
     const doc = await AdmitCardCorrection.findOneAndUpdate(
-      { _id: req.params.id, status: 'Pending' },
+      { _id: current._id, status: 'Pending' },
       {
         $set: {
           status,
@@ -630,20 +648,25 @@ export async function reviewCorrection(req, res) {
       },
       { new: true, runValidators: true }
     ).lean();
-    if (!doc) {
-      const exists = await AdmitCardCorrection.exists({ _id: req.params.id });
-      return res.status(exists ? 409 : 404).json({
-        message: exists ? 'This correction request is already decided' : 'Correction request not found'
-      });
-    }
-    const correctionSession = await ExamSession.findOne({ sessionId: doc.sessionId }).lean();
-    await assertAcademicCollege(req, 'semester', correctionSession?.semesterId || '', 'Exam session');
-    await assertAcademicCollege(req, 'student', doc.rollno, 'Student');
+    if (!doc) return res.status(409).json({ message: 'This correction request is already decided', code: 'ALREADY_DECIDED' });
     await completeAdmitCorrection(doc, status, req);
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not review correction request');
   }
+}
+
+// A photo correction carries the new photo as its uploaded image. That file,
+// not the typed text, is what goes on the card (MA10).
+const isImagePath = (value) => /^\/uploads\/[^/]+\.(jpe?g|png)$/i.test(String(value || ''));
+
+// Why an admit-card correction cannot be approved, or null. A photo correction
+// without an uploaded JPG/PNG has nothing to put on the card.
+export function admitCorrectionBlocker(doc, status) {
+  if (status === 'Approved' && doc?.field === 'Photo' && !isImagePath(doc.document)) {
+    return { status: 409, code: 'PHOTO_REQUIRED', message: 'This photo correction has no uploaded photo. Reject it and ask the student to raise it again with a JPG or PNG photo.' };
+  }
+  return null;
 }
 
 // What follows a decided admit-card correction: an approved one is written to
@@ -658,7 +681,9 @@ export async function completeAdmitCorrection(doc, status, req) {
         Programme: 'programme', Semester: 'semester', Centre: 'centre'
       }[doc.field];
       if (key) {
-        card.snapshot[key] = doc.requestedValue || card.snapshot[key];
+        card.snapshot[key] = key === 'photo'
+          ? (isImagePath(doc.document) ? doc.document : card.snapshot[key])
+          : (doc.requestedValue || card.snapshot[key]);
         await AdmitCard.updateOne({ _id: card._id }, { $set: { snapshot: card.snapshot } });
         await reissueInternal(card, req.user.identifier);
       }

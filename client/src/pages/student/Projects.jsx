@@ -80,10 +80,14 @@ export default function StudentProjects() {
                         {latest
                           ? <Badge tone={latest.status === 'Reviewed' ? 'success' : 'warning'}>{latest.status}</Badge>
                           : <Badge tone="neutral">Not submitted</Badge>}
-                        <button
-                          className="btn small primary"
-                          onClick={() => { setSubmitting(p); setForm({ milestoneTitle: m.title, note: '', file: null }); }}
-                        >{latest ? 'Resubmit' : 'Submit'}</button>
+                        {latest?.late && <Badge tone="danger">Late</Badge>}
+                        {/* A reviewed milestone and a completed project are closed (the server refuses them). */}
+                        {p.status !== 'Completed' && !subs.some((s) => s.status === 'Reviewed') && (
+                          <button
+                            className="btn small primary"
+                            onClick={() => { setSubmitting(p); setForm({ milestoneTitle: m.title, note: '', file: null }); }}
+                          >{latest ? 'Resubmit' : 'Submit'}</button>
+                        )}
                       </div>
                       {latest && (
                         <div className="milestone-sub">

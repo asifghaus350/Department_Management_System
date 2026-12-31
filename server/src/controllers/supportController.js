@@ -8,7 +8,7 @@ import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import RevaluationRequest from '../models/RevaluationRequest.js';
 import Notification from '../models/Notification.js';
 import { applyCorrection, correctionBlocker, isManualCorrection } from './profileRequestController.js';
-import { completeAdmitCorrection } from './examCellController.js';
+import { completeAdmitCorrection, admitCorrectionBlocker } from './examCellController.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 import Student from '../models/Student.js';
@@ -34,8 +34,58 @@ const openStatuses = {
   profile: ['pending'],
   fee: ['Open', 'In review'],
   admitCard: ['Pending'],
-  revaluation: ['Pending', 'Applied', 'In Progress']
+  // The RevaluationRequest statuses that are still open.
+  revaluation: ['Pending', 'Under Review']
 };
+
+const SOURCE_MODEL = {
+  profile: ProfileChangeRequest, fee: FeeComplaint, admitCard: AdmitCardCorrection, revaluation: RevaluationRequest
+};
+// How a closed source request ends its support row.
+const SOURCE_OUTCOME = {
+  profile: { approved: 'Resolved', rejected: 'Rejected', withdrawn: 'Rejected' },
+  fee: { Resolved: 'Resolved', Rejected: 'Rejected' },
+  admitCard: { Approved: 'Resolved', Rejected: 'Rejected' },
+  revaluation: { Approved: 'Resolved', Rejected: 'Rejected' }
+};
+
+const sourceQuery = (sourceRef) => (mongoose.isValidObjectId(sourceRef)
+  ? { $or: [{ reference: sourceRef }, { _id: sourceRef }] }
+  : { reference: sourceRef });
+
+/**
+ * Close support rows whose request was already decided (or withdrawn) in its
+ * own module (B5). Otherwise the student kept seeing "Open" with a growing
+ * pending time, and a later desk decision marked it "Approved" although the
+ * request had been rejected or withdrawn. Returns how many rows it closed.
+ */
+async function settleDecidedSources(rows) {
+  let settled = 0;
+  for (const row of rows) {
+    if (CLOSED.includes(row.status) || !SOURCE_MODEL[row.kind]) continue;
+    const source = await SOURCE_MODEL[row.kind].findOne(sourceQuery(row.sourceRef))
+      .select('status remark response reviewNote reviewedBy handledBy').lean();
+    const outcome = source ? SOURCE_OUTCOME[row.kind][source.status] : null;
+    if (!outcome) continue;
+    const withdrawn = source.status === 'withdrawn';
+    const note = withdrawn ? 'Withdrawn by the student' : (source.response || source.remark || source.reviewNote || '');
+    const done = await SupportRequest.updateOne(
+      { _id: row._id, status: { $nin: CLOSED } },
+      {
+        $set: {
+          status: outcome,
+          decision: withdrawn ? 'Withdrawn' : (outcome === 'Resolved' ? 'Approved' : 'Rejected'),
+          decisionBy: source.reviewedBy || source.handledBy || (withdrawn ? row.rollno : ''),
+          decisionAt: new Date(),
+          response: note
+        },
+        $push: { history: { action: withdrawn ? 'Withdrawn' : `Decided by ${row.currentOwner || OWNER[row.kind]}`, actor: 'system', role: 'system', fromOwner: row.currentOwner || '', toOwner: '', note, at: new Date() } }
+      }
+    );
+    settled += done.modifiedCount;
+  }
+  return settled;
+}
 
 /**
  * Create tracking rows for open requests in the existing request collections.
@@ -112,10 +162,12 @@ const view = (row) => ({
 /** Admin/support queue with reference, type, owner, pending duration and status. */
 export async function queue(req, res) {
   try {
-    const query = { collegeId: collegeIdQuery(collegeOf(req)) };
-    if (req.query.status) query.status = req.query.status;
-    if (req.query.owner) query.currentOwner = req.query.owner;
-    if (req.query.kind) query.kind = req.query.kind;
+    const college = { collegeId: collegeIdQuery(collegeOf(req)) };
+    await settleDecidedSources(await SupportRequest.find({ ...college, status: { $nin: CLOSED } }).lean());
+    const query = { ...college };
+    if (typeof req.query.status === 'string' && req.query.status) query.status = req.query.status;
+    if (typeof req.query.owner === 'string' && req.query.owner) query.currentOwner = req.query.owner;
+    if (typeof req.query.kind === 'string' && req.query.kind) query.kind = req.query.kind;
     const rows = await SupportRequest.find(query).sort({ createdAt: -1 }).lean();
     res.json(rows.map(view));
   } catch (error) {
@@ -128,6 +180,7 @@ export async function mine(req, res) {
     // The student's own open requests are tracked on demand, so the page never
     // waits for an admin sync before showing where a request is.
     await trackSources({ rollnos: [req.user.identifier] });
+    await settleDecidedSources(await SupportRequest.find({ rollno: req.user.identifier, status: { $nin: CLOSED } }).lean());
     const rows = await SupportRequest.find({ rollno: req.user.identifier }).sort({ createdAt: -1 }).lean();
     res.json(rows.map((row) => ({
       ...view(row),
@@ -255,6 +308,9 @@ async function prepareSourceDecision(row, decision, req) {
   }
 
   if (row.kind === 'admitCard') {
+    const correction = await AdmitCardCorrection.findOne(byRef).lean();
+    const blocked = admitCorrectionBlocker(correction, decision);
+    if (blocked) return { error: blocked };
     return {
       apply: async () => {
         const done = await AdmitCardCorrection.findOneAndUpdate(
@@ -315,6 +371,16 @@ export async function decide(req, res) {
       return res.status(403).json({ message: `Only ${doc.currentOwner} can decide this request` });
     }
     if (CLOSED.includes(doc.status)) return res.status(409).json({ message: 'This request is already closed', code: 'ALREADY_DECIDED' });
+    // Decided or withdrawn in its own module: the row is closed with that
+    // real outcome (B5) instead of a desk decision that never reached the
+    // request, and the caller is told so. Nothing else is changed.
+    if (await settleDecidedSources([doc])) {
+      const settled = await SupportRequest.findById(doc._id).lean();
+      return res.json({
+        ...view(settled), finalResponse: settled.response, alreadyDecided: true,
+        message: `This request was already ${settled.decision === 'Withdrawn' ? 'withdrawn by the student' : `decided by ${doc.currentOwner}`}; its outcome is recorded here`
+      });
+    }
 
     const prepared = await prepareSourceDecision(doc, decision, req);
     if (prepared.error) {

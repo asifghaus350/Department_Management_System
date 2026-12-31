@@ -10,6 +10,7 @@ import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
 import { requestCollegeFilter } from '../middleware/collegeScope.js';
 import { collegeOf } from '../utils/authority.js';
+import { parseStrictDate } from '../utils/validate.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
 
@@ -19,6 +20,16 @@ export async function createLeave(req, res) {
     if (!fromDate || !toDate || !reason) {
       return res.status(400).json({ message: 'fromDate, toDate and reason are required' });
     }
+    // Real calendar days only (no 2027-02-30), and the period cannot end
+    // before it starts (MA2).
+    const from = parseStrictDate(fromDate);
+    const to = parseStrictDate(toDate);
+    if (!from || !to) return res.status(400).json({ message: 'Enter valid from and to dates' });
+    if (to < from) return res.status(400).json({ message: 'The "to" date cannot be before the "from" date' });
+    const TYPES = LeaveRequest.schema.path('type').enumValues;
+    if (type && !TYPES.includes(type)) return res.status(400).json({ message: `Choose a type: ${TYPES.join(', ')}` });
+    if (typeof reason !== 'string' || !reason.trim()) return res.status(400).json({ message: 'Give a reason' });
+    if (reason.trim().length > 1000) return res.status(400).json({ message: 'Keep the reason under 1000 characters' });
     const Model = MODELS[req.user.role];
     const applicant = Model ? await Model.findById(req.user.id).select('name courseId departmentId -_id').lean() : null;
     const doc = await LeaveRequest.create({
@@ -28,8 +39,8 @@ export async function createLeave(req, res) {
       role: req.user.role,
       departmentId: applicant?.courseId || applicant?.departmentId || req.user.departmentId || '',
       type: type || 'Leave',
-      fromDate: new Date(fromDate),
-      toDate: new Date(toDate),
+      fromDate: from,
+      toDate: to,
       reason
     });
     emitSync('leave.requested', { users: [doc.applicantId], roles: ['hod', 'dean', 'admin'] },
@@ -77,12 +88,15 @@ export async function reviewLeave(req, res) {
       return res.status(404).json({ message: 'Request not found' });
     }
     if (current.status === 'Withdrawn') return res.status(409).json({ message: 'The applicant withdrew this request', code: 'WITHDRAWN' });
+    // A decision is final (MA12): only a pending request can be decided, and
+    // the status is part of the update so two reviewers cannot both decide.
+    if (current.status !== 'Pending') return res.status(409).json({ message: `This request is already ${current.status.toLowerCase()}`, code: 'ALREADY_DECIDED' });
     const doc = await LeaveRequest.findOneAndUpdate(
-      { ...inCollege, status: { $ne: 'Withdrawn' }, ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
+      { ...inCollege, status: 'Pending', ...(req.user.role === 'hod' ? { departmentId: req.user.departmentId } : {}) },
       { status, remark: remark || '', reviewedBy: req.user.identifier, reviewedAt: new Date() },
       { new: true, runValidators: true }
     ).lean();
-    if (!doc) return res.status(404).json({ message: 'Request not found' });
+    if (!doc) return res.status(409).json({ message: 'This request was decided or withdrawn meanwhile', code: 'ALREADY_DECIDED' });
     emitSync(status === 'Approved' ? 'leave.approved' : 'leave.rejected', {
       users: [doc.applicantId], roles: ['hod', 'dean', 'admin']
     }, { resourceId: doc._id, version: Date.now() });

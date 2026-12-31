@@ -15,6 +15,21 @@ import { collegeIdQuery, collegeQuery, requestCollegeFilter } from '../middlewar
 import { collegeOf } from '../utils/authority.js';
 import { certificateBlockers } from './certificateController.js';
 import { sendError } from '../utils/crud.js';
+import { academicDateKey } from '../services/academicOccurrence.js';
+import { lateFine } from './libraryController.js';
+import { publishedPercentages } from '../utils/publishedResults.js';
+import { endOfAcademicDay } from '../utils/academicTime.js';
+
+// A deadline given as a date ("2027-01-10", saved as UTC midnight) means the
+// whole of that day in the college's time zone, not 05:30 IST on it (MA6). A
+// deadline saved with a real time of day is kept to that exact moment.
+export function deadlinePassed(deadline, settings, now = new Date()) {
+  const due = new Date(deadline);
+  if (Number.isNaN(due.getTime())) return true;
+  const wholeDay = due.getUTCHours() === 0 && due.getUTCMinutes() === 0 && due.getUTCSeconds() === 0 && due.getUTCMilliseconds() === 0;
+  if (!wholeDay) return due < now;
+  return academicDateKey(now, settings?.academicTimezone || '') > due.toISOString().slice(0, 10);
+}
 
 const isId = (id) => mongoose.isValidObjectId(id);
 
@@ -42,8 +57,13 @@ export async function myLibrary(req, res) {
     const enriched = rows.map((r) => {
       const overdue = r.status === 'Issued' && new Date(r.dueDate) < now;
       const daysLeft = r.status === 'Issued' ? Math.ceil((new Date(r.dueDate) - now) / 86400000) : null;
+      // While the book is out, the fine is what returning it now would cost
+      // (MA11); a returned book keeps the fine charged on return.
+      const accrued = overdue ? lateFine(r.dueDate, now) : null;
       return {
         ...r,
+        fine: accrued ? accrued.fine : (r.fine || 0),
+        lateDays: accrued ? accrued.lateDays : 0,
         overdue,
         daysLeft,
         returnRequested: r.status === 'Issued' && Boolean(r.returnRequestedAt),
@@ -56,7 +76,8 @@ export async function myLibrary(req, res) {
       summary: {
         issued: enriched.filter((r) => r.status === 'Issued').length,
         overdue: enriched.filter((r) => r.overdue).length,
-        returned: enriched.filter((r) => r.status === 'Returned').length
+        returned: enriched.filter((r) => r.status === 'Returned').length,
+        fine: enriched.reduce((n, r) => n + (r.fine || 0), 0)
       }
     });
   } catch (error) {
@@ -123,7 +144,7 @@ export async function certificateOptions(req, res) {
   try {
     const settings = await getSettings();
     if (settings.services?.certificates === false) return res.status(403).json({ message: 'Certificate service is not enabled' });
-    const student = await Student.findOne({ rollno: req.user.identifier }).select('rollno semesterId enrolmentStatus -_id').lean();
+    const student = await Student.findOne({ rollno: req.user.identifier }).select('rollno semesterId semesterHistory enrolmentStatus -_id').lean();
     if (!student) return res.json(CERTIFICATE_TYPES.map((t) => ({ ...t, eligible: false, reasons: ['Student not found'] })));
     const rows = [];
     for (const t of CERTIFICATE_TYPES) {
@@ -138,13 +159,23 @@ export async function certificateOptions(req, res) {
 
 /* ---------------- Placements ---------------- */
 
+// The percentage used for placement eligibility (B7): the student's published
+// results; a manually entered Student.percentage only when no published
+// result exists yet. Nothing used to fill Student.percentage, so everyone
+// counted as 0%.
+export async function placementPercentages(students) {
+  const published = await publishedPercentages(students.map((s) => s.rollno));
+  return Object.fromEntries(students.map((s) => [s.rollno, published[s.rollno] ?? (Number(s.percentage) || 0)]));
+}
+
 // Eligibility check for a drive: programme + percentage + semester.
-export async function eligibleForDrive(student, drive) {
+// `percentage` is the value from placementPercentages.
+export async function eligibleForDrive(student, drive, percentage) {
   const e = drive.eligibility || {};
   if (e.courseIds?.length && !e.courseIds.includes(student.courseId)) return false;
   if (e.semesters?.length && !e.semesters.includes(student.semesterId)) return false;
   if (Number(e.minPercentage) > 0) {
-    const pct = Number(student.percentage) || 0;
+    const pct = percentage ?? (await placementPercentages([student]))[student.rollno];
     if (pct < Number(e.minPercentage)) return false;
   }
   return true;
@@ -158,20 +189,19 @@ export async function myPlacements(req, res) {
     const student = await loadStudent(req.user.identifier, req.collegeId);
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const drives = await PlacementDrive.find({ status: 'Published', collegeId: collegeIdQuery(student.collegeId) }).sort({ applicationDeadline: 1 }).lean();
+    const percentage = (await placementPercentages([student]))[student.rollno];
     const eligible = [];
     for (const d of drives) {
-      if (await eligibleForDrive(student, d)) eligible.push(d);
+      if (await eligibleForDrive(student, d, percentage)) eligible.push(d);
     }
     const applications = await PlacementApplication.find({ rollno: student.rollno }).lean();
     const appMap = Object.fromEntries(applications.map((a) => [a.driveId, a]));
     const now = new Date();
-    const rows = eligible.map((d) => ({
-      ...d,
-      application: appMap[d.driveId] || null,
-      deadlinePassed: new Date(d.applicationDeadline) < now,
-      canApply: new Date(d.applicationDeadline) >= now && !appMap[d.driveId]
-    }));
-    res.json({ rows, student: { rollno: student.rollno, name: student.name, percentage: student.percentage || 0 } });
+    const rows = eligible.map((d) => {
+      const passed = deadlinePassed(d.applicationDeadline, settings, now);
+      return { ...d, application: appMap[d.driveId] || null, deadlinePassed: passed, canApply: !passed && !appMap[d.driveId] };
+    });
+    res.json({ rows, student: { rollno: student.rollno, name: student.name, percentage } });
   } catch (error) {
     sendError(res, error, 'Could not load placement drives');
   }
@@ -187,7 +217,7 @@ export async function applyToDrive(req, res) {
     const drive = await PlacementDrive.findOne({ driveId: req.params.driveId, status: 'Published', collegeId: collegeIdQuery(student.collegeId) }).lean();
     if (!drive) return res.status(404).json({ message: 'Drive not found' });
     if (!(await eligibleForDrive(student, drive))) return res.status(403).json({ message: 'You are not eligible for this drive' });
-    if (new Date(drive.applicationDeadline) < new Date()) return res.status(400).json({ message: 'The application deadline has passed' });
+    if (deadlinePassed(drive.applicationDeadline, settings)) return res.status(400).json({ message: 'The application deadline has passed' });
 
     const existing = await PlacementApplication.findOne({ driveId: drive.driveId, rollno: student.rollno });
     if (existing) return res.status(409).json({ message: 'You have already applied to this drive' });
@@ -272,9 +302,10 @@ export async function saveDrive(req, res) {
       const callerCollege = req.collegeId || req.user?.collegeId || 'MAIN';
       const students = await Student.find({ collegeId: collegeIdQuery(callerCollege) })
         .select('rollno courseId semesterId percentage collegeId -_id').lean();
+      const percentages = await placementPercentages(students);
       const notifications = [];
       for (const s of students) {
-        if (await eligibleForDrive(s, fields)) {
+        if (await eligibleForDrive(s, fields, percentages[s.rollno])) {
           notifications.push({
             title: 'New placement drive',
             message: `${fields.company} is hiring for ${fields.role}. Apply before ${new Date(fields.applicationDeadline).toLocaleDateString('en-IN')}.`,
@@ -365,9 +396,20 @@ export async function submitProject(req, res) {
     if (!project) return res.status(404).json({ message: 'Project not found' });
     const milestoneTitle = String(req.body.milestoneTitle || '').trim();
     if (!milestoneTitle) return res.status(400).json({ message: 'Select a milestone' });
-    if (!project.milestones.some((m) => m.title === milestoneTitle)) {
+    const milestone = project.milestones.find((m) => m.title === milestoneTitle);
+    if (!milestone) {
       return res.status(400).json({ message: 'Invalid milestone' });
     }
+    // B19: something must be sent, the project must still be running, and a
+    // milestone the guide has already reviewed is closed.
+    const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
+    if (note.length > 1000) return res.status(400).json({ message: 'Keep the note under 1000 characters' });
+    if (!req.file && !note) return res.status(400).json({ message: 'Attach a file or write a note' });
+    if (project.status === 'Completed') return res.status(409).json({ message: 'This project is completed', code: 'PROJECT_COMPLETED' });
+    if (await ProjectSubmission.exists({ projectId: project.projectId, milestoneTitle, status: 'Reviewed' })) {
+      return res.status(409).json({ message: 'This milestone has already been reviewed', code: 'MILESTONE_REVIEWED' });
+    }
+    const late = Boolean(milestone.dueDate) && Date.now() > endOfAcademicDay(milestone.dueDate);
     const doc = await ProjectSubmission.create({
       collegeId: project.collegeId || collegeOf(req),
       projectId: project.projectId,
@@ -376,7 +418,8 @@ export async function submitProject(req, res) {
       submittedBy: req.user.identifier,
       file: req.file ? `/uploads/${req.file.filename}` : '',
       fileName: req.file?.originalname || '',
-      note: String(req.body.note || '').trim(),
+      note,
+      late,
       status: 'Submitted'
     });
     res.status(201).json(doc);

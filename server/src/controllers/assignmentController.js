@@ -1,3 +1,4 @@
+import { endOfAcademicDay } from '../utils/academicTime.js';
 import mongoose from 'mongoose';
 import fs from 'fs';
 import path from 'path';
@@ -36,7 +37,8 @@ const removeFile = (url) => {
     // Already removed — nothing to do.
   }
 };
-const endOfDay = (value) => new Date(value).setHours(23, 59, 59, 999);
+// End of the due day in the college time zone (B18).
+const endOfDay = (value) => endOfAcademicDay(value);
 const notFound = (res) => res.status(404).json({ message: 'Assignment not found' });
 const newReceipt = () => `SUB-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
 
@@ -543,6 +545,12 @@ async function guardStudentWrite(req, res) {
   }
   if (own.row.submissionStatus === 'Submitted' && !own.policy.allowResubmission) {
     res.status(409).json({ message: 'This assignment is already submitted and resubmission is not allowed' });
+    return null;
+  }
+  // Graded work is final (B8): replacing it would leave the old marks and
+  // feedback shown against a submission the teacher never saw.
+  if (own.row.gradedAt != null) {
+    res.status(409).json({ message: 'This assignment has been graded and can no longer be changed', code: 'ALREADY_GRADED' });
     return null;
   }
   return own;

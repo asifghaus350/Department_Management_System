@@ -27,11 +27,13 @@ export async function audienceFilter(user) {
     programme = student?.courseId || '';
     batch = student?.semesterId || '';
     section = student?.section || '';
-    // Subjects this student is enrolled in (core for semester + approved electives).
+    // Subjects this student is enrolled in: the semester's non-elective
+    // subjects plus their approved electives. An elective's notice reaches
+    // only the students who took it (MA4).
     const Subject = (await import('../models/Subject.js')).default;
     const ElectiveRegistration = (await import('../models/ElectiveRegistration.js')).default;
     const [core, approved] = await Promise.all([
-      Subject.find({ semesterId: batch }).select('subjectId -_id').lean(),
+      Subject.find({ semesterId: batch, type: { $ne: 'Elective' } }).select('subjectId -_id').lean(),
       ElectiveRegistration.find({ rollno: user.identifier, status: 'Approved' }).select('subjectId -_id').lean()
     ]);
     subjectIds = [...new Set([...core.map((s) => s.subjectId), ...approved.map((a) => a.subjectId)])];

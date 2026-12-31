@@ -6,18 +6,24 @@ import { collegeOf } from '../utils/authority.js';
 
 // Events belong to one college: read, edit and delete stay inside it.
 
+// Events this user may see: their college, their role (or "all"), and either
+// no department or their own. Shared by the Events page and the dashboard
+// card, so both show the same events (MA5).
+export function eventAudienceQuery(req) {
+  // Same rule as notifications: the department narrows an event, it never
+  // widens it to roles outside the event's audience.
+  return {
+    collegeId: collegeQuery(req),
+    $and: [
+      { $or: [{ audience: 'all' }, { audience: req.user.role }] },
+      { $or: [{ departmentId: { $in: ['', null] } }, { departmentId: { $exists: false } }, ...(req.user.departmentId ? [{ departmentId: req.user.departmentId }] : [])] }
+    ]
+  };
+}
+
 export async function listEvents(req, res) {
   try {
-    // Same rule as notifications: the department narrows an event, it never
-    // widens it to roles outside the event's audience.
-    const query = {
-      collegeId: collegeQuery(req),
-      $and: [
-        { $or: [{ audience: 'all' }, { audience: req.user.role }] },
-        { $or: [{ departmentId: { $in: ['', null] } }, { departmentId: { $exists: false } }, ...(req.user.departmentId ? [{ departmentId: req.user.departmentId }] : [])] }
-      ]
-    };
-    res.json(await Event.find(query).sort({ date: 1 }).lean());
+    res.json(await Event.find(eventAudienceQuery(req)).sort({ date: 1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch events');
   }
