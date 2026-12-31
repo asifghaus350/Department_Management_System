@@ -147,7 +147,7 @@ export async function admitStateFor(student, session, registration, settings) {
   if (latest?.status === 'On hold') {
     // Show the live reason when the hold comes from eligibility; the recorded
     // reason explains a hold placed directly by the Exam Cell.
-    const reasons = status.reasons.length && !status.override
+    const reasons = status.reasons.length && (!status.override || status.blocked)
       ? status.reasons
       : [latest.holdReason || 'Held by the Exam Cell.'];
     return {
@@ -173,7 +173,7 @@ export async function admitStateFor(student, session, registration, settings) {
     ]);
   }
 
-  if (status.reasons.length && !status.override) {
+  if (status.reasons.length && (!status.override || status.blocked)) {
     return { ...emptyAdmit(status.reasons), status: 'On hold', nextActions: actionsFor(status.reasons) };
   }
 

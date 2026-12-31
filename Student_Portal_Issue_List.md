@@ -416,7 +416,7 @@ Results: integration 772/772, unit 16/16, client 10/10, client build OK.
   - Tests: `resultCarryForwardX1.int.mjs` (5 tests). The promoted-student and next-batch tests fail on the previous code. Integration 777/777 (one earlier full run had 3 `realtimeSync` load timeouts; that file passed 3/3 alone and the next full run passed).
 - **X2** No notification for revised, later-completed or internal results.
 - **X3** Date-sheet changes after issue are not reflected on issued admit cards.
-- **X4** Detained/suspended/withdrawn students can still be issued and download an admit card.
+- **X4 (fixed)** Detained/suspended/withdrawn students could still be issued and download an admit card. `eligibilityFor` (`admitController`) now reads each student's enrolment status from the database. A blocked status adds a reason and `blocked: true`, and the student is never eligible. An override still lifts fee and attendance holds, but not an enrolment block (`issueAdmit`, `eligibilityBlockers`, `admitStateFor`). Issue and reissue store the card on hold, and the student's PDF download and Exams page show it as on hold. Tests: `admitEnrolmentX4.int.mjs` (4 tests; 3 fail on the previous code). Integration 781/781.
 - **X5** Undoing a timetable change is not announced.
 - **X6** Assignments reach only students in scope when created.
 - **X7** No notification for leave, certificate, profile, document complaint, hostel, bus pass and support-desk decisions.

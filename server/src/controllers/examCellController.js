@@ -368,7 +368,8 @@ export async function issueAdmit(req, res) {
     const [eligibility] = await eligibilityFor([full], settings, college);
     const blockers = holdReason ? [holdReason] : eligibility.reasons;
     const version = await nextVersion(rollno, sessionId);
-    const blockersExist = blockers.length > 0 && !(eligibility.override && !holdReason);
+    // An override never lifts an enrolment block (X4).
+    const blockersExist = blockers.length > 0 && !(eligibility.override && !eligibility.blocked && !holdReason);
 
     const { papers, snapshot } = await cardContent(full, session, registration, settings);
     // A newer version always replaces the old one: an older available card must
@@ -415,7 +416,7 @@ export async function issueAdmit(req, res) {
 // approved override is the only exception.
 async function eligibilityBlockers(student, settings, college) {
   const [row] = await eligibilityFor([student], settings, college);
-  return row.override ? [] : row.reasons;
+  return row.override && !row.blocked ? [] : row.reasons;
 }
 
 // Creates the next version of a card. When the student is no longer eligible,
