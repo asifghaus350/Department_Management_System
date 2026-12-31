@@ -49,7 +49,8 @@ before(async () => {
   await mongoose.connect(`${baseUri}/${dbName}`);
   const password = await bcrypt.hash('pass1234', 4);
   await Admin.create({ username: 'admin', name: 'College Admin', password, collegeId: 'COL-ENR' });
-  await Course.create({ courseId: 'CSE', name: 'Computer Science' });
+  // The programme belongs to the admin's college (a course without collegeId is MAIN).
+  await Course.create({ courseId: 'CSE', name: 'Computer Science', collegeId: 'COL-ENR' });
   await Semester.create([
     { semesterId: OLD, name: 'Semester 3', courseId: 'CSE' },
     { semesterId: NEW, name: 'Semester 4', courseId: 'CSE' }
@@ -191,7 +192,8 @@ describe('Student enrolment & record management', () => {
     assert.equal(await PromotionDecision.countDocuments(), decisions);
     assert.deepEqual((await Student.findOne({ rollno: 'PROMO-1' }).lean()).semesterHistory, before.semesterHistory);
     const legacy = await PromotionDecision.create({
-      reference: 'LEGACY-SAME-SEMESTER', fromSemesterId: OLD, toSemesterId: OLD,
+      // The admin's own college (the model default is MAIN).
+      reference: 'LEGACY-SAME-SEMESTER', collegeId: 'COL-ENR', fromSemesterId: OLD, toSemesterId: OLD,
       effectiveDate: new Date('2026-07-01'), authorityRef: 'LEGACY-AUTH',
       decision: 'Approved', status: 'Pending'
     });
