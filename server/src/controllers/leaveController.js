@@ -9,6 +9,7 @@ import Course from '../models/Course.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
 import { requestCollegeFilter } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 import { collegeOf } from '../utils/authority.js';
 import { parseStrictDate } from '../utils/validate.js';
 
@@ -97,6 +98,14 @@ export async function reviewLeave(req, res) {
       { new: true, runValidators: true }
     ).lean();
     if (!doc) return res.status(409).json({ message: 'This request was decided or withdrawn meanwhile', code: 'ALREADY_DECIDED' });
+    await notifyDecision({
+      recipient: doc.applicantId, role: doc.role,
+      title: `${doc.type || 'Leave'} request ${status.toLowerCase()}`,
+      message: `Your ${String(doc.type || 'leave').toLowerCase()} request for ${new Date(doc.fromDate).toLocaleDateString('en-IN')} – ${new Date(doc.toDate).toLocaleDateString('en-IN')} was ${status.toLowerCase()}${doc.remark ? `: ${doc.remark}` : '.'}`,
+      reference: `LV-${doc._id}`,
+      link: doc.role === 'student' ? `/student/requests?ref=${encodeURIComponent(`LV-${doc._id}`)}` : `/${doc.role}/leave`,
+      recordId: String(doc._id), createdBy: req.user.identifier, collegeId: doc.collegeId || req.collegeId
+    });
     emitSync(status === 'Approved' ? 'leave.approved' : 'leave.rejected', {
       users: [doc.applicantId], roles: ['hod', 'dean', 'admin']
     }, { resourceId: doc._id, version: Date.now() });

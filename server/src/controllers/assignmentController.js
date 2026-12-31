@@ -12,6 +12,7 @@ import TeachingAllocation from '../models/TeachingAllocation.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import { collegeQuery, collegeIdQuery } from '../middleware/collegeScope.js';
 import { enrolledSubjects } from '../utils/enrolment.js';
+import { notifyStudents } from '../utils/notify.js';
 import { sendError } from '../utils/crud.js';
 import { uploadDir } from '../config/upload.js';
 import { resolveRecipients, scopeFor, ALL_ASSIGNED } from '../services/assignmentScope.js';
@@ -421,6 +422,13 @@ export async function createAssignment(req, res) {
       await FacultyAssignment.deleteOne({ _id: master._id });
       throw writeError;
     }
+    // X12: students are told about a new assignment.
+    await notifyStudents(students.map((s) => s.rollno), {
+      title: `New assignment: ${master.assignmentName}`,
+      message: `${subject.name || subjectId}: "${master.assignmentName}"${master.dueDate ? ` is due on ${new Date(master.dueDate).toLocaleDateString('en-IN')}` : ' has been set'}.`,
+      link: '/student/assignments', recordId: String(master._id),
+      createdBy: req.user.identifier, collegeId: master.collegeId
+    });
     emitSync('assignment.created', {
       users: [master.createdBy || req.user.identifier, ...students.map((s) => s.rollno)]
     }, { resourceId: master._id, version: 1 });
@@ -523,6 +531,15 @@ export async function publishAssignmentMarks(req, res) {
     await master.save();
     const recipients = (await Assignment.find({ facultyAssignmentId: master._id })
       .select('rollno -_id').lean()).map((row) => row.rollno);
+    if (master.marksPublished) {
+      // X12: students are told their marks are visible.
+      await notifyStudents(recipients, {
+        title: `Marks published: ${master.assignmentName}`,
+        message: `Marks and feedback for "${master.assignmentName}" are now visible.`,
+        link: '/student/assignments', recordId: String(master._id),
+        createdBy: req.user.identifier, collegeId: master.collegeId
+      });
+    }
     emitSync('assignment.published', {
       users: [master.createdBy || req.user.identifier, ...recipients]
     }, { resourceId: master._id, version: Date.now() });

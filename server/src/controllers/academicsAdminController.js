@@ -12,7 +12,7 @@ import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/col
 import { sendError } from '../utils/crud.js';
 import { recordAuthority } from '../utils/authority.js';
 import { validateSchedule, conflictResponse } from '../services/timetableConflictService.js';
-import { expireStaleChanges, enrichChanges } from '../services/timetableChangeService.js';
+import { expireStaleChanges, enrichChanges, cohortStudents } from '../services/timetableChangeService.js';
 import { effectiveChangeFilter, isEffectiveChange } from '../services/effectiveTimetable.js';
 
 // HOD works inside their own department (including an acting HOD whose login
@@ -22,18 +22,16 @@ const deptScope = (req) => ((req.actingRole || req.user?.role) === 'hod'
   : null);
 const notFound = (res, what) => res.status(404).json({ message: `${what} not found` });
 
-const exact = (v) => new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-
-async function notifyStudents(semesterId, filter, title, message, createdBy, category = 'general', link = '', recordId = '', collegeId = 'MAIN') {
-  const query = { semesterId, collegeId: collegeIdQuery(collegeId) };
-  if (filter.section) query.section = exact(filter.section);
-  if (filter.labGroup) query.labGroup = exact(filter.labGroup);
-  const students = await Student.find(query).select('rollno -_id').lean();
+// Students the slot is for (X11); a message already sent is not repeated, but
+// an edited change (new message) is announced again (X10).
+async function notifyStudents(slot, title, message, createdBy, category = 'general', link = '', recordId = '', collegeId = 'MAIN') {
+  const students = await cohortStudents(slot, collegeId);
   if (!students.length) return;
   const existing = await Notification.find({
     recordId: String(recordId || ''),
     category,
     title,
+    message,
     recipient: { $in: students.map((s) => s.rollno) },
     collegeId
   }).select('recipient -_id').lean();
@@ -238,7 +236,7 @@ export async function saveTimetableChange(req, res) {
         ? `is moved to ${new Date(parseYmd(update.newDate)).toLocaleDateString('en-IN')} ${update.newStartTime}`
         : [update.roomno && `will be held in room ${update.roomno}`, update.substituteFacultyName && `will be taken by ${update.substituteFacultyName}`]
           .filter(Boolean).join(' and ');
-    await notifyStudents(slot.semesterId, { section: slot.section, labGroup: slot.labGroup },
+    await notifyStudents(slot,
       `Timetable change: ${subject?.name || slot.subjectId || 'class'}`, `${label} ${what}. ${reason}`, req.user.identifier,
       'class-reschedule', `/student/timetable?change=${encodeURIComponent(String(doc._id))}`, String(doc._id), college);
 
@@ -299,6 +297,20 @@ export async function removeTimetableChange(req, res) {
       updatedValues: { status: 'Withdrawn' },
       effectiveRole: req.actingRole || req.user.role
     });
+    // X5: the students who were told about the change are told it is undone.
+    try {
+      const slot = doc.slotId && mongoose.isValidObjectId(doc.slotId) ? await Timetable.findById(doc.slotId).lean() : null;
+      if (slot) {
+        const subject = await Subject.findOne({ subjectId: slot.subjectId }).select('name -_id').lean();
+        const name = subject?.name || slot.subjectId || 'class';
+        const when = doc.date ? new Date(parseYmd(doc.date)).toLocaleDateString('en-IN') : '';
+        await notifyStudents(slot, `Class restored: ${name}`,
+          `The ${String(before.type || 'timetable').toLowerCase()} change for ${name}${when ? ` on ${when}` : ''} (${slot.time || ''}) has been withdrawn. The regular class applies again.`,
+          req.user.identifier, 'class-reschedule', '/student/timetable', String(doc._id), college);
+      }
+    } catch (error) {
+      console.error('Could not notify students that a timetable change was withdrawn:', error.message);
+    }
     res.json({ message: 'Change removed. The regular class applies again.' });
   } catch (error) {
     sendError(res, error, 'Could not remove change');

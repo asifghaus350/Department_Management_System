@@ -18,7 +18,7 @@ import { getSettings } from '../utils/settings.js';
 import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
-import { storePublication } from '../services/resultPublication.js';
+import { storePublication, notifyResultChanges } from '../services/resultPublication.js';
 import ExamSession from '../models/ExamSession.js';
 import ElectiveRegistration from '../models/ElectiveRegistration.js';
 import {
@@ -1096,20 +1096,9 @@ export async function finalizeResults(req, res) {
       const recipients = [...new Set(rows
         .filter((row) => ['Published', 'Absent'].includes(row.status))
         .map((row) => row.rollno))];
-      if (!previous && recipients.length) {
-        const notificationCollege = resolveCollegeId(college);
-        await Notification.insertMany(recipients.map((rollno) => ({
-          title: 'Result published',
-          message: `Your result for ${semesterId} has been published. View your marks and grade card.`,
-          audience: 'student',
-          recipient: rollno,
-          category: 'result',
-          link: `/student/results?semesterId=${encodeURIComponent(semesterId)}`,
-          recordId: semesterId,
-          collegeId: notificationCollege,
-          createdBy: req.user.identifier
-        })));
-      }
+      // X2: every student whose own result is new or changed is told,
+      // including a revision and a subject completed later.
+      await notifyResultChanges(previous, publication, { createdBy: req.user.identifier, collegeId: resolveCollegeId(college) });
       emitSync(previous ? 'result.updated' : 'result.published', {
         users: recipients,
         roles: ['hod', 'dean', 'admin', 'examCell']

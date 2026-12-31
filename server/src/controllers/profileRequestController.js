@@ -13,6 +13,7 @@ import { sendError } from '../utils/crud.js';
 import { collegeOf, recordAuthority } from '../utils/authority.js';
 import { parseStrictDate } from '../utils/validate.js';
 import { requestCollegeFilter } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 import { uploadDir, uploadDocuments } from '../config/upload.js';
 
 const MODELS = { admin: Admin, student: Student, faculty: Faculty, hod: Hod, dean: Dean };
@@ -286,6 +287,14 @@ export async function reviewRequest(req, res) {
       toStatus: status,
       comment: reviewNote,
       departmentId: request.departmentId
+    });
+    await notifyDecision({
+      recipient: decided.identifier, role: decided.role,
+      title: `Profile correction ${status}`,
+      message: `Your request to change ${decided.field} was ${status}${reviewNote ? `: ${reviewNote}` : '.'}`,
+      reference: decided.reference || `PCR-${decided._id}`,
+      link: decided.role === 'student' ? `/student/requests?ref=${encodeURIComponent(decided.reference || `PCR-${decided._id}`)}` : `/${decided.role}/profile`,
+      recordId: String(decided._id), createdBy: req.user.identifier, collegeId: decided.collegeId || req.collegeId
     });
 
     res.json(decided);

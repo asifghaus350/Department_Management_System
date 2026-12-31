@@ -12,6 +12,7 @@ import AdmitCard from '../models/AdmitCard.js';
 import AdmitCardCorrection from '../models/AdmitCardCorrection.js';
 import Notification from '../models/Notification.js';
 import { loadStudent } from './studentPortalController.js';
+import { notifyStudents } from '../utils/notify.js';
 import { eligibilityFor } from './admitController.js';
 import { admitStateFor } from './studentExamController.js';
 import { getSettings } from '../utils/settings.js';
@@ -147,9 +148,21 @@ export async function saveSession(req, res) {
       return res.status(409).json({ message: 'Session ID already exists. Edit the existing session.' });
     }
     const query = id ? { _id: id } : { sessionId: fields.sessionId };
+    const wasPublished = Boolean((await ExamSession.findOne(query).select('schedulePublished -_id').lean())?.schedulePublished);
     const doc = await ExamSession.findOneAndUpdate(query, { $set: fields }, {
       new: true, upsert: !id, runValidators: true, setDefaultsOnInsert: true
     }).lean();
+    if (doc.schedulePublished && !wasPublished) {
+      // X12: the semester's students are told the date sheet is out.
+      const students = await Student.find({ semesterId: doc.semesterId, collegeId: collegeIdQuery(semesterCollege) })
+        .select('rollno -_id').lean();
+      await notifyStudents(students.map((s) => s.rollno), {
+        title: `Date sheet published: ${doc.name}`,
+        message: `The date sheet for ${doc.name} is published. Check your papers and the exam form.`,
+        link: `/student/exams?sessionId=${encodeURIComponent(doc.sessionId)}`, recordId: doc.sessionId,
+        createdBy: req.user.identifier, collegeId: resolveCollegeId(semesterCollege)
+      });
+    }
     res.status(id ? 200 : 201).json(doc);
   } catch (error) {
     sendError(res, error, 'Could not save exam session');

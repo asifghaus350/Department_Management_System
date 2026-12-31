@@ -11,6 +11,7 @@ import { sendError } from '../utils/crud.js';
 import Student from '../models/Student.js';
 import Semester from '../models/Semester.js';
 import { collegeIdQuery, requestCollegeFilter } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 
 // Semesters of the student's own programme and the published exam sessions of
 // those semesters: the only values a document complaint may refer to.
@@ -313,6 +314,13 @@ export async function decideDocumentComplaint(req, res) {
     await recordAuthority(req, {
       action: 'decide-document-complaint', entityType: 'DocumentComplaint', entityId: doc.reference,
       decisionBy: req.user.identifier, toStatus: status, comment: doc.response
+    });
+    await notifyDecision({
+      recipient: doc.rollno,
+      title: status === 'In review' ? 'Document complaint in review' : `Document complaint ${status.toLowerCase()}`,
+      message: `Your complaint ${doc.reference} is ${status.toLowerCase()}${doc.response ? `: ${doc.response}` : '.'}`,
+      reference: doc.reference, recordId: doc.reference,
+      createdBy: req.user.identifier, collegeId: doc.collegeId || collegeOf(req)
     });
     res.json({ ...doc, referenceNo: doc.reference, verification: doc.verificationStatus });
   } catch (error) {

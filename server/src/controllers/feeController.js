@@ -20,6 +20,7 @@ import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
 import { parseStrictDate } from '../utils/validate.js';
+import { notifyStudents } from '../utils/notify.js';
 import { academicToday } from '../utils/academicTime.js';
 
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -102,10 +103,12 @@ export async function saveStructure(req, res) {
     data.courseId = semester.courseId || data.courseId;
 
     let doc;
+    let previousTerms = null;
     if (req.params.id) {
       if (!isId(req.params.id)) return res.status(404).json({ message: 'Fee structure not found' });
       const previous = await FeeStructure.findById(req.params.id).lean();
       if (!previous) return res.status(404).json({ message: 'Fee structure not found' });
+      previousTerms = previous;
       // X8: keep the version being replaced, so students who have already left
       // this semester keep the fee they were charged. Written in the same
       // update as the change; a concurrent edit must reload and retry.
@@ -128,6 +131,19 @@ export async function saveStructure(req, res) {
       if (!doc) return res.status(409).json({ message: 'The fee structure was changed by someone else. Reload and try again.' });
     } else {
       doc = await FeeStructure.create(data);
+    }
+    // X12: the semester's students are told when their fee is set or the
+    // amount or due date changes (not for wording-only edits).
+    const total = (row) => (row?.heads || []).reduce((n, h) => n + (Number(h.amount) || 0), 0);
+    const dueDay = (row) => (row?.dueDate ? new Date(row.dueDate).toISOString().slice(0, 10) : '');
+    if (!previousTerms || total(previousTerms) !== total(doc) || dueDay(previousTerms) !== dueDay(doc)) {
+      const students = await Student.find({ semesterId: doc.semesterId, collegeId: collegeQuery(req) }).select('rollno -_id').lean();
+      await notifyStudents(students.map((s) => s.rollno), {
+        title: previousTerms ? 'Fee updated' : 'Fee published',
+        message: `Your semester fee is Rs ${total(doc).toLocaleString('en-IN')}, due by ${new Date(doc.dueDate).toLocaleDateString('en-IN')}.`,
+        category: 'fee-verification', link: `/student/fees?semester=${encodeURIComponent(doc.semesterId)}`,
+        recordId: String(doc._id), createdBy: req.user.identifier, collegeId: req.collegeId || req.user?.collegeId || 'MAIN'
+      });
     }
     emitSync('fee.updated', {
       roles: ['student', 'admin', 'accounts'], departments: [doc.courseId || '']
@@ -454,6 +470,13 @@ export async function cancelAdjustment(req, res) {
       { _id: req.params.id, status: 'Approved' }, { $set: { status: 'Cancelled' } }, { new: true }
     ).lean();
     if (!doc) return res.status(404).json({ message: 'Adjustment not found' });
+    // X12: the student is told their balance changes.
+    await notifyStudents([doc.rollno], {
+      title: `${doc.type || 'Fee adjustment'} cancelled`,
+      message: `The ${String(doc.type || 'fee adjustment').toLowerCase()} of Rs ${Number(doc.amount || 0).toLocaleString('en-IN')} on your fee account was cancelled. Your balance has been updated.`,
+      category: 'fee-verification', link: `/student/fees?semester=${encodeURIComponent(doc.semesterId || '')}`,
+      recordId: String(doc._id), createdBy: req.user.identifier, collegeId: req.collegeId || req.user?.collegeId || 'MAIN'
+    });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not cancel adjustment');

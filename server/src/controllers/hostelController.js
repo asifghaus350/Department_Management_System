@@ -5,6 +5,7 @@ import Student from '../models/Student.js';
 import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 import { collegeOf } from '../utils/authority.js';
 import { getSettings } from '../utils/settings.js';
 
@@ -132,12 +133,22 @@ export async function resolveComplaint(req, res) {
   try {
     const { status, remark } = req.body;
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found' });
+    const before = await HostelComplaint.findOne({ _id: req.params.id, collegeId: collegeQuery(req) }).select('status').lean();
     const doc = await HostelComplaint.findOneAndUpdate(
       { _id: req.params.id, collegeId: collegeQuery(req) },
       { status, remark: remark || '' },
       { new: true, runValidators: true }
     ).lean();
     if (!doc) return res.status(404).json({ message: 'Complaint not found' });
+    if (before && before.status !== doc.status && doc.status === 'Resolved') {
+      await notifyDecision({
+        recipient: doc.rollno,
+        title: 'Hostel complaint resolved',
+        message: `Your ${String(doc.type || 'hostel').toLowerCase()} complaint was resolved${doc.remark ? `: ${doc.remark}` : '.'}`,
+        reference: `HC-${String(doc._id).slice(-6).toUpperCase()}`, link: '/student/hostel', recordId: String(doc._id),
+        createdBy: req.user.identifier, collegeId: doc.collegeId || req.collegeId
+      });
+    }
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update complaint');

@@ -13,6 +13,7 @@ import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 import Student from '../models/Student.js';
 import { collegeIdQuery } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 
 const text = (value) => String(value ?? '').trim();
 const OWNER = {
@@ -406,6 +407,13 @@ export async function decide(req, res) {
     await recordAuthority(req, {
       action: 'support-decision', entityType: 'SupportRequest', entityId: closed.reference,
       decisionBy: req.user.identifier, fromStatus: 'Forwarded', toStatus: closed.status, comment: closed.response
+    });
+    await notifyDecision({
+      recipient: closed.rollno,
+      title: `Request ${closed.status.toLowerCase()}`,
+      message: `Your request ${closed.reference}${closed.title ? ` (${closed.title})` : ''} was ${decision.toLowerCase()}${closed.response ? `: ${closed.response}` : '.'}`,
+      reference: closed.reference, link: '/student/notices-support', recordId: closed.reference,
+      createdBy: req.user.identifier, collegeId: closed.collegeId || collegeOf(req)
     });
     res.json({ ...view(closed), finalResponse: closed.response });
   } catch (error) {

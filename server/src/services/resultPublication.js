@@ -1,4 +1,5 @@
 import ResultPublication from '../models/ResultPublication.js';
+import Notification from '../models/Notification.js';
 
 const STUDENT_MAPS = ['internalSnapshot', 'externalMarks', 'finalTotals'];
 
@@ -37,6 +38,58 @@ export function carryForwardRows(fields, previous) {
 
 // Standalone MongoDB compatible: snapshot + revision append are one document write.
 // A stale publisher must retry rather than replace a newer authorized publication.
+/**
+ * X2: tells each student whose own result changed in a new version. A student
+ * is told when their rows differ from the previous version and they have
+ * something to see (a published or absent subject in a final result, any row
+ * in an internal result). The first time it is "published", afterwards
+ * "revised"; rows carried forward unchanged (X1) send nothing. Returns the
+ * roll numbers notified. Revaluation decisions notify on their own.
+ */
+export async function notifyResultChanges(previous, saved, { createdBy = 'system', collegeId = 'MAIN' } = {}) {
+  if (!saved?.rows?.length || (previous && saved.version === previous.version)) return [];
+  const scope = saved.scope || 'internal';
+  const visible = (row) => scope === 'internal' || ['Published', 'Absent'].includes(row.status);
+  const group = (rows) => {
+    const map = new Map();
+    for (const row of rows || []) {
+      if (!row?.rollno) continue;
+      const { carriedFromVersion, ...rest } = row;
+      if (!map.has(row.rollno)) map.set(row.rollno, []);
+      map.get(row.rollno).push({ ...rest, _carried: carriedFromVersion != null });
+    }
+    return map;
+  };
+  const key = (rows) => JSON.stringify(rows.map(({ _carried, ...r }) => r)
+    .sort((a, b) => String(a.subjectId).localeCompare(String(b.subjectId))));
+  const sameScope = previous && previous.published !== false && (previous.scope || 'internal') === scope;
+  const before = sameScope ? group(previous.rows) : new Map();
+  const after = group(saved.rows);
+  const label = scope === 'final' ? 'Result' : 'Internal result';
+  const docs = [];
+  for (const [rollno, rows] of after) {
+    if (rows.every((r) => r._carried) || !rows.some(visible)) continue;
+    const earlier = before.get(rollno) || [];
+    if (earlier.length && key(earlier) === key(rows)) continue;
+    const revised = earlier.some(visible);
+    docs.push({
+      title: `${label} ${revised ? 'revised' : 'published'}`,
+      message: revised
+        ? `Your ${label.toLowerCase()} for ${saved.semesterId} has been revised (version ${saved.version}). View your marks.`
+        : `Your ${label.toLowerCase()} for ${saved.semesterId} has been published. View your marks${scope === 'final' ? ' and grade card' : ''}.`,
+      audience: 'student',
+      recipient: rollno,
+      category: 'result',
+      link: `/student/results?semesterId=${encodeURIComponent(saved.semesterId)}`,
+      recordId: saved.semesterId,
+      collegeId: collegeId || 'MAIN',
+      createdBy
+    });
+  }
+  if (docs.length) await Notification.insertMany(docs);
+  return docs.map((d) => d.recipient);
+}
+
 export async function storePublication(incoming, previous) {
   if (previous?.scope === 'final' && incoming.scope === 'internal') {
     const error = new Error('A final result already exists. Internal publication cannot replace it.');
