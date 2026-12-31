@@ -410,7 +410,10 @@ Tests: `studentPortalThirdC.int.mjs` (5 tests). On the previous code C1, C2 and 
 Results: integration 772/772, unit 16/16, client 10/10, client build OK.
 
 ### Cross-module (open)
-- **X1 (High, needs a decision)** One result publication per semester id: re-finalising after promotion, or the next batch's result, drops earlier students' rows.
+- **X1 (High) — option (b) fixed, (a) still open.** One result publication per semester id: re-finalising after promotion, or the next batch's result, dropped earlier students' rows.
+  - Fixed (b): `storePublication` (`services/resultPublication.js`, new `carryForwardRows`) carries forward every row of a student who is not in the new rows, with `carriedFromVersion` (new field on the row), and keeps that student's `internalSnapshot` / `externalMarks` / `finalTotals` entries. A student in the new rows gets only the new rows. Rows are carried only within the same scope (an internal row never enters a final result). Re-finalising with nothing changed still creates no new version.
+  - Still open (a): a separate publication per batch/session. Until then, if an earlier batch already has a final result for a semester, the next batch cannot publish an internal-only result for it (existing 409 rule).
+  - Tests: `resultCarryForwardX1.int.mjs` (5 tests). The promoted-student and next-batch tests fail on the previous code. Integration 777/777 (one earlier full run had 3 `realtimeSync` load timeouts; that file passed 3/3 alone and the next full run passed).
 - **X2** No notification for revised, later-completed or internal results.
 - **X3** Date-sheet changes after issue are not reflected on issued admit cards.
 - **X4** Detained/suspended/withdrawn students can still be issued and download an admit card.
