@@ -238,10 +238,51 @@ export async function savePaper(req, res) {
     const doc = await Exam.findOneAndUpdate(query, { $set: fields }, {
       new: true, upsert: !id, runValidators: true, setDefaultsOnInsert: true
     }).lean();
-    res.status(id ? 200 : 201).json(doc);
+    const cardsReissued = await refreshIssuedCards(sessionId, fields.subjectId, req.user.identifier, sessionCollege);
+    res.status(id ? 200 : 201).json({ ...doc, cardsReissued });
   } catch (error) {
     sendError(res, error, 'Could not save paper');
   }
+}
+
+// X3: an issued card carries a copy of its papers. When the date sheet
+// changes, every live card of the session whose papers now differ is reissued
+// as the next version (the student is notified). The card stays on hold if the
+// student no longer qualifies, and reviewed corrections are kept. A failure
+// for one card never undoes the date sheet change.
+const paperKey = (papers) => JSON.stringify((papers || []).map((p) => [
+  p.subjectId, p.subjectName || '', p.paperCode || '', p.type || '',
+  p.date ? new Date(p.date).toISOString() : '', p.time || '', p.reportingTime || '', p.venue || ''
+]).sort());
+
+async function refreshIssuedCards(sessionId, subjectId, actor, college) {
+  const session = await ExamSession.findOne({ sessionId }).lean();
+  if (!session?.schedulePublished) return 0;
+  const cards = await AdmitCard.find({ sessionId, status: { $in: ['Available', 'Reissued'] } }).lean();
+  if (!cards.length) return 0;
+  const [registrations, settings] = await Promise.all([
+    ExamRegistration.find({ sessionId, rollno: { $in: cards.map((c) => c.rollno) } }).lean(),
+    getSettings()
+  ]);
+  const regOf = Object.fromEntries(registrations.map((r) => [r.rollno, r]));
+  let reissued = 0;
+  for (const card of cards) {
+    try {
+      const registration = regOf[card.rollno];
+      const affected = card.papers?.some((p) => p.subjectId === subjectId)
+        || registration?.papers?.some((p) => p.subjectId === subjectId);
+      if (!affected) continue;
+      const student = await loadStudent(card.rollno);
+      if (!student) continue;
+      const { papers } = await cardContent(student, session, registration, settings);
+      if (paperKey(papers) === paperKey(card.papers)) continue;
+      const blockers = await eligibilityBlockers(student, settings, college);
+      if (await reissueCard(card, actor, { blockers, preserveSnapshot: true })) reissued += 1;
+    } catch (error) {
+      console.error(`Admit card ${card.rollno}/${sessionId} was not refreshed after a date sheet change:`, error.message);
+    }
+  }
+  return reissued;
 }
 
 export async function removePaper(req, res) {
@@ -249,9 +290,10 @@ export async function removePaper(req, res) {
     const paper = await Exam.findById(req.params.id).lean();
     if (!paper) return res.status(404).json({ message: 'Paper not found' });
     const session = await ExamSession.findOne({ sessionId: paper.sessionId }).lean();
-    await assertAcademicCollege(req, 'semester', session?.semesterId || '', 'Exam session');
+    const college = await assertAcademicCollege(req, 'semester', session?.semesterId || '', 'Exam session');
     await Exam.deleteOne({ _id: req.params.id });
-    res.json({ message: 'Paper removed from the date sheet' });
+    const cardsReissued = await refreshIssuedCards(paper.sessionId, paper.subjectId, req.user.identifier, college);
+    res.json({ message: 'Paper removed from the date sheet', cardsReissued });
   } catch (error) {
     sendError(res, error, 'Could not remove paper');
   }
