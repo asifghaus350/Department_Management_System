@@ -11,6 +11,7 @@ import Dean from '../models/Dean.js';
 import ExamCell from '../models/ExamCell.js';
 import { ACCOUNT_MODELS } from '../middleware/auth.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 import { ALL_ACADEMIC_PERMISSIONS } from '../services/effectiveAuthority.js';
 import {
@@ -26,10 +27,10 @@ const AUTHORITY = {
   actingPending: 'College Admin (approval) / Appointee (acceptance)',
   actingExpiring: 'College Admin'
 };
-const collegeFilter = (college) => (college === 'MAIN' ? { $in: ['MAIN', ''] } : college);
 // Records owned by exactly this college. Older records saved before collegeId
-// existed count as MAIN.
-const ownCollege = (college) => (college === 'MAIN' ? { $in: ['MAIN', '', null] } : college);
+// existed (empty, null or missing) count as MAIN.
+const ownCollege = (college) => collegeIdQuery(college);
+const collegeFilter = ownCollege;
 
 /**
  * Ensures profile correction requests are college-scoped.

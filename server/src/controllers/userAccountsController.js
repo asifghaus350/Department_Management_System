@@ -10,6 +10,7 @@ import AdminDelegation from '../models/AdminDelegation.js';
 import StaffInvitation from '../models/StaffInvitation.js';
 import PasswordResetRequest from '../models/PasswordResetRequest.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 
 const MODELS = {
@@ -258,9 +259,7 @@ export async function setStatus(req, res) {
     // Self-check — no admin may change their own account status
     if (identifier === req.user.identifier) return res.status(403).json({ message: 'You cannot change your own account status' });
     // College scoping — only the account's own college, or MAIN wildcard
-    const collegeFilter = req.collegeId === 'MAIN'
-      ? { collegeId: { $in: ['MAIN', ''] } }
-      : { collegeId: req.collegeId };
+    const collegeFilter = { collegeId: collegeIdQuery(req.collegeId) };
     // Also filter by the natural key so we don't cross-identifier
     const keyFilter = { [config.key]: identifier };
     const combinedFilter = { ...collegeFilter, ...keyFilter };

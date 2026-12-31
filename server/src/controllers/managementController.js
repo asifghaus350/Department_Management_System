@@ -8,6 +8,7 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Subject from '../models/Subject.js';
 import { crudHandlers, sendError } from '../utils/crud.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 import RoleAssignment from '../models/RoleAssignment.js';
 import ApprovalRule from '../models/ApprovalRule.js';
 import { collegeOf, recordAuthority } from '../utils/authority.js';
@@ -55,9 +56,8 @@ export const hods = crudHandlers(Hod, 'hodId');
 export const deans = crudHandlers(Dean, 'deanId');
 export const examCells = crudHandlers(ExamCell, 'examCellId');
 
-const collegeFilter = (req) => req.collegeId === 'MAIN'
-  ? { collegeId: { $in: ['MAIN', ''] } }
-  : { collegeId: req.collegeId };
+// MAIN includes legacy rows saved with an empty, null or missing college.
+const collegeFilter = (req) => ({ collegeId: collegeIdQuery(req.collegeId) });
 
 export async function createHod(req, res) {
   try {

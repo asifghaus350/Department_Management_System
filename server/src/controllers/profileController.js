@@ -212,7 +212,15 @@ export async function startVerification(req, res) {
       codeHash: hashCode(code),
       expiresAt: new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000)
     });
-    const { channel } = await deliverCode(field, target, code);
+    let channel;
+    try {
+      ({ channel } = await deliverCode(field, target, code));
+    } catch (error) {
+      // Not delivered: drop the code so it cannot be used or count as sent.
+      await VerificationCode.deleteMany({ userId: req.user.id, role: 'student', field });
+      console.error('Verification code could not be sent:', error.message);
+      return res.status(503).json({ message: 'The verification code could not be sent. Please try again later.' });
+    }
     res.json({
       message: `A ${CODE_TTL_MINUTES}-minute verification code was sent by ${channel} to ${target}`,
       target,

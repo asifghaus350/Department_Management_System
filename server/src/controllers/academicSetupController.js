@@ -22,7 +22,7 @@ import Assignment from '../models/Assignment.js';
 import Hod from '../models/Hod.js';
 import Faculty from '../models/Faculty.js';
 import { collegeOf, recordAuthority } from '../utils/authority.js';
-import { collegeIdQuery } from '../middleware/collegeScope.js';
+import { collegeIdQuery, collegeOwns, academicCollegeFor } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 
 const TYPES = {
@@ -46,6 +46,19 @@ const editable = {
   rooms: ['roomNo', 'name', 'type', 'building', 'floor', 'capacity', 'facilities', 'schoolId', 'departmentId'],
   subjects: ['subjectId', 'name', 'credits', 'type', 'semesterId', 'subjectCode', 'programmeApprovalId', 'batchId', 'syllabusVersion', 'effectiveTerm', 'syllabusUrl', 'electiveGroup']
 };
+
+// Whether this admin's college owns a setup record. Subjects carry no college:
+// one placed in a semester belongs to that semester's college; one without a
+// semester stays in the shared catalogue.
+async function ownsSetupRecord(req, type, spec, doc) {
+  const college = collegeOf(req);
+  if (spec.model.schema.path('collegeId')) return collegeOwns(college, doc.collegeId);
+  if (type === 'subjects' && doc.semesterId) {
+    const owner = await academicCollegeFor('semester', doc.semesterId);
+    return owner === null || collegeOwns(college, owner);
+  }
+  return true;
+}
 
 const accepted = (body, type) => Object.fromEntries(
   (editable[type] || []).filter((key) => body[key] !== undefined).map((key) => [key, body[key]])
@@ -98,7 +111,8 @@ async function usageCount(type, code) {
 
 function scopeFor(req, hasCollegeId = true) {
   const college = collegeOf(req);
-  const query = hasCollegeId ? { collegeId: { $in: [college, 'MAIN', ''] } } : {};
+  // Only this college's records; legacy rows without a college are MAIN's.
+  const query = hasCollegeId ? { collegeId: collegeIdQuery(college) } : {};
   if (req.query.departmentId) query.departmentId = req.query.departmentId;
   if (req.query.batchId) query.batchId = req.query.batchId;
   if (req.query.schoolId) query.schoolId = req.query.schoolId;
@@ -118,18 +132,18 @@ export async function overview(req, res) {
   try {
     const college = collegeOf(req);
     const [schools, departments, programmes, batches, sections, labGroups, rooms, subjects, years, semesters] = await Promise.all([
-      School.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
-      Course.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
-      ProgrammeApproval.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
-      Batch.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
-      AcademicSection.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
-      LabGroup.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
-      AcademicRoom.countDocuments({ collegeId: { $in: [college, 'MAIN', ''] } }),
+      School.countDocuments({ collegeId: collegeIdQuery(college) }),
+      Course.countDocuments({ collegeId: collegeIdQuery(college) }),
+      ProgrammeApproval.countDocuments({ collegeId: collegeIdQuery(college) }),
+      Batch.countDocuments({ collegeId: collegeIdQuery(college) }),
+      AcademicSection.countDocuments({ collegeId: collegeIdQuery(college) }),
+      LabGroup.countDocuments({ collegeId: collegeIdQuery(college) }),
+      AcademicRoom.countDocuments({ collegeId: collegeIdQuery(college) }),
       Subject.countDocuments(),
       AcademicSession.countDocuments({ collegeId: collegeIdQuery(college) }),
       Semester.countDocuments()
     ]);
-    const tree = await School.find({ collegeId: { $in: [college, 'MAIN', ''] } }).lean();
+    const tree = await School.find({ collegeId: collegeIdQuery(college) }).lean();
     res.json({
       collegeId: college,
       counts: { schools, departments, programmes, batches, sections, labGroups, rooms, subjects, academicYears: years, semesters },
@@ -208,7 +222,12 @@ export async function createSetup(req, res) {
     if (missing.length) return res.status(400).json({ message: `Missing: ${missing.join(', ')}` });
     const data = accepted(req.body, type);
     const college = collegeOf(req);
-    if (spec.model.schema.path('collegeId')) data.collegeId = data.collegeId || college;
+    // A record is always created in the admin's own college, whatever the body says.
+    if (spec.model.schema.path('collegeId')) data.collegeId = college;
+    if (type === 'subjects' && data.semesterId) {
+      const owner = await academicCollegeFor('semester', data.semesterId);
+      if (owner !== null && !collegeOwns(college, owner)) return res.status(404).json({ message: 'Semester not found' });
+    }
     data.createdBy = req.user.identifier;
 
     if (type === 'programmes' || type === 'subjects') {
@@ -218,6 +237,9 @@ export async function createSetup(req, res) {
     }
     if (req.body.previousVersionId && type === 'subjects') {
       const previous = await Subject.findById(req.body.previousVersionId).lean();
+      if (previous && !await ownsSetupRecord(req, 'subjects', TYPES.subjects, previous)) {
+        return res.status(404).json({ message: 'Previous version not found' });
+      }
       if (previous) {
         data.previousVersionId = previous.subjectId;
         await Subject.updateOne({ _id: previous._id }, {
@@ -227,6 +249,9 @@ export async function createSetup(req, res) {
     }
     if (req.body.previousVersionId && type === 'programmes') {
       const previous = await ProgrammeApproval.findById(req.body.previousVersionId).lean();
+      if (previous && !collegeOwns(college, previous.collegeId)) {
+        return res.status(404).json({ message: 'Previous version not found' });
+      }
       if (previous) {
         data.previousVersionId = previous.code;
         await ProgrammeApproval.updateOne({ _id: previous._id }, {
@@ -260,7 +285,7 @@ export async function archiveSetup(req, res) {
     const spec = TYPES[type];
     if (!spec) return res.status(404).json({ message: 'Unknown setup type' });
     const doc = await spec.model.findById(id);
-    if (!doc) return res.status(404).json({ message: 'Record not found' });
+    if (!doc || !await ownsSetupRecord(req, type, spec, doc)) return res.status(404).json({ message: 'Record not found' });
     const code = doc[spec.code];
     const used = await usageCount(type, code);
     if (doc.status === 'Archived') return res.status(409).json({ message: 'Already archived', usageCount: used });
@@ -286,7 +311,7 @@ export async function removeSetup(req, res) {
     const spec = TYPES[type];
     if (!spec) return res.status(404).json({ message: 'Unknown setup type' });
     const doc = await spec.model.findById(id).lean();
-    if (!doc) return res.status(404).json({ message: 'Record not found' });
+    if (!doc || !await ownsSetupRecord(req, type, spec, doc)) return res.status(404).json({ message: 'Record not found' });
     const used = await usageCount(type, doc[spec.code]);
     if (used > 0) {
       return res.status(409).json({
