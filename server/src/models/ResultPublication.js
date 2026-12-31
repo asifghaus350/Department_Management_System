@@ -40,7 +40,10 @@ const resultPublicationSchema = new mongoose.Schema(
       externalMarks: Number,
       totalMarks: Number,
       maxMarks: Number,
-      parts: [{ _id: false, key: String, name: String, max: Number, score: Number }]
+      parts: [{ _id: false, key: String, name: String, max: Number, score: Number }],
+      // Set when the row was kept from an earlier version because the student
+      // was not in the semester when this version was built (X1).
+      carriedFromVersion: Number
     }],
     reason: { type: String, trim: true },
     // Internal marks snapshot (components + per-student totals)
