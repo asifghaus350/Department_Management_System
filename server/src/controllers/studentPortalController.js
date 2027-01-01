@@ -561,7 +561,10 @@ export async function collectRequests(user) {
       comment: r.remark || '',
       decidedAt: r.reviewedAt || null,
       history: history(r),
-      link: '/student/exams?tab=requests'
+      // X16: open the correction's own session, not the default one.
+      link: r.sessionId
+        ? `/student/exams?sessionId=${encodeURIComponent(r.sessionId)}&tab=requests`
+        : '/student/exams?tab=requests'
     })),
     ...revaluations.map((r) => row({
       id: r._id,

@@ -5,6 +5,7 @@ import Faculty from '../models/Faculty.js';
 import mongoose from 'mongoose';
 import { crudHandlers, sendError } from '../utils/crud.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 import { collegeOf } from '../utils/authority.js';
 import { getSettings } from '../utils/settings.js';
 import { parseStrictDate } from '../utils/validate.js';
@@ -126,6 +127,17 @@ export async function updatePass(req, res) {
       new: true, runValidators: true
     }).lean();
     if (!doc) return res.status(409).json({ message: 'This pass was changed by someone else. Reload and try again.', code: 'STALE_PASS' });
+    if (data.status && ['Active', 'Rejected'].includes(data.status)) {
+      await notifyDecision({
+        recipient: doc.memberId, role: doc.memberRole,
+        title: data.status === 'Active' ? 'Bus pass approved' : 'Bus pass rejected',
+        message: data.status === 'Active'
+          ? `Your bus pass for ${doc.busNo}${doc.routeName ? ` (${doc.routeName})` : ''} is active until ${new Date(doc.endDate).toLocaleDateString('en-IN')}.`
+          : `Your bus pass request for ${doc.busNo} was rejected${doc.remark ? `: ${doc.remark}` : '.'}`,
+        link: doc.memberRole === 'student' ? '/student/transport' : '', recordId: String(doc._id),
+        createdBy: req.user.identifier, collegeId: doc.collegeId || req.collegeId
+      });
+    }
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not update pass');

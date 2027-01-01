@@ -8,7 +8,9 @@ import FeeComplaint, { COMPLAINT_TYPES } from '../models/FeeComplaint.js';
 import Student from '../models/Student.js';
 import Semester from '../models/Semester.js';
 import Notification from '../models/Notification.js';
-import { computeFee, feeStatusFor, newAttemptRef, newReceiptNo } from '../utils/fees.js';
+import {
+  computeFee, feeStatusFor, newAttemptRef, newReceiptNo, structureAsOf, structureForStudent, STRUCTURE_TERMS
+} from '../utils/fees.js';
 import {
   createOrder, fetchOrderPayments, fetchPayment, onlineEnabled, razorpayKeys,
   validCheckoutSignature, validWebhookSignature
@@ -18,6 +20,7 @@ import { loadStudent, studentSemesters } from './studentPortalController.js';
 import { sendError } from '../utils/crud.js';
 import { emitSync } from '../realtime/index.js';
 import { parseStrictDate } from '../utils/validate.js';
+import { notifyStudents } from '../utils/notify.js';
 import { academicToday } from '../utils/academicTime.js';
 
 const ATTEMPT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -99,10 +102,49 @@ export async function saveStructure(req, res) {
     if (!semester) return res.status(404).json({ message: 'Semester not found' });
     data.courseId = semester.courseId || data.courseId;
 
-    const doc = req.params.id
-      ? await FeeStructure.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true }).lean()
-      : await FeeStructure.create(data);
-    if (!doc) return res.status(404).json({ message: 'Fee structure not found' });
+    let doc;
+    let previousTerms = null;
+    if (req.params.id) {
+      if (!isId(req.params.id)) return res.status(404).json({ message: 'Fee structure not found' });
+      const previous = await FeeStructure.findById(req.params.id).lean();
+      if (!previous) return res.status(404).json({ message: 'Fee structure not found' });
+      previousTerms = previous;
+      // X8: keep the version being replaced, so students who have already left
+      // this semester keep the fee they were charged. Written in the same
+      // update as the change; a concurrent edit must reload and retry.
+      const terms = (row) => JSON.stringify(STRUCTURE_TERMS.map((k) => (row[k] instanceof Date ? row[k].toISOString() : row[k] ?? null)));
+      const changed = terms(previous) !== terms({ ...data, dueDate: data.dueDate ? new Date(data.dueDate) : data.dueDate });
+      const update = changed
+        ? {
+          $set: data,
+          $push: {
+            revisions: {
+              ...Object.fromEntries(STRUCTURE_TERMS.map((k) => [k, previous[k]])),
+              validUntil: new Date(), replacedBy: req.user.identifier
+            }
+          }
+        }
+        : { $set: data };
+      doc = await FeeStructure.findOneAndUpdate(
+        { _id: previous._id, updatedAt: previous.updatedAt }, update, { new: true, runValidators: true }
+      ).lean();
+      if (!doc) return res.status(409).json({ message: 'The fee structure was changed by someone else. Reload and try again.' });
+    } else {
+      doc = await FeeStructure.create(data);
+    }
+    // X12: the semester's students are told when their fee is set or the
+    // amount or due date changes (not for wording-only edits).
+    const total = (row) => (row?.heads || []).reduce((n, h) => n + (Number(h.amount) || 0), 0);
+    const dueDay = (row) => (row?.dueDate ? new Date(row.dueDate).toISOString().slice(0, 10) : '');
+    if (!previousTerms || total(previousTerms) !== total(doc) || dueDay(previousTerms) !== dueDay(doc)) {
+      const students = await Student.find({ semesterId: doc.semesterId, collegeId: collegeQuery(req) }).select('rollno -_id').lean();
+      await notifyStudents(students.map((s) => s.rollno), {
+        title: previousTerms ? 'Fee updated' : 'Fee published',
+        message: `Your semester fee is Rs ${total(doc).toLocaleString('en-IN')}, due by ${new Date(doc.dueDate).toLocaleDateString('en-IN')}.`,
+        category: 'fee-verification', link: `/student/fees?semester=${encodeURIComponent(doc.semesterId)}`,
+        recordId: String(doc._id), createdBy: req.user.identifier, collegeId: req.collegeId || req.user?.collegeId || 'MAIN'
+      });
+    }
     emitSync('fee.updated', {
       roles: ['student', 'admin', 'accounts'], departments: [doc.courseId || '']
     }, { resourceId: doc._id, version: Date.now() });
@@ -172,7 +214,8 @@ async function buildAccount(rollno, collegeId, semesterId) {
     .filter((id) => id && !semesters.some((s) => s.semesterId === id))
     .forEach((id) => semesters.push({ semesterId: id, name: id, current: false }));
   const selected = semesterId && semesters.some((s) => s.semesterId === semesterId) ? semesterId : student.semesterId;
-  const structure = await FeeStructure.findOne({ semesterId: selected }).lean();
+  // A semester the student has left is shown as it was charged then (X8).
+  const structure = structureForStudent(await FeeStructure.findOne({ semesterId: selected }).lean(), student);
   const ofSemester = (rows) => rows.filter((r) => r.semesterId === selected);
   const now = Date.now();
 
@@ -427,6 +470,13 @@ export async function cancelAdjustment(req, res) {
       { _id: req.params.id, status: 'Approved' }, { $set: { status: 'Cancelled' } }, { new: true }
     ).lean();
     if (!doc) return res.status(404).json({ message: 'Adjustment not found' });
+    // X12: the student is told their balance changes.
+    await notifyStudents([doc.rollno], {
+      title: `${doc.type || 'Fee adjustment'} cancelled`,
+      message: `The ${String(doc.type || 'fee adjustment').toLowerCase()} of Rs ${Number(doc.amount || 0).toLocaleString('en-IN')} on your fee account was cancelled. Your balance has been updated.`,
+      category: 'fee-verification', link: `/student/fees?semester=${encodeURIComponent(doc.semesterId || '')}`,
+      recordId: String(doc._id), createdBy: req.user.identifier, collegeId: req.collegeId || req.user?.collegeId || 'MAIN'
+    });
     res.json(doc);
   } catch (error) {
     sendError(res, error, 'Could not cancel adjustment');
@@ -479,7 +529,8 @@ export async function receipt(req, res) {
     }
     const [student, structure, semester, settings] = await Promise.all([
       loadStudent(payment.rollno, req.collegeId),
-      FeeStructure.findOne({ semesterId: payment.semesterId }).lean(),
+      FeeStructure.findOne({ semesterId: payment.semesterId }).lean()
+        .then((structure) => structureAsOf(structure, payment.paidAt || payment.createdAt)),
       Semester.findOne({ semesterId: payment.semesterId }).select('name -_id').lean(),
       getSettings()
     ]);

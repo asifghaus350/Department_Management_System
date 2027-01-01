@@ -13,7 +13,9 @@ import FeePayment from '../models/FeePayment.js';
 import AdmitCard from '../models/AdmitCard.js';
 import CertificateRequest from '../models/CertificateRequest.js';
 import ProfileChangeRequest from '../models/ProfileChangeRequest.js';
-import { requestCollegeFilter } from '../middleware/collegeScope.js';
+import {
+  requestCollegeFilter, collegeQuery, collegeIdQuery, collegeOwns, academicCollegeFor, sameCollege
+} from '../middleware/collegeScope.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
 import { sendError } from '../utils/crud.js';
 
@@ -75,6 +77,15 @@ async function validateRows(rows) {
 }
 
 /** GET-free preview: POST /api/admin/enrolments/preview — no DB writes. */
+// An admin works only on the students, semesters and promotion decisions of
+// their own college. Records without a collegeId are legacy MAIN rows.
+const ownStudents = (req) => ({ collegeId: collegeQuery(req) });
+async function ownSemester(req, semesterId) {
+  if (!semesterId) return false;
+  const college = await academicCollegeFor('semester', semesterId);
+  return college !== null && sameCollege(req, college);
+}
+
 export async function previewImport(req, res) {
   try {
     const checked = await validateRows(req.body.rows);
@@ -162,7 +173,7 @@ export async function verifyRollNumber(req, res) {
   try {
     const rollno = text(req.params.rollno);
     const formatOk = ROLL_OK.test(rollno);
-    const student = await Student.findOne({ rollno }).select('-password -__v').lean();
+    const student = await Student.findOne({ rollno, ...ownStudents(req) }).select('-password -__v').lean();
     res.json({
       rollno,
       formatOk,
@@ -181,9 +192,9 @@ export async function verifyRollNumber(req, res) {
 
 export async function listEnrolments(req, res) {
   try {
-    const query = {};
+    const query = { ...ownStudents(req) };
     for (const key of ['courseId', 'semesterId', 'section', 'labGroup', 'batchId', 'enrolmentStatus']) {
-      if (req.query[key]) query[key] = req.query[key];
+      if (typeof req.query[key] === 'string' && req.query[key]) query[key] = req.query[key];
     }
     if (req.query.search) {
       const q = text(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -205,8 +216,37 @@ export async function setPlacement(req, res) {
       if (req.body[key] !== undefined) set[key] = text(req.body[key]);
     }
     if (!Object.keys(set).length) return res.status(400).json({ message: 'Nothing to update' });
-    const student = await Student.findOneAndUpdate({ rollno }, { $set: set }, { new: true, runValidators: true }).select('-password -__v').lean();
-    if (!student) return res.status(404).json({ message: 'Student not found' });
+    if (set.semesterId !== undefined && !await ownSemester(req, set.semesterId)) {
+      return res.status(400).json({ message: 'Semester not found' });
+    }
+    const before = await Student.findOne({ rollno, ...ownStudents(req) }).select('semesterId section labGroup academicYear -_id').lean();
+    if (!before) return res.status(404).json({ message: 'Student not found' });
+    // X9: a change of semester, section or lab group keeps the earlier
+    // placement in semesterHistory (attendance, results and fees of that
+    // period are found through it), like a transfer or a promotion. The
+    // update only applies to the placement that was read, so a concurrent
+    // change can never drop a history entry.
+    // Filling in a section or lab group that was blank is a first placement,
+    // not a move, and leaves no history entry.
+    const moved = ['semesterId', 'section', 'labGroup'].some((k) => set[k] !== undefined
+      && String(set[k] || '') !== String(before[k] || '') && (k === 'semesterId' || String(before[k] || '') !== ''));
+    const update = moved && before.semesterId
+      ? {
+        $set: set,
+        $push: {
+          semesterHistory: {
+            semesterId: before.semesterId, section: before.section || '', labGroup: before.labGroup || '',
+            academicYear: before.academicYear || '', until: new Date(), effectiveDate: new Date(),
+            decidedBy: req.user.identifier
+          }
+        }
+      }
+      : { $set: set };
+    const student = await Student.findOneAndUpdate(
+      { rollno, ...ownStudents(req), semesterId: before.semesterId ?? null, section: before.section ?? null, labGroup: before.labGroup ?? null },
+      update, { new: true, runValidators: true }
+    ).select('-password -__v').lean();
+    if (!student) return res.status(409).json({ message: 'The student was changed by someone else. Reload and try again.' });
     await recordAuthority(req, {
       action: 'enrolment-placement', entityType: 'Student', entityId: rollno,
       decisionBy: req.body.authority || req.user.identifier,
@@ -226,14 +266,17 @@ export async function transferEnrolment(req, res) {
     const effectiveDate = new Date(req.body.effectiveDate);
     if (Number.isNaN(effectiveDate.getTime())) return res.status(400).json({ message: 'A valid effectiveDate is required' });
     if (text(req.body.authorityRef).length < 4) return res.status(400).json({ message: 'Approved transfer needs an authority reference' });
-    const before = await Student.findOne({ rollno }).select('semesterId section labGroup batchId academicYear -_id').lean();
+    const before = await Student.findOne({ rollno, ...ownStudents(req) }).select('semesterId section labGroup batchId academicYear -_id').lean();
     if (!before) return res.status(404).json({ message: 'Student not found' });
     const set = { semesterId: text(req.body.semesterId) || before.semesterId };
+    if (set.semesterId !== before.semesterId && !await ownSemester(req, set.semesterId)) {
+      return res.status(400).json({ message: 'Semester not found' });
+    }
     for (const key of ['section', 'labGroup', 'batchId', 'programmeApprovalId', 'academicYear']) {
       if (req.body[key] !== undefined) set[key] = text(req.body[key]);
     }
     const student = await Student.findOneAndUpdate(
-      { rollno },
+      { rollno, ...ownStudents(req) },
       {
         $set: set,
         $push: {
@@ -278,7 +321,9 @@ export async function promotionDecision(req, res) {
       Semester.findOne({ semesterId: fromSemesterId }).lean(),
       Semester.findOne({ semesterId: toSemesterId }).lean()
     ]);
-    if (!from || !to) return res.status(404).json({ message: 'Semester not found' });
+    if (!from || !to || !await ownSemester(req, fromSemesterId) || !await ownSemester(req, toSemesterId)) {
+      return res.status(404).json({ message: 'Semester not found' });
+    }
     if (from.courseId && to.courseId && from.courseId !== to.courseId) {
       return res.status(400).json({ message: 'Target semester belongs to another programme' });
     }
@@ -306,8 +351,8 @@ export async function promotionDecision(req, res) {
 
 export async function listPromotionDecisions(req, res) {
   try {
-    const query = {};
-    if (req.query.status) query.status = req.query.status;
+    const query = { collegeId: collegeQuery(req) };
+    if (typeof req.query.status === 'string' && req.query.status) query.status = req.query.status;
     res.json(await PromotionDecision.find(query).sort({ createdAt: -1 }).lean());
   } catch (error) {
     sendError(res, error, 'Could not list promotion decisions');
@@ -317,8 +362,11 @@ export async function listPromotionDecisions(req, res) {
 /** Admin applies an approved decision; idempotent per decision reference. */
 export async function applyPromotion(req, res) {
   try {
-    const decision = await PromotionDecision.findById(req.body.decisionId || req.params.id);
-    if (!decision) return res.status(404).json({ message: 'Promotion decision not found' });
+    const id = req.body.decisionId || req.params.id;
+    const decision = mongoose.isValidObjectId(id) ? await PromotionDecision.findById(id) : null;
+    if (!decision || !collegeOwns(req.collegeId ?? req.user?.collegeId, decision.collegeId)) {
+      return res.status(404).json({ message: 'Promotion decision not found' });
+    }
     if (decision.decision !== 'Approved') return res.status(409).json({ message: 'Only approved decisions can be applied' });
     if (decision.status === 'Applied') {
       return res.json({ message: 'Already applied', appliedCount: decision.appliedCount, decision });
@@ -326,7 +374,8 @@ export async function applyPromotion(req, res) {
     if (decision.fromSemesterId === decision.toSemesterId) {
       return res.status(409).json({ message: 'Source and target semesters must differ' });
     }
-    const query = { semesterId: decision.fromSemesterId };
+    // Only the deciding college's students are promoted.
+    const query = { semesterId: decision.fromSemesterId, collegeId: collegeIdQuery(decision.collegeId) };
     if (decision.section) query.section = decision.section;
     if (decision.batchId) query.batchId = decision.batchId;
     const students = await Student.find(query).lean();
@@ -413,7 +462,7 @@ export async function verifyProfileCorrection(req, res) {
 export async function recordHistory(req, res) {
   try {
     const rollno = text(req.params.rollno);
-    const student = await Student.findOne({ rollno }).select('rollno name semesterId section labGroup semesterHistory -_id').lean();
+    const student = await Student.findOne({ rollno, ...ownStudents(req) }).select('rollno name semesterId section labGroup semesterHistory -_id').lean();
     if (!student) return res.status(404).json({ message: 'Student not found' });
     const oldSemesters = [...new Set([
       ...(student.semesterHistory || []).map((h) => h.semesterId),

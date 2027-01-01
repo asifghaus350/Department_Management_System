@@ -7,6 +7,7 @@ import { sendError } from '../utils/crud.js';
 import { duesAcrossSemesters } from '../utils/fees.js';
 import { getSettings } from '../utils/settings.js';
 import { collegeQuery } from '../middleware/collegeScope.js';
+import { notifyDecision } from '../utils/notify.js';
 import { collegeOf } from '../utils/authority.js';
 
 const ENROLLED = ['Active', 'Provisional'];
@@ -138,6 +139,15 @@ export async function reviewCertificateRequest(req, res) {
       runValidators: true
     }).lean();
     if (!updated) return res.status(409).json({ message: 'This request was decided meanwhile', code: 'ALREADY_DECIDED' });
+    await notifyDecision({
+      recipient: updated.rollno,
+      title: `${updated.type} certificate ${status.toLowerCase()}`,
+      message: status === 'Issued'
+        ? `Your ${updated.type} certificate has been issued.${updated.remark ? ` ${updated.remark}` : ''}`
+        : `Your ${updated.type} certificate request was ${status.toLowerCase()}${updated.remark ? `: ${updated.remark}` : '.'}`,
+      reference: `CR-${updated._id}`, recordId: String(updated._id),
+      createdBy: req.user.identifier, collegeId: updated.collegeId || req.collegeId
+    });
     res.json(updated);
   } catch (error) {
     sendError(res, error, 'Could not review certificate request');

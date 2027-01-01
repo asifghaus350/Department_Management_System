@@ -11,7 +11,7 @@ import ResourceRequest from '../models/ResourceRequest.js';
 import LabBooking from '../models/LabBooking.js';
 import ResultApproval from '../models/ResultApproval.js';
 import ResultPublication from '../models/ResultPublication.js';
-import { storePublication } from '../services/resultPublication.js';
+import { storePublication, notifyResultChanges } from '../services/resultPublication.js';
 import ResultScheme from '../models/ResultScheme.js';
 import MarkSheet from '../models/MarkSheet.js';
 import DeanNotice from '../models/DeanNotice.js';
@@ -825,10 +825,12 @@ export async function decideResultApproval(req, res) {
         });
       }));
       const prev = await ResultPublication.findOne({ semesterId: doc.semesterId }).lean();
-      await storePublication({
+      const saved = await storePublication({
         semesterId: doc.semesterId, scope: 'internal', publishedBy: req.user.identifier, rows,
         schemeSnapshot: { components: scheme.components, passPercent: scheme.passPercent }
       }, prev);
+      // X2: students are told about their internal result.
+      await notifyResultChanges(prev, saved, { createdBy: req.user.identifier, collegeId: req.collegeId || req.user?.collegeId || 'MAIN' });
     }
 
     doc.status = status;

@@ -24,7 +24,7 @@ import {
 import { recordAuthority, collegeOf } from '../utils/authority.js';
 import AttendanceSession from '../models/AttendanceSession.js';
 import ResultPublication from '../models/ResultPublication.js';
-import { storePublication } from '../services/resultPublication.js';
+import { storePublication, notifyResultChanges } from '../services/resultPublication.js';
 import { inDepartment } from '../middleware/hodAccess.js';
 import DeanPermission from '../models/DeanPermission.js';
 import ResultApproval from '../models/ResultApproval.js';
@@ -1357,7 +1357,7 @@ export async function publishInternalResults(req, res) {
         });
       });
       const prev = await ResultPublication.findOne({ semesterId }).lean();
-      await storePublication({
+      const saved = await storePublication({
             semesterId,
             version: (prev?.version || 0) + 1,
             scope: 'internal',
@@ -1366,6 +1366,8 @@ export async function publishInternalResults(req, res) {
             rows,
             schemeSnapshot: { components: scheme, passPercent: doc.passPercent }
       }, prev);
+      // X2: students are told about their internal result.
+      await notifyResultChanges(prev, saved, { createdBy: req.user.identifier, collegeId: req.collegeId || req.user?.collegeId || 'MAIN' });
     }
     if (!value) await ResultPublication.updateOne({ semesterId, scope: 'internal' }, { $set: { published: false } });
 

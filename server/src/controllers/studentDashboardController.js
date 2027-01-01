@@ -17,6 +17,7 @@ import { audienceFilter } from './announcementController.js';
 import { eventAudienceQuery } from './eventController.js';
 import { resultsPayload } from './resultController.js';
 import { endOfAcademicDay } from '../utils/academicTime.js';
+import { syncLateRecipients } from './assignmentController.js';
 
 // Each widget loads on its own: a failure in one shows "could not load" in that
 // card instead of breaking the whole dashboard.
@@ -73,7 +74,19 @@ export async function studentDashboard(req, res) {
       }),
 
       widget('assignments', async () => {
-        const rows = await Assignment.find({ rollno: student.rollno, collegeId: collegeQuery(req), completionStatus: 'Incomplete' })
+        await syncLateRecipients(student);
+        // X14: only this semester's work is pending; an earlier semester's
+        // unsubmitted assignment stays on the Assignments page as history.
+        // A legacy row without a semester counts when its subject is current.
+        const rows = await Assignment.find({
+          rollno: student.rollno,
+          collegeId: collegeQuery(req),
+          completionStatus: 'Incomplete',
+          $or: [
+            { semesterId: student.semesterId },
+            { semesterId: { $in: [null, ''] }, subjectId: { $in: subjectIds } }
+          ]
+        })
           .select('assignmentName subjectId dueDate').sort({ dueDate: 1 }).lean();
         return {
           pending: rows.length,

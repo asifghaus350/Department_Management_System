@@ -11,6 +11,7 @@ import Dean from '../models/Dean.js';
 import ExamCell from '../models/ExamCell.js';
 import { ACCOUNT_MODELS } from '../middleware/auth.js';
 import { collegeOf, recordAuthority, reference } from '../utils/authority.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 import { sendError } from '../utils/crud.js';
 import { ALL_ACADEMIC_PERMISSIONS } from '../services/effectiveAuthority.js';
 import {
@@ -26,10 +27,10 @@ const AUTHORITY = {
   actingPending: 'College Admin (approval) / Appointee (acceptance)',
   actingExpiring: 'College Admin'
 };
-const collegeFilter = (college) => (college === 'MAIN' ? { $in: ['MAIN', ''] } : college);
 // Records owned by exactly this college. Older records saved before collegeId
-// existed count as MAIN.
-const ownCollege = (college) => (college === 'MAIN' ? { $in: ['MAIN', '', null] } : college);
+// existed (empty, null or missing) count as MAIN.
+const ownCollege = (college) => collegeIdQuery(college);
+const collegeFilter = ownCollege;
 
 /**
  * Ensures profile correction requests are college-scoped.
@@ -163,13 +164,31 @@ export async function assignSection(req, res) {
   try {
     const section = String(req.body.section || '').trim();
     if (!section) return res.status(400).json({ message: 'Section is required' });
+    const labGroup = String(req.body.labGroup || '').trim();
     // College isolation: only admins from the same college may assign sections.
+    const before = await Student.findOne({ rollno: req.params.rollno, collegeId: ownCollege(collegeOf(req)) })
+      .select('semesterId section labGroup academicYear').lean();
+    if (!before) return res.status(404).json({ message: 'Student not found' });
+    // X9: the earlier section / lab group stays in semesterHistory.
+    // A first placement (blank before) is not a move.
+    const moved = (before.section && section !== String(before.section)) || (before.labGroup && labGroup !== String(before.labGroup));
     const student = await Student.findOneAndUpdate(
-      { rollno: req.params.rollno, collegeId: ownCollege(collegeOf(req)) },
-      { $set: { section, labGroup: String(req.body.labGroup || '').trim() } },
+      { _id: before._id, section: before.section ?? null, labGroup: before.labGroup ?? null },
+      {
+        $set: { section, labGroup },
+        ...(moved && before.semesterId ? {
+          $push: {
+            semesterHistory: {
+              semesterId: before.semesterId, section: before.section || '', labGroup: before.labGroup || '',
+              academicYear: before.academicYear || '', until: new Date(), effectiveDate: new Date(),
+              decidedBy: req.user.identifier
+            }
+          }
+        } : {})
+      },
       { new: true, runValidators: true }
     ).lean();
-    if (!student) return res.status(404).json({ message: 'Student not found' });
+    if (!student) return res.status(409).json({ message: 'The student was changed by someone else. Reload and try again.' });
     await recordAuthority(req, {
       action: 'assign-section',
       entityType: 'Student',

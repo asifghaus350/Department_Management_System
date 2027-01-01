@@ -9,7 +9,7 @@ import Semester from '../models/Semester.js';
 import { getSettings } from '../utils/settings.js';
 import { isRegisterLocked, dateKey as policyDateKey } from '../utils/attendancePolicy.js';
 import { sendError } from '../utils/crud.js';
-import { sameCollege, resolveCollegeId } from '../middleware/collegeScope.js';
+import { sameCollege, resolveCollegeId, collegeIdQuery } from '../middleware/collegeScope.js';
 import { recordAuthority } from '../utils/authority.js';
 import { notifyRecipient } from '../utils/notify.js';
 import { emitSync } from '../realtime/index.js';
@@ -739,10 +739,8 @@ export async function adminReviewCorrection(req, res) {
 export async function listAdminCorrections(req, res) {
   try {
     if (effectiveRole(req) !== 'admin') return res.status(403).json({ message: 'Admin access required' });
-    const query = { collegeId: { $in: [resolveCollegeId(req.collegeId ?? req.user?.collegeId), 'MAIN', ''].filter((v, i, a) => a.indexOf(v) === i) } };
-    // MAIN is isolated: legacy '' rows belong to MAIN only, never to other colleges.
-    const college = resolveCollegeId(req.collegeId ?? req.user?.collegeId);
-    query.collegeId = college === 'MAIN' ? { $in: ['MAIN', '', null] } : college;
+    // MAIN is isolated: legacy rows without a college belong to MAIN only.
+    const query = { collegeId: collegeIdQuery(req.collegeId ?? req.user?.collegeId) };
     if (req.query.status) query.status = String(req.query.status);
     if (req.query.stage) query.stage = String(req.query.stage);
     if (req.query.subjectId) query.subjectId = String(req.query.subjectId);

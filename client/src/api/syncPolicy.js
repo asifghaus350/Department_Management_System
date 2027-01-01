@@ -80,6 +80,23 @@ export function domainsFor(url = '') {
   if (isExamCorrection(path) || /\/document-complaint/.test(path)) {
     add('exams', 'requests');
   }
+  // X17: student pages that show the outcome of another office's decision.
+  // My Requests lists every request kind, so each deciding office's write
+  // refreshes it.
+  if (/\/student\/requests(?:\/|\?|$)/.test(path)) {
+    add('electives', 'results', 'finance', 'exams', 'services', 'attendance');
+  }
+  // Support rows include marks reviews, fee complaints and admit corrections.
+  if (/\/support(?:\/|\?|$)/.test(path)) add('results', 'finance', 'exams');
+  // Admit eligibility depends on attendance; papers on approved electives; a
+  // support-desk decision can settle an admit-card correction.
+  if (/\/student\/(?:exams?|exam-options)(?:\/|\?|$)/.test(path)) add('attendance', 'electives', 'requests');
+  // A decided profile request or support-desk decision changes the profile.
+  if (/\/profile(?:\/|\?|$)/.test(path)) add('requests');
+  // A support-desk decision can add a fee adjustment.
+  if (/\/fees\/me(?:\/|\?|$)/.test(path)) add('requests');
+  // Certificates need no dues, so a verified payment changes them.
+  if (/certificate/.test(path)) add('finance');
   if (/escalation/.test(path)) add('escalations', 'access', 'timetable', 'allocations', 'people');
   if (/course|subject|semester|academic|setup|department|school|batch|section|room|class-list/.test(path)) {
     add('academic', 'people');
@@ -113,7 +130,8 @@ export function mutationDomains(url = '') {
     domains.add('communications');
   }
   if (/\/dean\/results/.test(path)) domains.add('results');
-  if (/\/document-complaint/.test(path)) domains.add('exams', 'requests');
+  // Set.add takes one value: add both domains.
+  if (/\/document-complaint/.test(path)) addAll(domains, 'exams', 'requests');
   if (/\/dean\/requests/.test(path)) domains.add('requests');
   if (/\/dean\/bookings/.test(path)) addAll(domains, 'requests', 'services');
   if (/leave|certificate|profile-requests|complaint|\/requests\//.test(path)) domains.add('requests');

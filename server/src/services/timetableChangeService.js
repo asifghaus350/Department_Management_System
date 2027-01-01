@@ -31,7 +31,7 @@ import { collegeIdQuery, collegeOwns, resolveCollegeId } from '../middleware/col
 import { recordAuthority } from '../utils/authority.js';
 import {
   DAY_KEYS, isPublished, isYmd, parseYmd, ymd, isEffectiveChange, effectiveChangeFilter,
-  occurrenceKeyFor
+  occurrenceKeyFor, slotAppliesTo
 } from '../services/effectiveTimetable.js';
 import {
   validateSchedule, previewSchedule, conflictResponse, normalizeSlot, toInterval, overlaps,
@@ -192,20 +192,38 @@ async function notifyFacultyMember({ facultyId, change, title, message, category
   });
 }
 
-async function notifyCohort({ slot, change, title, message, createdBy }) {
+/**
+ * The students a class slot is for (X11): the same rule as the student's own
+ * timetable view — section, lab group, batch and programme (slotAppliesTo) —
+ * and, for an elective, only students with an approved registration.
+ */
+export async function cohortStudents(slot, collegeId = 'MAIN') {
+  if (!slot?.semesterId) return [];
+  const students = await Student.find({ semesterId: slot.semesterId, collegeId: collegeIdQuery(collegeId) })
+    .select('rollno section labGroup batchId programmeApprovalId -_id').lean();
+  let mine = students.filter((student) => slotAppliesTo(slot, student));
+  if (!mine.length) return [];
+  const subject = slot.subjectId ? await Subject.findOne({ subjectId: slot.subjectId }).select('type -_id').lean() : null;
+  if (subject?.type === 'Elective') {
+    const approved = new Set(await ElectiveRegistration.distinct('rollno', {
+      subjectId: slot.subjectId, status: 'Approved', rollno: { $in: mine.map((s) => s.rollno) }
+    }));
+    mine = mine.filter((s) => approved.has(s.rollno));
+  }
+  return mine.map((s) => ({ rollno: s.rollno }));
+}
+
+export async function notifyCohort({ slot, change, title, message, createdBy }) {
   if (!slot) return 0;
-  const query = {
-    semesterId: slot.semesterId,
-    collegeId: collegeIdQuery(change.collegeId || slot.collegeId || 'MAIN')
-  };
-  if (slot.section) query.section = exact(slot.section);
-  if (slot.labGroup) query.labGroup = exact(slot.labGroup);
-  const students = await Student.find(query).select('rollno -_id').lean();
+  const students = await cohortStudents(slot, change.collegeId || slot.collegeId || 'MAIN');
   if (!students.length) return 0;
+  // The same text is never sent twice; an edited change has a new message and
+  // is announced again (X10).
   const existing = await Notification.find({
     recordId: String(change._id),
     category: 'class-reschedule',
     title,
+    message,
     recipient: { $in: students.map((s) => s.rollno) }
   }).select('recipient -_id').lean();
   const seen = new Set(existing.map((n) => n.recipient));

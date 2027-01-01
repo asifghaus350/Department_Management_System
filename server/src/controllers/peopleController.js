@@ -3,6 +3,7 @@ import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
 import Notification from '../models/Notification.js';
 import { sendError, crudHandlers } from '../utils/crud.js';
+import { collegeIdQuery } from '../middleware/collegeScope.js';
 
 const studentCrud = crudHandlers(Student, 'rollno');
 const facultyCrud = crudHandlers(Faculty, 'facultyId');
@@ -19,11 +20,9 @@ function userCollegeId(req) {
 export async function listStudents(req, res) {
   try {
     const collegeId = userCollegeId(req);
-    const query = collegeId
-      ? (collegeId === 'MAIN'
-        ? { collegeId: { $in: ['MAIN', ''] } }
-        : { collegeId })
-      : {};
+    // MAIN includes legacy rows saved with an empty, null or missing college;
+    // a missing college context is MAIN, never an unfiltered list.
+    const query = { collegeId: collegeIdQuery(collegeId) };
     const rows = await Student.find(query)
       .select('-password')
       .sort({ createdAt: -1 })
@@ -36,11 +35,7 @@ export async function listStudents(req, res) {
 export async function getStudent(req, res) {
   try {
     const collegeId = userCollegeId(req);
-    const query = collegeId
-      ? (collegeId === 'MAIN'
-        ? { $or: [{ collegeId: 'MAIN' }, { collegeId: '' }] }
-        : { collegeId })
-      : {};
+    const query = { collegeId: collegeIdQuery(collegeId) };
     const doc = await Student.findOne({ _id: req.params.id, ...query }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Student not found' });
     res.json(doc);
@@ -57,11 +52,9 @@ export const getFaculty = facultyCrud.get;
 export async function facultyListByCollege(req, res) {
   try {
     const collegeId = userCollegeId(req);
-    const query = collegeId
-      ? (collegeId === 'MAIN'
-        ? { collegeId: { $in: ['MAIN', ''] } }
-        : { collegeId })
-      : {};
+    // MAIN includes legacy rows saved with an empty, null or missing college;
+    // a missing college context is MAIN, never an unfiltered list.
+    const query = { collegeId: collegeIdQuery(collegeId) };
     res.json(await Faculty.find(query).sort({ createdAt: -1 }).select('-password').lean());
   } catch (error) {
     sendError(res, error, 'Could not fetch faculty');
@@ -70,11 +63,7 @@ export async function facultyListByCollege(req, res) {
 export async function facultyGetByCollege(req, res) {
   try {
     const collegeId = userCollegeId(req);
-    const query = collegeId
-      ? (collegeId === 'MAIN'
-        ? { $or: [{ collegeId: 'MAIN' }, { collegeId: '' }] }
-        : { collegeId })
-      : {};
+    const query = { collegeId: collegeIdQuery(collegeId) };
     const doc = await Faculty.findOne({ _id: req.params.id, ...query }).select('-password').lean();
     if (!doc) return res.status(404).json({ message: 'Faculty not found' });
     res.json(doc);
@@ -156,9 +145,7 @@ export async function updateStudent(req, res) {
     // Remove empty dob, parse dob to Date if present
     if (data.dob === '') delete data.dob;
     else if (data.dob) data.dob = new Date(data.dob);
-    const collegeFilter = req.collegeId === 'MAIN'
-      ? { collegeId: { $in: ['MAIN', ''] } }
-      : { collegeId: req.collegeId };
+    const collegeFilter = { collegeId: collegeIdQuery(req.collegeId) };
     const before = await Student.findOne({ _id: req.params.id, ...collegeFilter })
       .select('semesterId section labGroup academicYear rollno courseId').lean();
     if (!before) return res.status(404).json({ message: 'Student not found' });
@@ -242,9 +229,7 @@ export async function updateFaculty(req, res) {
     for (const [k, v] of Object.entries(data)) {
       if (allowed.includes(k)) updateData[k] = v;
     }
-    const collegeFilter = req.collegeId === 'MAIN'
-      ? { collegeId: { $in: ['MAIN', ''] } }
-      : { collegeId: req.collegeId };
+    const collegeFilter = { collegeId: collegeIdQuery(req.collegeId) };
     const doc = await Faculty.findOneAndUpdate({ _id: req.params.id, ...collegeFilter }, updateData, {
       new: true, runValidators: true
     }).select('-password').lean();
